@@ -2,7 +2,7 @@
 {{- $headless := false -}}{{/* true if this machine does not have a screen and keyboard */}}
 {{- $transient := false -}}{{/* true if this machine is temporary, e.g. a cloud or VM instance */}}
 {{- $personal := promptBool "Is this a personal machine" false -}}{{/* true if this machine should have personal secrets */}}
-{{- $enablePasswordlessSsh := false -}}{{/* true to enable macOS Remote Login + key-only sshd; prefer Tailscale SSH, which needs neither */}}
+{{- $enablePasswordlessSsh := false -}}{{/* true to enable macOS Remote Login + key-only sshd */}}
 {{- $sshTailnetOnly := true -}}{{/* true if SSH logins are restricted to Tailscale source addresses */}}
 {{- "" -}}
 
