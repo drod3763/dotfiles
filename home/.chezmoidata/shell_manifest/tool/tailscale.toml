@@ -1,15 +1,32 @@
-[package_catalog.packages."tailscale"]
+# Standalone app, not the formula: Homebrew's tailscaled can't use exit nodes on macOS.
+# https://tailscale.com/kb/1065/macos-variants
+[package_catalog.packages."tailscale-app"]
+os = "mac"
+type = "personal"
+target_class = "all"
+brew_cask_name = "tailscale-app"
+
+# Keep the legacy formula while its daemon is still installed: retire-legacy-tailscale defers
+# retirement over SSH and until the app is signed in, and `brew bundle cleanup` would otherwise
+# delete tailscaled out from under the running daemon. Every daemon plist the hook retires counts:
+# install-system-daemon's points at /usr/local/bin/tailscaled, a formula symlink on Intel Homebrew.
+[package_catalog.packages."tailscale-legacy-sh-brew"]
 os = "mac"
 type = "common"
 target_class = "all"
 brew_formula_name = "tailscale"
+when_stat = "/Library/LaunchDaemons/sh.brew.tailscale.plist"
 
-[shell_manifest.entries.tailscale]
-priority = 320
+[package_catalog.packages."tailscale-legacy-homebrew-mxcl"]
+os = "mac"
+type = "common"
+target_class = "all"
+brew_formula_name = "tailscale"
+when_stat = "/Library/LaunchDaemons/homebrew.mxcl.tailscale.plist"
 
-[shell_manifest.entries.tailscale.rules]
-when_tool = "tailscaled"
-
-[shell_manifest.entries.tailscale.aliases.tsfix]
-kind = "literal"
-value = "sudo $(brew --prefix)/opt/tailscale/bin/tailscaled install-system-daemon"
+[package_catalog.packages."tailscale-legacy-system-daemon"]
+os = "mac"
+type = "common"
+target_class = "all"
+brew_formula_name = "tailscale"
+when_stat = "/Library/LaunchDaemons/com.tailscale.tailscaled.plist"
