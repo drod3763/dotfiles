@@ -378,3 +378,39 @@ EOF
   [ ! -d "${STALE_KEG}" ]
   [ "$(cat "${MOCK_BREW_COUNTER_FILE}")" -eq 3 ]
 }
+
+# Renders with the legacy tailscaled plist lookups pointed at test-local paths.
+render_with_legacy_tailscale_plists() {
+  local output_path="$1"
+  local override_file="${TEST_TMPDIR}/override-legacy-tailscale.json"
+  cat > "${override_file}" <<JSON
+{"personal": true, "transient": false, "package_catalog": {"packages": {
+  "tailscale-legacy-sh-brew": {"when_stat": "${TEST_TMPDIR}/sh.brew.tailscale.plist"},
+  "tailscale-legacy-homebrew-mxcl": {"when_stat": "${TEST_TMPDIR}/homebrew.mxcl.tailscale.plist"}
+}}}
+JSON
+  chezmoi_execute_template --override-data-file "${override_file}" < "${TEMPLATE_PATH}" > "${output_path}"
+}
+
+@test "GIVEN legacy brew tailscaled plist still installed EXPECT tailscale formula kept in the Brewfile" {
+  touch "${TEST_TMPDIR}/sh.brew.tailscale.plist"
+  render_with_legacy_tailscale_plists "${TEST_TMPDIR}/rendered-legacy.sh"
+
+  run grep -qx 'brew "tailscale"' "${TEST_TMPDIR}/rendered-legacy.sh"
+  [ "${status}" -eq 0 ]
+}
+
+@test "GIVEN legacy homebrew.mxcl tailscaled plist still installed EXPECT tailscale formula kept" {
+  touch "${TEST_TMPDIR}/homebrew.mxcl.tailscale.plist"
+  render_with_legacy_tailscale_plists "${TEST_TMPDIR}/rendered-legacy.sh"
+
+  run grep -qx 'brew "tailscale"' "${TEST_TMPDIR}/rendered-legacy.sh"
+  [ "${status}" -eq 0 ]
+}
+
+@test "GIVEN legacy tailscaled plists retired EXPECT tailscale formula dropped from the Brewfile" {
+  render_with_legacy_tailscale_plists "${TEST_TMPDIR}/rendered-legacy.sh"
+
+  run grep -qx 'brew "tailscale"' "${TEST_TMPDIR}/rendered-legacy.sh"
+  [ "${status}" -eq 1 ]
+}
