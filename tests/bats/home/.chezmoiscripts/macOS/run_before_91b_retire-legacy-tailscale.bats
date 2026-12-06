@@ -36,8 +36,23 @@ EOF
   export CHEZMOI_RESOLVER_DIR="${TEST_TMPDIR}/resolver"
   mkdir -p "${CHEZMOI_LAUNCHDAEMONS_DIR}" "${TEST_TMPDIR}/libexec" "${CHEZMOI_RESOLVER_DIR}"
 
+  # The standalone app's CLI; MOCK_APP_STATE is its BackendState, unset means not installed.
+  export CHEZMOI_TAILSCALE_APP_CLI="${MOCK_BIN_DIR}/tailscale-app"
+  cat >"${CHEZMOI_TAILSCALE_APP_CLI}" <<'EOF'
+#!/bin/bash
+[[ -n "${MOCK_APP_STATE:-}" ]] || exit 1
+printf '{\n  "BackendState": "%s"\n}\n' "${MOCK_APP_STATE}"
+EOF
+  chmod +x "${CHEZMOI_TAILSCALE_APP_CLI}"
+
   RENDERED_SCRIPT="${TEST_TMPDIR}/retire-legacy-tailscale.sh"
-  chezmoi_execute_template <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
+  render '{"personal": true}'
+}
+
+render() {
+  printf '%s\n' "$1" >"${TEST_TMPDIR}/override.json"
+  chezmoi_execute_template --override-data-file "${TEST_TMPDIR}/override.json" \
+    <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
 }
 
 teardown() {
@@ -48,10 +63,10 @@ run_script() {
   run env -u SSH_CONNECTION "$@" bash "${RENDERED_SCRIPT}"
 }
 
-@test "GIVEN brew tailscaled daemon EXPECT it is booted out and its plist removed" {
+@test "GIVEN brew tailscaled daemon and connected app EXPECT daemon booted out and plist removed" {
   touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
 
-  run_script
+  run_script MOCK_APP_STATE=Running
 
   [[ "${status}" -eq 0 ]] || false
   [[ "${output}" == *"Removed retired launch daemon sh.brew.tailscale."* ]] || false
@@ -63,10 +78,41 @@ run_script() {
   touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/homebrew.mxcl.tailscale.plist" \
     "${CHEZMOI_LAUNCHDAEMONS_DIR}/com.tailscale.tailscaled.plist"
 
-  run_script
+  run_script MOCK_APP_STATE=Running
 
   [[ "${status}" -eq 0 ]] || false
   [[ -z "$(ls -A "${CHEZMOI_LAUNCHDAEMONS_DIR}")" ]] || false
+}
+
+@test "GIVEN personal Mac without the app EXPECT brew tailscaled left in place" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+
+  run_script
+
+  [[ "${status}" -eq 0 ]] || false
+  [[ "${output}" == *"Keeping sh.brew.tailscale until Tailscale.app is signed in"* ]] || false
+  [[ -f "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
+  run grep -q bootout "${MOCK_CALLS_FILE}"
+  [[ "${status}" -ne 0 ]] || false
+}
+
+@test "GIVEN personal Mac with the app not signed in EXPECT brew tailscaled left in place" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+
+  run_script MOCK_APP_STATE=NeedsLogin
+
+  [[ "${status}" -eq 0 ]] || false
+  [[ -f "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
+}
+
+@test "GIVEN work Mac without the app EXPECT brew tailscaled retired" {
+  render '{"personal": false}'
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+
+  run_script
+
+  [[ "${status}" -eq 0 ]] || false
+  [[ ! -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
 }
 
 @test "GIVEN brew tailscaled over SSH EXPECT daemon left running with guidance" {

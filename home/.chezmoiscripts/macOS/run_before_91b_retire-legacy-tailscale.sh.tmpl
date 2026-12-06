@@ -22,6 +22,18 @@ retire_daemon() {
   printf '%s\n' "Removed retired launch daemon ${label}."
 }
 
+# The app needs a person to approve its network extension and sign in. Until it's connected,
+# the brew daemon is the Mac's only tunnel, so keep it.
+app_connected() {
+{{- if .personal }}
+  local app_cli="${CHEZMOI_TAILSCALE_APP_CLI:-/Applications/Tailscale.app/Contents/MacOS/Tailscale}"
+  "${app_cli}" status --json 2>/dev/null | grep -qE '"BackendState":[[:space:]]*"Running"'
+{{- else }}
+  # Work Macs are off the tailnet, so there is no replacement to wait for.
+  return 0
+{{- end }}
+}
+
 # Homebrew's service-file names (current and legacy) plus `tailscaled install-system-daemon`.
 tailscaled_labels=(sh.brew.tailscale homebrew.mxcl.tailscale com.tailscale.tailscaled)
 for label in "${tailscaled_labels[@]}"; do
@@ -31,8 +43,11 @@ for label in "${tailscaled_labels[@]}"; do
     printf '%s\n' "Leaving ${label} running over SSH. Run chezmoi apply locally to retire it."
     continue
   fi
+  if ! app_connected; then
+    printf '%s\n' "Keeping ${label} until Tailscale.app is signed in. Open it, approve its network extension, sign in, then apply again."
+    continue
+  fi
   retire_daemon "${label}"
-  printf '%s\n' "Open Tailscale.app to approve its network extension and sign in."
 done
 
 retire_daemon local.tailnet-routes
