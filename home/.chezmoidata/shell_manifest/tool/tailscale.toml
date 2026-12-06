@@ -1,15 +1,7 @@
-[package_catalog.packages."tailscale"]
+# Standalone app, not the formula: Homebrew's tailscaled can't use exit nodes on macOS.
+# https://tailscale.com/kb/1065/macos-variants
+[package_catalog.packages."tailscale-app"]
 os = "mac"
-type = "common"
+type = "personal"
 target_class = "all"
-brew_formula_name = "tailscale"
-
-[shell_manifest.entries.tailscale]
-priority = 320
-
-[shell_manifest.entries.tailscale.rules]
-when_tool = "tailscaled"
-
-[shell_manifest.entries.tailscale.aliases.tsfix]
-kind = "literal"
-value = "sudo $(brew --prefix)/opt/tailscale/bin/tailscaled install-system-daemon"
+brew_cask_name = "tailscale-app"
