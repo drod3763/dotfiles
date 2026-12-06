@@ -386,7 +386,8 @@ render_with_legacy_tailscale_plists() {
   cat > "${override_file}" <<JSON
 {"personal": true, "transient": false, "package_catalog": {"packages": {
   "tailscale-legacy-sh-brew": {"when_stat": "${TEST_TMPDIR}/sh.brew.tailscale.plist"},
-  "tailscale-legacy-homebrew-mxcl": {"when_stat": "${TEST_TMPDIR}/homebrew.mxcl.tailscale.plist"}
+  "tailscale-legacy-homebrew-mxcl": {"when_stat": "${TEST_TMPDIR}/homebrew.mxcl.tailscale.plist"},
+  "tailscale-legacy-system-daemon": {"when_stat": "${TEST_TMPDIR}/com.tailscale.tailscaled.plist"}
 }}}
 JSON
   chezmoi_execute_template --override-data-file "${override_file}" < "${TEMPLATE_PATH}" > "${output_path}"
@@ -402,6 +403,14 @@ JSON
 
 @test "GIVEN legacy homebrew.mxcl tailscaled plist still installed EXPECT tailscale formula kept" {
   touch "${TEST_TMPDIR}/homebrew.mxcl.tailscale.plist"
+  render_with_legacy_tailscale_plists "${TEST_TMPDIR}/rendered-legacy.sh"
+
+  run grep -qx 'brew "tailscale"' "${TEST_TMPDIR}/rendered-legacy.sh"
+  [ "${status}" -eq 0 ]
+}
+
+@test "GIVEN install-system-daemon tailscaled plist still installed EXPECT tailscale formula kept" {
+  touch "${TEST_TMPDIR}/com.tailscale.tailscaled.plist"
   render_with_legacy_tailscale_plists "${TEST_TMPDIR}/rendered-legacy.sh"
 
   run grep -qx 'brew "tailscale"' "${TEST_TMPDIR}/rendered-legacy.sh"

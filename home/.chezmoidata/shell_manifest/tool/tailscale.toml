@@ -8,7 +8,8 @@ brew_cask_name = "tailscale-app"
 
 # Keep the legacy formula while its daemon is still installed: retire-legacy-tailscale defers
 # retirement over SSH and until the app is signed in, and `brew bundle cleanup` would otherwise
-# delete tailscaled out from under the running daemon. Both Homebrew service-file names count.
+# delete tailscaled out from under the running daemon. Every daemon plist the hook retires counts:
+# install-system-daemon's points at /usr/local/bin/tailscaled, a formula symlink on Intel Homebrew.
 [package_catalog.packages."tailscale-legacy-sh-brew"]
 os = "mac"
 type = "common"
@@ -22,3 +23,10 @@ type = "common"
 target_class = "all"
 brew_formula_name = "tailscale"
 when_stat = "/Library/LaunchDaemons/homebrew.mxcl.tailscale.plist"
+
+[package_catalog.packages."tailscale-legacy-system-daemon"]
+os = "mac"
+type = "common"
+target_class = "all"
+brew_formula_name = "tailscale"
+when_stat = "/Library/LaunchDaemons/com.tailscale.tailscaled.plist"
