@@ -45,6 +45,14 @@ printf '{\n  "BackendState": "%s"\n}\n' "${MOCK_APP_STATE}"
 EOF
   chmod +x "${CHEZMOI_TAILSCALE_APP_CLI}"
 
+  # brew mock: MOCK_CASK_INSTALLED set means the tailscale-app cask is installed.
+  export CHEZMOI_BREW_BIN="${MOCK_BIN_DIR}/brew"
+  cat >"${CHEZMOI_BREW_BIN}" <<'EOF'
+#!/bin/bash
+[[ "$*" == "list --cask tailscale-app" && -n "${MOCK_CASK_INSTALLED:-}" ]]
+EOF
+  chmod +x "${CHEZMOI_BREW_BIN}"
+
   RENDERED_SCRIPT="${TEST_TMPDIR}/retire-legacy-tailscale.sh"
   render '{"personal": true}'
 }
@@ -66,7 +74,7 @@ run_script() {
 @test "GIVEN brew tailscaled daemon and connected app EXPECT daemon booted out and plist removed" {
   touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
 
-  run_script MOCK_APP_STATE=Running
+  run_script MOCK_APP_STATE=Running MOCK_CASK_INSTALLED=1
 
   [[ "${status}" -eq 0 ]] || false
   [[ "${output}" == *"Removed retired launch daemon sh.brew.tailscale."* ]] || false
@@ -78,7 +86,7 @@ run_script() {
   touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/homebrew.mxcl.tailscale.plist" \
     "${CHEZMOI_LAUNCHDAEMONS_DIR}/com.tailscale.tailscaled.plist"
 
-  run_script MOCK_APP_STATE=Running
+  run_script MOCK_APP_STATE=Running MOCK_CASK_INSTALLED=1
 
   [[ "${status}" -eq 0 ]] || false
   [[ -z "$(ls -A "${CHEZMOI_LAUNCHDAEMONS_DIR}")" ]] || false
@@ -90,7 +98,19 @@ run_script() {
   run_script
 
   [[ "${status}" -eq 0 ]] || false
-  [[ "${output}" == *"Keeping sh.brew.tailscale until Tailscale.app is signed in"* ]] || false
+  [[ "${output}" == *"Keeping sh.brew.tailscale until"* ]] || false
+  [[ -f "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
+  run grep -q bootout "${MOCK_CALLS_FILE}"
+  [[ "${status}" -ne 0 ]] || false
+}
+
+@test "GIVEN connected app not yet installed by the cask EXPECT brew tailscaled left in place" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+
+  run_script MOCK_APP_STATE=Running
+
+  [[ "${status}" -eq 0 ]] || false
+  [[ "${output}" == *"Keeping sh.brew.tailscale until"* ]] || false
   [[ -f "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
   run grep -q bootout "${MOCK_CALLS_FILE}"
   [[ "${status}" -ne 0 ]] || false
