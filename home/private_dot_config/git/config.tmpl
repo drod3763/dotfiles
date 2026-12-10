@@ -125,6 +125,8 @@ useForceIfIncludes = true
 {{- if $delta }}
 [delta]
 navigate = true
+{{/* Shell PAGER is bat; navigate only works when delta launches less itself */ -}}
+pager = less
 [interactive]
 diffFilter = delta --color-only
 {{- end }}
