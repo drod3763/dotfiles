@@ -21,6 +21,8 @@
 {{      range ($paths | sortAlpha | uniq) -}}
             addpath "{{ . }}"
 {{      end -}}
+{{/* Shims must win over Homebrew; see dot_local/shims. */ -}}
+addpath -f "$HOME/.local/shims"
 {{      if stat "$HOME/Library/Application Support/JetBrains/Toolbox/scripts"}}
 addpath "$HOME/Library/Application Support/JetBrains/Toolbox/scripts"
 {{      end -}}
@@ -28,6 +30,8 @@ addpath "$HOME/Library/Application Support/JetBrains/Toolbox/scripts"
 
 {{ if eq .shell "zsh" -}}
 path=({{$paths | sortAlpha | uniq | join " "}} $path)
+{{/* Shims must win over Homebrew; see dot_local/shims. */ -}}
+path=("$HOME/.local/shims" $path)
 {{      if stat "$HOME/Library/Application Support/JetBrains/Toolbox/scripts"}}
 path=($path "$HOME/Library/Application Support/JetBrains/Toolbox/scripts")
 {{      end -}}

@@ -1,0 +1,46 @@
+#!/bin/bash
+# chezmoi shim. Passes straight through to the real chezmoi, except when a
+# 1Password service account token is set (AI agent shells, see ~/.zshenv) and
+# the config pins onepassword.mode = "account": chezmoi refuses that
+# combination, so run with a service-mode copy of the config instead.
+set -euo pipefail
+
+self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+real=""
+IFS=: read -ra path_dirs <<<"${PATH}"
+for dir in "${path_dirs[@]}"; do
+  [[ -n ${dir} && -d ${dir} ]] || continue
+  resolved="$(cd "${dir}" && pwd -P)" || continue
+  [[ ${resolved} != "${self_dir}" ]] || continue
+  if [[ -x "${dir}/chezmoi" ]]; then
+    real="${dir}/chezmoi"
+    break
+  fi
+done
+if [[ -z ${real} ]]; then
+  echo "chezmoi shim: no chezmoi binary found on PATH" >&2
+  exit 127
+fi
+
+config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/chezmoi"
+config="${config_dir}/chezmoi.toml"
+if [[ -z ${OP_SERVICE_ACCOUNT_TOKEN:-} || ! -r ${config} ]] ||
+  ! grep -qE '^[[:space:]]*mode[[:space:]]*=[[:space:]]*"account"' "${config}"; then
+  exec "${real}" "$@"
+fi
+
+# Respect an explicit config chosen by the caller.
+for arg in "$@"; do
+  case "${arg}" in
+    -c | --config | --config=*) exec "${real}" "$@" ;;
+    *) ;;
+  esac
+done
+
+# Kept next to the real config so both share chezmoistate.boltdb.
+agent_config="${config_dir}/chezmoi-agent.toml"
+(
+  umask 077
+  sed -E 's/^([[:space:]]*mode[[:space:]]*=[[:space:]]*)"account"/\1"service"/' "${config}" >"${agent_config}"
+)
+exec "${real}" --config "${agent_config}" --config-format toml "$@"

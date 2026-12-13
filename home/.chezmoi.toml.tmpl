@@ -64,8 +64,11 @@
 
 {{- $onepasswordMode := "service" -}}
 {{/* A set token means the user is mid-bootstrap with a service account;
-account mode + token makes chezmoi's onepassword function error out. */ -}}
-{{- if and (eq .chezmoi.os "darwin") (stat "/Applications/1Password.app") (not (env "OP_SERVICE_ACCOUNT_TOKEN")) -}}
+account mode + token makes chezmoi's onepassword function error out. AI agent
+shells always carry a token (see ~/.zshenv), so ignore it there; otherwise an
+agent running `chezmoi init` would flip the user's config to service mode. */ -}}
+{{- $bootstrapToken := and (env "OP_SERVICE_ACCOUNT_TOKEN") (not (or (env "AI_AGENT") (env "CLAUDECODE"))) -}}
+{{- if and (eq .chezmoi.os "darwin") (stat "/Applications/1Password.app") (not $bootstrapToken) -}}
 {{-     $onepasswordMode = "account" -}}
 {{- end -}}
 
