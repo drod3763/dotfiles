@@ -57,6 +57,9 @@
 {{- if eq .chezmoi.os "darwin" }}
     "enableWeakerNetworkIsolation": true,
 {{- end }}
+    "excludedCommands": [
+      "node *codex-companion.mjs adversarial-review *"
+    ],
     "network": {
       "allowedDomains": [
         "github.com",
