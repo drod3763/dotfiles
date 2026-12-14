@@ -79,7 +79,9 @@
     },
     "filesystem": {
       "allowWrite": [
-        "~/.config/chezmoi/chezmoi-agent.toml"
+        "~/.config/chezmoi/chezmoi-agent.toml",
+        "~/Projects",
+        "~/.local/share/chezmoi.*"
 {{- if eq .chezmoi.os "darwin" }},
         {{ output "getconf" "DARWIN_USER_TEMP_DIR" | trim | toJson }}
 {{- end }}
