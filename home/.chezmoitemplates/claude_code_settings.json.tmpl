@@ -85,6 +85,10 @@
 {{- if eq .chezmoi.os "darwin" }},
         {{ output "getconf" "DARWIN_USER_TEMP_DIR" | trim | toJson }}
 {{- end }}
+      ],
+      "denyWrite": [
+        "~/Projects/*/.git/hooks",
+        "~/Projects/*/.git/config"
       ]
     }
   },
