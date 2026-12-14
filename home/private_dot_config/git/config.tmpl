@@ -4,6 +4,33 @@
 {{- $mergeCmd := "" -}}
 {{- $github := .onepassword.items.github -}}
 {{- $delta := lookPath "delta" -}}
+{{- $hunk := lookPath "hunk" -}}
+{{/* Git resolves pager and filter commands with its own PATH, which may lack
+     Homebrew's bin dir (GUI apps, non-login shells). Use the absolute path found
+     at render time, and fall back to a system tool if it has since been removed.
+     Each path is shell-quoted, then the whole command is escaped for git's
+     double-quoted config syntax. Windows keeps bare names: its native paths hold
+     backslashes git would read as escapes. */ -}}
+{{- $pagerCmd := "less" -}}
+{{- $filterCmd := "" -}}
+{{- $hunkCmd := "" -}}
+{{- if eq .chezmoi.os "windows" -}}
+{{-   if $delta }}{{ $pagerCmd = "delta" }}{{ $filterCmd = "delta --color-only" }}{{ end -}}
+{{-   if $hunk }}{{ $hunkCmd = "hunk pager" }}{{ end -}}
+{{- else -}}
+{{-   if $delta -}}
+{{-     $q := printf "'%s'" ($delta | replace "'" "'\\''") -}}
+{{-     $pagerCmd = printf "[ -x %s ] && exec %s || exec less" $q $q -}}
+{{-     $filterCmd = printf "[ -x %s ] && exec %s --color-only || exec cat" $q $q -}}
+{{-   end -}}
+{{-   if $hunk -}}
+{{-     $q := printf "'%s'" ($hunk | replace "'" "'\\''") -}}
+{{-     $hunkCmd = printf "[ -x %s ] && exec %s pager || exec less" $q $q -}}
+{{-   end -}}
+{{- end -}}
+{{- $pagerCmd = printf "\"%s\"" ($pagerCmd | replace "\\" "\\\\" | replace "\"" "\\\"") -}}
+{{- $filterCmd = printf "\"%s\"" ($filterCmd | replace "\\" "\\\\" | replace "\"" "\\\"") -}}
+{{- $hunkCmd = printf "\"%s\"" ($hunkCmd | replace "\\" "\\\\" | replace "\"" "\\\"") -}}
 
 {{- if and (eq .chezmoi.os "darwin") (stat "/Applications/Komet.app") -}}
 {{- $editor = "/Applications/Komet.app/Contents/MacOS/Komet" -}}
@@ -73,7 +100,7 @@ dell = branch -d
 [core]
 editor = {{ $editor }}
 {{/* delta passes non-diff output (log, branch, …) through to less unchanged */ -}}
-pager = {{ if $delta }}delta{{ else }}less{{ end }}
+pager = {{ $pagerCmd }}
 
 [checkout]
 workers = -1
@@ -128,12 +155,12 @@ navigate = true
 {{/* Shell PAGER is bat; navigate only works when delta launches less itself */ -}}
 pager = less
 [interactive]
-diffFilter = delta --color-only
+diffFilter = {{ $filterCmd }}
 {{- end }}
-{{- if lookPath "hunk" }}
+{{- if $hunk }}
 [pager]
 {{/* Only working-tree diffs use hunk; core.pager covers show, log, blame, etc. */ -}}
-diff = hunk pager
+diff = {{ $hunkCmd }}
 {{- end }}
 [pull]
 rebase = true
