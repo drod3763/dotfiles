@@ -52,6 +52,31 @@
       "Bash(gh api repos/*/pulls/*/requested_reviewers *)"
     ]
   },
+  "sandbox": {
+    "enabled": true,
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "*.githubusercontent.com",
+        "ghcr.io",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "formulae.brew.sh",
+        "*.1password.com"
+      ],
+      "allowUnixSockets": [
+        "{{ .chezmoi.homeDir }}/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+      ]
+    },
+    "filesystem": {
+      "allowWrite": [
+        "~/.config/chezmoi/chezmoi-agent.toml"
+      ]
+    }
+  },
   "enableAllProjectMcpServers": true,
   "hooks": {
     "Notification": [
