@@ -54,6 +54,9 @@
   },
   "sandbox": {
     "enabled": true,
+{{- if eq .chezmoi.os "darwin" }}
+    "enableWeakerNetworkIsolation": true,
+{{- end }}
     "network": {
       "allowedDomains": [
         "github.com",
@@ -74,6 +77,9 @@
     "filesystem": {
       "allowWrite": [
         "~/.config/chezmoi/chezmoi-agent.toml"
+{{- if eq .chezmoi.os "darwin" }},
+        {{ output "getconf" "DARWIN_USER_TEMP_DIR" | trim | toJson }}
+{{- end }}
       ]
     }
   },
