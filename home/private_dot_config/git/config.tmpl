@@ -4,6 +4,10 @@
 {{- $mergeCmd := "" -}}
 {{- $github := .onepassword.items.github -}}
 {{- $delta := lookPath "delta" -}}
+{{- $hunk := lookPath "hunk" -}}
+{{/* Git resolves pager and filter commands with its own PATH, which may lack
+     Homebrew's bin dir (GUI apps, non-login shells). Use the absolute path found
+     at render time, and fall back to a system tool if it has since been removed. */ -}}
 
 {{- if and (eq .chezmoi.os "darwin") (stat "/Applications/Komet.app") -}}
 {{- $editor = "/Applications/Komet.app/Contents/MacOS/Komet" -}}
@@ -73,7 +77,7 @@ dell = branch -d
 [core]
 editor = {{ $editor }}
 {{/* delta passes non-diff output (log, branch, …) through to less unchanged */ -}}
-pager = {{ if $delta }}delta{{ else }}less{{ end }}
+pager = {{ if $delta }}"[ -x {{ $delta }} ] && exec {{ $delta }} || exec less"{{ else }}less{{ end }}
 
 [checkout]
 workers = -1
@@ -128,12 +132,12 @@ navigate = true
 {{/* Shell PAGER is bat; navigate only works when delta launches less itself */ -}}
 pager = less
 [interactive]
-diffFilter = delta --color-only
+diffFilter = "[ -x {{ $delta }} ] && exec {{ $delta }} --color-only || exec cat"
 {{- end }}
-{{- if lookPath "hunk" }}
+{{- if $hunk }}
 [pager]
 {{/* Only working-tree diffs use hunk; core.pager covers show, log, blame, etc. */ -}}
-diff = hunk pager
+diff = "[ -x {{ $hunk }} ] && exec {{ $hunk }} pager || exec less"
 {{- end }}
 [pull]
 rebase = true
