@@ -198,3 +198,14 @@ write_moshi_live() {
   run jq -e '.enabledPlugins["codex@openai-codex"] == false and .enabledPlugins["local@market"] == true' "${OUTPUT_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN a retired path ending at an array index EXPECT failure without output" {
+  render_with_retired '{"claude_code": {"retired_settings": {"keys": [["hooks", "Stop", 0]], "hook_commands": []}}}'
+  input_file="${TEST_TMPDIR}/input.json"
+  jq '.hooks.Stop = [{"hooks": [{"command": "local-hook", "type": "command"}]}]' "${MANAGED_FILE}" >"${input_file}"
+
+  run bash -c '"${0}" <"${1}" >"${2}"' "${RENDERED_SCRIPT}" "${input_file}" "${OUTPUT_FILE}"
+
+  [[ "${status}" -ne 0 ]]
+  [[ ! -s "${OUTPUT_FILE}" ]]
+}
