@@ -106,8 +106,9 @@
   {{- $seed := dict "scope" $scope "installPath" $installPath "version" $version "installedAt" $timestamp "lastUpdated" $timestamp "gitCommitSha" $gitCommitSha -}}
   {{- $_ := set $out.install_seeds $key $seed -}}
   {{- $_ := set $out "active_plugins" (concat ($out.active_plugins | default (list)) (list $key)) -}}
-  {{- if and $enabled (eq $scope "user") -}}
-    {{- $_ := set $out.enabledPlugins $key true -}}
+  {{- /* Emit false, not nothing, so a merge into the live settings.json turns a disabled plugin off. */ -}}
+  {{- if eq $scope "user" -}}
+    {{- $_ := set $out.enabledPlugins $key $enabled -}}
   {{- end -}}
 {{- end -}}
 {{ $out | toJson }}

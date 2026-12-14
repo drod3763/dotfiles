@@ -187,3 +187,14 @@ write_moshi_live() {
   run jq -e '(.hooks.Notification | length) == 2 and (.hooks.Stop | length) == 1' "${OUTPUT_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN a user plugin disabled in its manifest but enabled live EXPECT it disabled" {
+  render_with_retired '{"claude_code": {"plugins": {"codex@openai-codex": {"enabled": false}}}}'
+  input_file="${TEST_TMPDIR}/input.json"
+  jq '.enabledPlugins["codex@openai-codex"] = true | .enabledPlugins["local@market"] = true' "${MANAGED_FILE}" >"${input_file}"
+
+  run_modify "${input_file}"
+
+  run jq -e '.enabledPlugins["codex@openai-codex"] == false and .enabledPlugins["local@market"] == true' "${OUTPUT_FILE}"
+  [[ "${status}" -eq 0 ]]
+}

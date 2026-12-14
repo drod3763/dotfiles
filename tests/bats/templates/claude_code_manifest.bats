@@ -88,7 +88,7 @@ JSON
 
   run jq -e '.install_seeds."disabled-test@agentic-tools"["version"] == "1.0.0"' "${plugin_json}"
   [ "${status}" -eq 0 ]
-  run jq -e '.enabledPlugins."disabled-test@agentic-tools" == null' "${plugin_json}"
+  run jq -e '.enabledPlugins."disabled-test@agentic-tools" == false' "${plugin_json}"
   [ "${status}" -eq 0 ]
 }
 
