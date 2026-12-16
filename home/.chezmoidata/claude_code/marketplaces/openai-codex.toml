@@ -2,4 +2,4 @@
 type = "common"
 owned = true
 source = "github"
-repo = "openai/codex-plugin-cc"
+repo = "drod3763/codex-plugin-cc"
