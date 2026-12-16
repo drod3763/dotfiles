@@ -58,7 +58,7 @@
     "enableWeakerNetworkIsolation": true,
 {{- end }}
     "excludedCommands": [
-      "node *codex-companion.mjs adversarial-review *"
+      "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH node {{ .chezmoi.homeDir }}/.config/claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/review.mjs run *"
     ],
     "network": {
       "allowedDomains": [
