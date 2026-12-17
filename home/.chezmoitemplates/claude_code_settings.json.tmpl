@@ -54,6 +54,7 @@
   },
   "sandbox": {
     "enabled": true,
+    "autoAllowBashIfSandboxed": false,
 {{- if eq .chezmoi.os "darwin" }}
     "enableWeakerNetworkIsolation": true,
 {{- end }}
