@@ -3,3 +3,5 @@
 *.local*
 .x
 shell.nix
+
+**/.claude/.cc-writes/
