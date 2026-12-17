@@ -9,6 +9,10 @@
     {{- $ignore = concat $ignore (get $ignoreData "not_linux" | default (list)) -}}
 {{- end }}
 
+{{- if .personal }}
+    {{- $ignore = concat $ignore (get $ignoreData "personal" | default (list)) -}}
+{{- end }}
+
 {{- $packageCatalog := includeTemplate "package_catalog_resolver.tmpl" . | mustFromJson -}}
 {{- range ($packageCatalog.inactive_config_paths | default (list)) -}}
     {{- $ignore = concat $ignore (list .) -}}
