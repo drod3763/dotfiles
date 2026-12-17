@@ -1,0 +1,29 @@
+{{- $item := .onepassword.items.agent_service_account_token -}}
+{{- $vault := index .onepassword.vaults $item.vault -}}
+#!/bin/bash
+# Writes the agents 1Password service account token that ~/.zshenv exports in
+# AI agent shells. The token is fetched at run time and never rendered: chezmoi
+# diff prints rendered files and scripts, and agents run it routinely. Only its
+# hash appears here, so a rotated token reruns this script.
+# token sha256: {{ includeTemplate "onepassword_field.tmpl" (dict "item" $item.item "vault" $vault "field_id" $item.fields.credential) | sha256sum }}
+
+set -euo pipefail
+
+token_dir="${HOME}/.config/op"
+token_file="${token_dir}/agent-service-account-token"
+
+umask 077
+mkdir -p "${token_dir}"
+chmod 700 "${token_dir}"
+
+token="$(op item get "{{ $item.item }}" --vault "{{ $vault }}" --fields {{ $item.fields.credential }} --reveal)"
+if [[ -z ${token} ]]; then
+  echo "agent service account token: 1Password returned nothing; leaving ${token_file} unchanged" >&2
+  exit 1
+fi
+
+tmp_file="$(mktemp "${token_dir}/.agent-service-account-token.XXXXXX")"
+trap 'rm -f "${tmp_file}"' EXIT
+printf '%s' "${token}" >"${tmp_file}"
+mv -f "${tmp_file}" "${token_file}"
+trap - EXIT

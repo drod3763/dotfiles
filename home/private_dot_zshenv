@@ -5,3 +5,20 @@ ZDOTDIR=~/.config/zsh
 
 # Do not create world-writable files by default.
 umask o-w
+
+# AI agents run every command in a fresh shell with no terminal, so the
+# 1Password app integration asks for approval on every `op` call. Give agent
+# shells a read-only service account instead; interactive shells are untouched.
+if [[ -n ${AI_AGENT:-}${CLAUDECODE:-} && -z ${OP_SERVICE_ACCOUNT_TOKEN:-} && -r ~/.config/op/agent-service-account-token ]]; then
+  OP_SERVICE_ACCOUNT_TOKEN="$(<~/.config/op/agent-service-account-token)"
+  export OP_SERVICE_ACCOUNT_TOKEN
+  # Service accounts are not tied to an app-integration account.
+  unset OP_ACCOUNT
+fi
+
+# chezmoi refuses account mode while a token is set; ~/.local/shims/chezmoi
+# handles that. Non-interactive shells never source .zshrc's PATH section, so
+# put the shim first here, where every agent shell and its scripts see it.
+if [[ -n ${AI_AGENT:-}${CLAUDECODE:-} && -n ${OP_SERVICE_ACCOUNT_TOKEN:-} && :${PATH}: != *:${HOME}/.local/shims:* ]]; then
+  PATH="${HOME}/.local/shims:${PATH}"
+fi
