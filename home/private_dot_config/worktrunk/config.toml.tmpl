@@ -1,7 +1,0 @@
-# Worktrunk user config. Worktrunk's own template syntax is quoted so chezmoi
-# passes it through unchanged.
-
-# Every repo's worktrees go under ~/Projects, including repos that live
-# elsewhere (like this chezmoi source), so the Claude Code Bash sandbox can
-# write to them (allowWrite covers ~/Projects).
-worktree-path = "{{ .chezmoi.homeDir }}/Projects/{{ "{{ repo }}" }}.{{ "{{ branch | sanitize }}" }}"
