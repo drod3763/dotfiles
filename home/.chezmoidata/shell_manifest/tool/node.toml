@@ -16,7 +16,6 @@ priority = 245
 
 [shell_manifest.entries.node-tooling.rules]
 when_tool = "mise"
-when_personal = "false"
 
 [shell_manifest.entries.node-tooling.exports.NPM_CONFIG_USERCONFIG]
 kind = "literal"
