@@ -1,0 +1,24 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  Worktrunk user config. Only worktree-path is managed here: every other
+  setting in the live file (aliases, hooks, per-project tables) is kept.
+
+  Every repo's worktrees go under ~/Projects, including repos that live
+  elsewhere (like this chezmoi source), so the Claude Code Bash sandbox can
+  write to them (allowWrite covers ~/Projects).
+
+  A live file that isn't valid TOML makes fromToml fail, so chezmoi stops
+  without replacing it. When worktree-path already has the managed value, the
+  file is passed through unchanged, so its comments and layout survive.
+*/ -}}
+{{- $want := printf "%s/Projects/{{ repo }}.{{ branch | sanitize }}" .chezmoi.homeDir -}}
+{{- $config := dict -}}
+{{- if .chezmoi.stdin -}}
+{{-   $config = fromToml .chezmoi.stdin -}}
+{{- end -}}
+{{- if and .chezmoi.stdin (eq (get $config "worktree-path" | toString) $want) -}}
+{{-   .chezmoi.stdin -}}
+{{- else -}}
+{{-   $_ := set $config "worktree-path" $want -}}
+{{-   toToml $config -}}
+{{- end -}}
