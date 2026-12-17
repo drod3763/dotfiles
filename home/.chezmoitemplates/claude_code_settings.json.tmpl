@@ -58,7 +58,7 @@
     "enableWeakerNetworkIsolation": true,
 {{- end }}
     "excludedCommands": [
-      "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH node {{ .chezmoi.homeDir }}/.config/claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/review.mjs run *"
+      "node {{ .chezmoi.homeDir }}/.config/claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/review.mjs run *"
     ],
     "network": {
       "allowedDomains": [
