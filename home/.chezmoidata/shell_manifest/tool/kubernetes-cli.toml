@@ -4,3 +4,4 @@ type = "work"
 target_class = "all"
 brew_formula_name = "kubernetes-cli"
 brew_formula_args = "link: false"
+config_file_locations = [".kube"]
