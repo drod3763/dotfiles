@@ -8,8 +8,9 @@ pnpm = "10"
 {{- end }}
 
 [settings]
-npm.package_manager = "bun"
+npm.package_manager = "aube"
 idiomatic_version_file_enable_tools = ["node", "npm", "pnpm", "bun"{{ if not .personal }}, "dotnet"{{ end }}]
+paranoid = true
 {{- if not .personal }}
 dotnet.cli_telemetry_optout = true
 {{- end }}
