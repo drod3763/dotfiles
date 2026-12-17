@@ -44,10 +44,3 @@ windows = [
   ".vim",
   ".vimrc",
 ]
-
-# App config that iCloud syncs on personal machines. Work machines block
-# iCloud, so chezmoi keeps managing these there.
-personal = [
-  "Library/Application Support/PopClip",
-  "Library/Preferences/com.pilotmoon.popclip.plist",
-]
