@@ -1,0 +1,9 @@
+{{- /*
+  Personal machines publish to registry.npmjs.org with a token from 1Password.
+  Work machines point npm at ~/.config/npm/npmrc (NPM_CONFIG_USERCONFIG), so
+  this renders empty there and chezmoi leaves no ~/.npmrc behind.
+*/ -}}
+{{- if .personal -}}
+{{- $npm := .onepassword.items.npm_token -}}
+//registry.npmjs.org/:_authToken={{ includeTemplate "onepassword_field.tmpl" (dict "item" $npm.item "vault" $npm.vault "field_id" $npm.fields.credential) }}
+{{ end -}}
