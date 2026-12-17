@@ -1,6 +1,6 @@
 [package_catalog.packages."tailscale"]
 os = "mac"
-type = "common"
+type = "personal"
 target_class = "all"
 brew_formula_name = "tailscale"
 
