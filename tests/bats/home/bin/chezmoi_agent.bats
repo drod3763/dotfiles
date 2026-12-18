@@ -1,0 +1,69 @@
+#!/usr/bin/env bats
+
+# `chezmoi agent` renders the whole source with fake secrets. These run the
+# real plugin against this checkout, with a trap `op` first on PATH: any call
+# that reaches it is a real 1Password read the plugin should have prevented.
+
+setup() {
+  bats_require_minimum_version 1.5.0
+
+  REPO_ROOT="$(git rev-parse --show-toplevel)"
+  TEST_TMPDIR="$(mktemp -d)"
+  PLUGIN="${REPO_ROOT}/home/bin/executable_chezmoi-agent"
+  FAKE_OP="${REPO_ROOT}/home/dot_local/libexec/chezmoi-agent/executable_op"
+
+  export CHEZMOI_AGENT_SOURCE="${REPO_ROOT}/home"
+  export CHEZMOI_AGENT_FAKE_OP="${FAKE_OP}"
+  export XDG_STATE_HOME="${TEST_TMPDIR}/state"
+  AGENT_HOME="${XDG_STATE_HOME}/chezmoi-agent/home"
+
+  mkdir -p "${TEST_TMPDIR}/trap-bin"
+  OP_CALLS="${TEST_TMPDIR}/real-op-calls"
+  printf '#!/bin/sh\necho "$*" >>"%s"\nexit 99\n' "${OP_CALLS}" >"${TEST_TMPDIR}/trap-bin/op"
+  chmod +x "${TEST_TMPDIR}/trap-bin/op"
+  export PATH="${TEST_TMPDIR}/trap-bin:${PATH}"
+}
+
+teardown() {
+  rm -rf "${TEST_TMPDIR}"
+}
+
+@test "GIVEN chezmoi agent apply EXPECT every target renders without a real op call" {
+  run bash "${PLUGIN}" apply
+  [ "${status}" -eq 0 ]
+  [ ! -e "${OP_CALLS}" ]
+  [ -n "$(find "${AGENT_HOME}" -type f -print -quit)" ]
+}
+
+@test "GIVEN a 1Password-backed file EXPECT it holds only fake values" {
+  bash "${PLUGIN}" apply
+  grep -q 'FAKE-' "${AGENT_HOME}/.config/npm/npmrc"
+  grep -q 'FAKE-' "${AGENT_HOME}/.config/git/config"
+}
+
+@test "GIVEN a service account token in the environment EXPECT it never reaches chezmoi" {
+  OP_SERVICE_ACCOUNT_TOKEN="ops_not_a_real_token" run bash "${PLUGIN}" apply
+  [ "${status}" -eq 0 ]
+  [ ! -e "${OP_CALLS}" ]
+}
+
+@test "GIVEN chezmoi agent apply EXPECT scripts and encrypted files are left out" {
+  bash "${PLUGIN}" apply
+  [ -z "$(find "${AGENT_HOME}" -name '*.age' -print -quit)" ]
+  run bash "${PLUGIN}" managed --include scripts
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "GIVEN an unsupported subcommand EXPECT chezmoi agent refuses it" {
+  run bash "${PLUGIN}" init
+  [ "${status}" -eq 2 ]
+}
+
+@test "GIVEN an op command other than item get EXPECT the fake op refuses it" {
+  printf '{}' >"${TEST_TMPDIR}/fixtures.json"
+  CHEZMOI_AGENT_OP_FIXTURES="${TEST_TMPDIR}/fixtures.json" run bash "${FAKE_OP}" read "op://dev/item/field"
+  [ "${status}" -ne 0 ]
+  CHEZMOI_AGENT_OP_FIXTURES="${TEST_TMPDIR}/fixtures.json" run bash "${FAKE_OP}" item get unknownitem --format json
+  [ "${status}" -ne 0 ]
+}

@@ -1,0 +1,121 @@
+#!/bin/bash
+# chezmoi plugin: `chezmoi agent <command> [args]`.
+#
+# Runs chezmoi with every secret faked, for AI agents. 1Password reads go to a
+# fake `op` that answers with placeholder values, and everything else that can
+# reach secret material or change the machine is left out: encrypted files
+# (age identities), externals, scripts and hooks. Output goes to a scratch home,
+# never the real one, and chezmoi's state is kept apart from the real state.
+set -euo pipefail
+
+usage() {
+  echo "usage: chezmoi agent <apply|diff|status|managed|cat|execute-template|data|reset> [args]" >&2
+  exit 2
+}
+[[ $# -gt 0 ]] || usage
+
+work="${XDG_STATE_HOME:-${HOME}/.local/state}/chezmoi-agent"
+# Overridable for tests and for trying a branch before it is applied.
+fake_op="${CHEZMOI_AGENT_FAKE_OP:-${HOME}/.local/libexec/chezmoi-agent/op}"
+
+if [[ $1 == reset ]]; then
+  rm -rf "${work}"
+  exit 0
+fi
+
+# The real chezmoi, skipping wrappers such as ~/.local/shims/chezmoi.
+real=""
+IFS=: read -ra path_dirs <<<"${PATH}"
+for dir in "${path_dirs[@]}"; do
+  [[ -n ${dir} && ${dir} != "${HOME}/.local/shims" && -x "${dir}/chezmoi" ]] || continue
+  real="${dir}/chezmoi"
+  break
+done
+[[ -n ${real} ]] || {
+  echo "chezmoi agent: no chezmoi binary found on PATH" >&2
+  exit 127
+}
+[[ -x ${fake_op} ]] || {
+  echo "chezmoi agent: missing fake op at ${fake_op}" >&2
+  exit 1
+}
+
+mkdir -p "${work}/home" "${work}/cache"
+chmod 700 "${work}"
+
+# Config: the user's own settings and data, with every secret path cut off.
+"${real}" dump-config --format json >"${work}/user-config.json"
+/usr/bin/python3 -I - "${work}" "${fake_op}" <<'PY'
+import json, sys
+work, fake_op = sys.argv[1], sys.argv[2]
+c = json.load(open(work + "/user-config.json"))
+import os
+if os.environ.get("CHEZMOI_AGENT_SOURCE"):
+    c["sourceDir"] = os.environ["CHEZMOI_AGENT_SOURCE"]
+c["destDir"] = work + "/home"
+c["cacheDir"] = work + "/cache"
+c["onepassword"] = {"command": fake_op, "mode": "account", "prompt": False}
+c["hooks"] = {}
+# Templates check this to leave out what fake secrets would break.
+c.setdefault("data", {})["chezmoiAgent"] = True
+c.setdefault("age", {})["identities"] = []
+c["age"]["identity"] = ""
+c.get("edit", {}).update({"apply": False})
+c.get("git", {}).update({"autoadd": False, "autocommit": False, "autopush": False})
+json.dump(c, open(work + "/config.json", "w"), indent=1)
+PY
+
+"${real}" --config "${work}/config.json" --config-format json data --format json >"${work}/data.json"
+source_dir="$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceDir"])' "${work}/config.json")"
+/usr/bin/python3 -I - "${work}" "${source_dir}" <<'PY'
+import json, os, re, sys
+work, source_dir = sys.argv[1], sys.argv[2]
+op = json.load(open(work + "/data.json")).get("onepassword", {})
+# Labels and field IDs some templates pass literally rather than through
+# .onepassword.items; every fake item carries them too.
+literal = set()
+for root, _, files in os.walk(source_dir):
+    for f in files:
+        try:
+            text = open(os.path.join(root, f), errors="ignore").read()
+        except OSError:
+            continue
+        literal.update(re.findall(r'"(?:label|field_id)" "([^"]+)"', text))
+fixtures = {}
+def add(item, name, fields):
+    entry = fixtures.setdefault(item, {"id": item, "title": "FAKE " + name, "fields": [], "urls": []})
+    for key, ref in (fields or {}).items():
+        value = "FAKE-%s-%s" % (name, key)
+        entry["fields"].append({"id": ref, "label": ref, "value": value})
+        entry["urls"].append({"label": ref, "href": "fake.invalid/%s/%s" % (name, key)})
+for name, spec in op.get("items", {}).items():
+    add(spec["item"], name, spec.get("fields"))
+    add(spec["item"], name, {ref: ref for ref in sorted(literal)})
+for i, spec in enumerate(op.get("age_identities", [])):
+    add(spec["item"], "age_identity_%d" % i, {"credential": "credential"})
+json.dump(fixtures, open(work + "/op-fixtures.json", "w"), indent=1)
+PY
+
+# Nothing below may reach the real 1Password: drop its credentials and
+# account selection along with the token chezmoi refuses in account mode.
+while IFS= read -r var; do
+  unset "${var}"
+done < <(compgen -e | grep '^OP_' || true)
+export CHEZMOI_AGENT_OP_FIXTURES="${work}/op-fixtures.json"
+cmd="$1"
+shift
+global=(--config "${work}/config.json" --config-format json
+  --persistent-state "${work}/state.boltdb" --cache "${work}/cache"
+  --destination "${work}/home" --no-tty --refresh-externals=never)
+case "${cmd}" in
+apply | diff | status | managed | cat | verify)
+  exec "${real}" "${global[@]}" "${cmd}" --exclude encrypted,externals,scripts "$@"
+  ;;
+execute-template | data | ignored | source-path | target-path)
+  exec "${real}" "${global[@]}" "${cmd}" "$@"
+  ;;
+*)
+  echo "chezmoi agent: '${cmd}' isn't supported" >&2
+  usage
+  ;;
+esac
