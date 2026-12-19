@@ -29,7 +29,8 @@ fi
 
 case "${1:-}" in
 apply | diff | status | managed | cat | verify | execute-template | data | ignored | source-path | target-path | reset)
-  exec "${real}" agent "$@"
+  # The plugin calls chezmoi itself; point it past this shim.
+  CHEZMOI_AGENT_REAL_CHEZMOI="${real}" exec "${real}" agent "$@"
   ;;
 agent | add | forget | chattr | git | help | version | --version | -h | --help | completion)
   exec "${real}" "$@"
