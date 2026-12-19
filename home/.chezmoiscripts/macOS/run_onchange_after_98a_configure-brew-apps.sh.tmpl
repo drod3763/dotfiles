@@ -25,7 +25,7 @@ if [[ ! -d "${HOME}/.config/yazi/flavors/catppuccin-mocha.yazi" ]]; then
 fi
 {{ end -}}
 
-{{ if and (not .personal) (not .transient) -}}
+{{ if not .transient -}}
 # Power Protect for Amphetamine: companion cask whose installer requires Amphetamine.
 # The Brewfile only includes it once Amphetamine exists at render time; this covers the
 # fresh-machine first apply, where mas installs Amphetamine after the cask phase.

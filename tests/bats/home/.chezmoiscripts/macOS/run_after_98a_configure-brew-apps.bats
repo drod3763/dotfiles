@@ -59,19 +59,32 @@ printf '%s\n' "$*" >> "${MOCK_SUDO_CALLS_FILE:?}"
 exit 0
 EOF
 
+  # Never reach the real Homebrew: the Power Protect fallback checks
+  # /Applications/Amphetamine.app, which exists on a real Mac. Report it as
+  # already installed unless a test says otherwise.
+  cat > "${MOCK_BIN_DIR}/brew" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${MOCK_BREW_CALLS_FILE:?}"
+if [[ "${1:-}" == "list" ]]; then
+  exit "${MOCK_BREW_LIST_STATUS:-0}"
+fi
+exit 0
+EOF
+
   # The sudo keepalive's `sleep 10` outlives stop_sudo_keepalive and holds bats' fds open for 10s.
   cat > "${MOCK_BIN_DIR}/sleep" <<'EOF'
 #!/usr/bin/env bash
 /bin/sleep 0.01
 EOF
 
-  chmod +x "${MOCK_BIN_DIR}/tldr" "${MOCK_BIN_DIR}/defaults" "${MOCK_BIN_DIR}/ya" "${MOCK_BIN_DIR}/java" "${MOCK_BIN_DIR}/sudo" "${MOCK_BIN_DIR}/curl" "${MOCK_BIN_DIR}/sleep"
+  chmod +x "${MOCK_BIN_DIR}/tldr" "${MOCK_BIN_DIR}/defaults" "${MOCK_BIN_DIR}/ya" "${MOCK_BIN_DIR}/java" "${MOCK_BIN_DIR}/sudo" "${MOCK_BIN_DIR}/curl" "${MOCK_BIN_DIR}/sleep" "${MOCK_BIN_DIR}/brew"
 
   export PATH="${MOCK_BIN_DIR}:${PATH}"
   export MOCK_YA_CALLS_FILE="${TEST_TMPDIR}/ya.calls"
   export MOCK_SUDO_CALLS_FILE="${TEST_TMPDIR}/sudo.calls"
   export MOCK_DEFAULTS_CALLS_FILE="${TEST_TMPDIR}/defaults.calls"
   export MOCK_CURL_CALLS_FILE="${TEST_TMPDIR}/curl.calls"
+  export MOCK_BREW_CALLS_FILE="${TEST_TMPDIR}/brew.calls"
   export MOCK_ITERM_MARKER_FILE="${TEST_TMPDIR}/iterm-installer.ran"
 
   RENDERED_SCRIPT="${TEST_TMPDIR}/run_after_98a_configure-brew-apps.sh"
@@ -146,3 +159,14 @@ teardown() {
   [[ "${status}" -eq 0 ]]
 }
 
+@test "GIVEN personal profile EXPECT Power Protect first-apply fallback is rendered" {
+  render_script '{"personal":true,"transient":false}'
+  run grep -q 'brew install --cask drod3763/tap/amphetamine-power-protect' "${RENDERED_SCRIPT}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN transient machine EXPECT no Power Protect fallback" {
+  render_script '{"personal":true,"transient":true}'
+  run grep -q 'amphetamine-power-protect' "${RENDERED_SCRIPT}"
+  [[ "${status}" -ne 0 ]]
+}
