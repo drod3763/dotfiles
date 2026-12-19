@@ -53,6 +53,27 @@ for label in "${tailscaled_labels[@]}"; do
   retire_daemon "${label}"
 done
 
+# `sudo brew services start` left parts of the tailscale keg owned by root, and
+# install-packages' `brew bundle cleanup` runs as this user, so it can't remove
+# the formula once it leaves the Brewfile. Hand the keg back once no tailscaled
+# daemon is left to use it. This checks on every apply, so a Mac whose daemon was
+# retired by an earlier run still recovers.
+daemon_left=0
+for label in "${tailscaled_labels[@]}"; do
+  [[ -f "${daemons_dir}/${label}.plist" ]] && daemon_left=1
+done
+if [[ ${daemon_left} -eq 0 ]]; then
+  brew_prefix="${CHEZMOI_BREW_PREFIX:-$("${CHEZMOI_BREW_BIN:-$(command -v brew || printf '%s' /opt/homebrew/bin/brew)}" --prefix 2>/dev/null || true)}"
+  keg_owner="${CHEZMOI_BREW_OWNER:-$(id -un)}"
+  for path in "${brew_prefix}/Cellar/tailscale" "${brew_prefix}/opt/tailscale"; do
+    [[ -n ${brew_prefix} && (-e ${path} || -L ${path}) ]] || continue
+    if [[ -n "$(find "${path}" ! -user "${keg_owner}" -print -quit 2>/dev/null || true)" ]]; then
+      with_sudo chown -hR "${keg_owner}" "${path}"
+      printf '%s\n' "Gave ${path} back to ${keg_owner} so Homebrew can remove it."
+    fi
+  done
+fi
+
 retire_daemon local.tailnet-routes
 if [[ -f "${routes_helper}" ]]; then
   with_sudo rm -f "${routes_helper}"

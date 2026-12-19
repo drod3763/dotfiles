@@ -176,3 +176,56 @@ run_script() {
   [[ -z "${output}" ]] || false
   [[ ! -s "${MOCK_CALLS_FILE}" ]] || false
 }
+
+# A keg `sudo brew services start` left partly root-owned. CHEZMOI_BREW_OWNER
+# stands in for the user, so the test's own files count as someone else's.
+make_root_owned_keg() {
+  export CHEZMOI_BREW_PREFIX="${TEST_TMPDIR}/homebrew"
+  mkdir -p "${CHEZMOI_BREW_PREFIX}/Cellar/tailscale/1.104.5/bin" "${CHEZMOI_BREW_PREFIX}/opt"
+  touch "${CHEZMOI_BREW_PREFIX}/Cellar/tailscale/1.104.5/bin/tailscaled"
+  ln -s ../Cellar/tailscale/1.104.5 "${CHEZMOI_BREW_PREFIX}/opt/tailscale"
+  cat >"${MOCK_BIN_DIR}/chown" <<'MOCK'
+#!/bin/bash
+printf 'chown %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
+MOCK
+  chmod +x "${MOCK_BIN_DIR}/chown"
+}
+
+@test "GIVEN retired daemon and a root-owned tailscale keg EXPECT keg handed back to the user" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+  make_root_owned_keg
+
+  run_script MOCK_APP_STATE=Running MOCK_CASK_INSTALLED=1 CHEZMOI_BREW_OWNER=nobody
+
+  [[ "${status}" -eq 0 ]] || false
+  grep -qx "sudo chown -hR nobody ${CHEZMOI_BREW_PREFIX}/Cellar/tailscale" "${MOCK_CALLS_FILE}"
+  grep -qx "sudo chown -hR nobody ${CHEZMOI_BREW_PREFIX}/opt/tailscale" "${MOCK_CALLS_FILE}"
+}
+
+@test "GIVEN daemon already gone on an earlier apply EXPECT root-owned keg still handed back" {
+  make_root_owned_keg
+
+  run_script CHEZMOI_BREW_OWNER=nobody
+
+  [[ "${status}" -eq 0 ]] || false
+  grep -qx "sudo chown -hR nobody ${CHEZMOI_BREW_PREFIX}/Cellar/tailscale" "${MOCK_CALLS_FILE}"
+}
+
+@test "GIVEN brew tailscaled kept for the app EXPECT keg left root-owned" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+  make_root_owned_keg
+
+  run_script CHEZMOI_BREW_OWNER=nobody
+
+  [[ "${status}" -eq 0 ]] || false
+  ! grep -q '^sudo chown' "${MOCK_CALLS_FILE}" || false
+}
+
+@test "GIVEN a keg the user already owns EXPECT no chown" {
+  make_root_owned_keg
+
+  run_script CHEZMOI_BREW_OWNER="$(id -un)"
+
+  [[ "${status}" -eq 0 ]] || false
+  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+}
