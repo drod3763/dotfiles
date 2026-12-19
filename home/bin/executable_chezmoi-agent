@@ -23,10 +23,13 @@ if [[ $1 == reset ]]; then
   exit 0
 fi
 
-# The real chezmoi, skipping wrappers such as ~/.local/shims/chezmoi.
-real=""
+# The real chezmoi, skipping wrappers such as ~/.local/shims/chezmoi. The shim
+# passes its own answer, which survives any spelling of the shims dir on PATH.
+real="${CHEZMOI_AGENT_REAL_CHEZMOI:-}"
+[[ -z ${real} || -x ${real} ]] || real=""
 IFS=: read -ra path_dirs <<<"${PATH}"
 for dir in "${path_dirs[@]}"; do
+  [[ -z ${real} ]] || break
   [[ -n ${dir} && ${dir} != "${HOME}/.local/shims" && -x "${dir}/chezmoi" ]] || continue
   real="${dir}/chezmoi"
   break
