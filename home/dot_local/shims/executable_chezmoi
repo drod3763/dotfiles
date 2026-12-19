@@ -1,0 +1,45 @@
+#!/bin/bash
+# chezmoi shim. Your own shells pass straight through to the real chezmoi.
+# AI agent shells (the markers ~/.zshenv checks) hold no 1Password access, so
+# commands that render the source go to `chezmoi agent`, which fakes every
+# secret and writes to a scratch home. Commands that only touch the source
+# repo pass through; anything that could change this machine is refused.
+set -euo pipefail
+
+self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+real=""
+IFS=: read -ra path_dirs <<<"${PATH}"
+for dir in "${path_dirs[@]}"; do
+  [[ -n ${dir} && -d ${dir} ]] || continue
+  resolved="$(cd "${dir}" && pwd -P)" || continue
+  [[ ${resolved} != "${self_dir}" ]] || continue
+  if [[ -x "${dir}/chezmoi" ]]; then
+    real="${dir}/chezmoi"
+    break
+  fi
+done
+if [[ -z ${real} ]]; then
+  echo "chezmoi shim: no chezmoi binary found on PATH" >&2
+  exit 127
+fi
+
+if [[ -z ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
+  exec "${real}" "$@"
+fi
+
+case "${1:-}" in
+apply | diff | status | managed | cat | verify | execute-template | data | ignored | source-path | target-path | reset)
+  exec "${real}" agent "$@"
+  ;;
+agent | add | forget | chattr | git | help | version | --version | -h | --help | completion)
+  exec "${real}" "$@"
+  ;;
+*)
+  {
+    echo "chezmoi: '${1:-}' isn't available in agent shells, which have no 1Password access."
+    echo "Use: chezmoi diff|apply|status|cat|verify|execute-template|data (rendered with fake secrets into a scratch home),"
+    echo "or add|forget|chattr|git for source changes. Ask the user to run anything else, such as a real apply."
+  } >&2
+  exit 2
+  ;;
+esac
