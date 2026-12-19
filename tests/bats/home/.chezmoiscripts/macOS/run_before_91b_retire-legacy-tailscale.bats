@@ -257,20 +257,31 @@ MOCK
   ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
 }
 
-@test "GIVEN a loaded tailscaled job with no plist EXPECT keg left root-owned" {
+@test "GIVEN a loaded tailscaled job with no plist EXPECT apply stopped before cleanup can remove the formula" {
   make_root_owned_keg
 
   run_script CHEZMOI_BREW_OWNER=nobody MOCK_STUCK_LABELS=homebrew.mxcl.tailscale
 
-  [[ "${status}" -eq 0 ]] || false
+  [[ "${status}" -ne 0 ]] || false
+  [[ "${output}" == *"sudo launchctl bootout system/homebrew.mxcl.tailscale"* ]] || false
   ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
 }
 
-@test "GIVEN a tailscaled process still running EXPECT keg left root-owned" {
+@test "GIVEN tailscaled running with no daemon plist EXPECT apply stopped before cleanup can remove the formula" {
   make_root_owned_keg
 
   run_script CHEZMOI_BREW_OWNER=nobody MOCK_TAILSCALED_RUNNING=1
 
-  [[ "${status}" -eq 0 ]] || false
+  [[ "${status}" -ne 0 ]] || false
+  [[ "${output}" == *"tailscaled is still running"* ]] || false
   ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+}
+
+@test "GIVEN tailscaled running with its daemon kept EXPECT apply continues" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+
+  run_script MOCK_TAILSCALED_RUNNING=1
+
+  [[ "${status}" -eq 0 ]] || false
+  [[ -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
 }

@@ -63,24 +63,44 @@ for label in "${tailscaled_labels[@]}"; do
   retire_daemon "${label}"
 done
 
-# `sudo brew services start` left parts of the tailscale keg owned by root, and
-# install-packages' `brew bundle cleanup` runs as this user, so it can't remove
-# the formula once it leaves the Brewfile. Hand the keg back once no tailscaled
-# daemon is left to use it. This checks on every apply, so a Mac whose daemon was
-# retired by an earlier run still recovers.
-# Only once nothing could still run tailscaled as root: no plist, no loaded
-# job, and no running process. Otherwise the keg would become writable by this
-# user while a root daemon can still execute it.
-daemon_left=0
+# What could still run tailscaled as root: a daemon plist this hook kept, a job
+# still loaded with no plist (an older version of this hook deleted plists even
+# when bootout failed), or a running process.
+plist_left=0
+orphaned_jobs=()
 for label in "${tailscaled_labels[@]}"; do
-  if [[ -f "${daemons_dir}/${label}.plist" ]] || job_loaded "${label}"; then
-    daemon_left=1
+  if [[ -f "${daemons_dir}/${label}.plist" ]]; then
+    plist_left=1
+  elif job_loaded "${label}"; then
+    orphaned_jobs+=("${label}")
   fi
 done
+tailscaled_running=0
 if pgrep -x tailscaled >/dev/null 2>&1; then
-  daemon_left=1
+  tailscaled_running=1
 fi
-if [[ ${daemon_left} -eq 0 ]]; then
+
+# The Brewfile keeps the tailscale formula only while a daemon plist exists. With
+# no plist, install-packages' `brew bundle cleanup` would remove tailscaled from
+# under a loaded or running daemon, so stop the apply instead (at the end, after
+# the cleanup below).
+stop_message=""
+if [[ ${#orphaned_jobs[@]} -gt 0 ]]; then
+  stop_message="tailscaled is still loaded with no plist (${orphaned_jobs[*]}). Unload it, then apply again:"
+  for label in "${orphaned_jobs[@]}"; do
+    stop_message+=$'\n'"  sudo launchctl bootout system/${label}"
+  done
+elif [[ ${tailscaled_running} -eq 1 && ${plist_left} -eq 0 ]]; then
+  stop_message="tailscaled is still running with no daemon plist to keep its formula installed. Stop it (sudo pkill -x tailscaled), then apply again."
+fi
+
+# `sudo brew services start` left parts of the tailscale keg owned by root, and
+# install-packages' `brew bundle cleanup` runs as this user, so it can't remove
+# the formula once it leaves the Brewfile. Hand the keg back once nothing can
+# run tailscaled as root; otherwise the keg would become writable by this user
+# under a root daemon. This checks on every apply, so a Mac whose daemon was
+# retired by an earlier run still recovers.
+if [[ ${plist_left} -eq 0 && ${tailscaled_running} -eq 0 && -z ${stop_message} ]]; then
   brew_prefix="${CHEZMOI_BREW_PREFIX:-$("${CHEZMOI_BREW_BIN:-$(command -v brew || printf '%s' /opt/homebrew/bin/brew)}" --prefix 2>/dev/null || true)}"
   keg_owner="${CHEZMOI_BREW_OWNER:-$(id -un)}"
   for path in "${brew_prefix}/Cellar/tailscale" "${brew_prefix}/opt/tailscale"; do
@@ -105,3 +125,8 @@ for file in "${resolver_dir}"/*; do
     printf '%s\n' "Removed tailnet resolver ${file}."
   fi
 done
+
+if [[ -n ${stop_message} ]]; then
+  printf '%s\n' "${stop_message}" >&2
+  exit 1
+fi
