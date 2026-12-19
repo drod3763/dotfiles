@@ -63,6 +63,18 @@ for label in "${tailscaled_labels[@]}"; do
   retire_daemon "${label}"
 done
 
+# The work route helper ran the Homebrew tailscale CLI as root every minute.
+# Retire it before the keg handover below; while its job is still loaded, keep
+# the helper it runs and stop the apply.
+retire_daemon local.tailnet-routes
+routes_stuck=0
+if job_loaded local.tailnet-routes; then
+  routes_stuck=1
+elif [[ -f "${routes_helper}" ]]; then
+  with_sudo rm -f "${routes_helper}"
+  printf '%s\n' "Removed ${routes_helper}."
+fi
+
 # What could still run tailscaled as root: a daemon plist this hook kept, a job
 # still loaded with no plist (an older version of this hook deleted plists even
 # when bootout failed), or a running process.
@@ -85,8 +97,11 @@ fi
 # under a loaded or running daemon, so stop the apply instead (at the end, after
 # the cleanup below).
 stop_message=""
+if [[ ${routes_stuck} -eq 1 ]]; then
+  orphaned_jobs+=(local.tailnet-routes)
+fi
 if [[ ${#orphaned_jobs[@]} -gt 0 ]]; then
-  stop_message="tailscaled is still loaded with no plist (${orphaned_jobs[*]}). Unload it, then apply again:"
+  stop_message="Tailscale jobs are still loaded (${orphaned_jobs[*]}). Unload them, then apply again:"
   for label in "${orphaned_jobs[@]}"; do
     stop_message+=$'\n'"  sudo launchctl bootout system/${label}"
   done
@@ -110,12 +125,6 @@ if [[ ${plist_left} -eq 0 && ${tailscaled_running} -eq 0 && -z ${stop_message} ]
       printf '%s\n' "Gave ${path} back to ${keg_owner} so Homebrew can remove it."
     fi
   done
-fi
-
-retire_daemon local.tailnet-routes
-if [[ -f "${routes_helper}" ]]; then
-  with_sudo rm -f "${routes_helper}"
-  printf '%s\n' "Removed ${routes_helper}."
 fi
 
 for file in "${resolver_dir}"/*; do

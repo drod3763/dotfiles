@@ -285,3 +285,28 @@ MOCK
   [[ "${status}" -eq 0 ]] || false
   [[ -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
 }
+
+@test "GIVEN the route helper job won't unload EXPECT helper kept, keg left root-owned, apply stopped" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/local.tailnet-routes.plist" "${CHEZMOI_TAILNET_ROUTES_HELPER}"
+  make_root_owned_keg
+
+  run_script CHEZMOI_BREW_OWNER=nobody MOCK_STUCK_LABELS=local.tailnet-routes
+
+  [[ "${status}" -ne 0 ]] || false
+  [[ -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/local.tailnet-routes.plist" ]] || false
+  [[ -e "${CHEZMOI_TAILNET_ROUTES_HELPER}" ]] || false
+  [[ "${output}" == *"sudo launchctl bootout system/local.tailnet-routes"* ]] || false
+  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+}
+
+@test "GIVEN the route helper and a root-owned keg EXPECT the helper unloaded before the keg is handed back" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/local.tailnet-routes.plist" "${CHEZMOI_TAILNET_ROUTES_HELPER}"
+  make_root_owned_keg
+
+  run_script CHEZMOI_BREW_OWNER=nobody
+
+  [[ "${status}" -eq 0 ]] || false
+  bootout_line=$(grep -n 'bootout system/local.tailnet-routes' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)
+  chown_line=$(grep -n '^sudo chown' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)
+  [[ -n ${bootout_line} && -n ${chown_line} && ${bootout_line} -lt ${chown_line} ]] || false
+}
