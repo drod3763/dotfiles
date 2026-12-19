@@ -14,8 +14,20 @@ routes_helper="${CHEZMOI_TAILNET_ROUTES_HELPER:-/usr/local/libexec/tailnet-route
 resolver_dir="${CHEZMOI_RESOLVER_DIR:-/etc/resolver}"
 tailnet_dns_marker="# managed by chezmoi: tailnet-dns"
 
+# Succeeds unless launchd confirms the job doesn't exist (`print` exits 113). A
+# query that fails any other way counts as loaded, and the job is remembered in
+# unknown_jobs, so nothing is removed or replaced on a guess.
+unknown_jobs=()
 job_loaded() {
-  "${launchctl_bin}" print "system/$1" >/dev/null 2>&1
+  local rc=0
+  "${launchctl_bin}" print "system/$1" >/dev/null 2>&1 || rc=$?
+  if [[ ${rc} -eq 113 ]]; then
+    return 1
+  fi
+  if [[ ${rc} -ne 0 ]]; then
+    unknown_jobs+=("$1")
+  fi
+  return 0
 }
 
 retire_daemon() {
@@ -100,7 +112,13 @@ stop_message=""
 if [[ ${routes_stuck} -eq 1 ]]; then
   orphaned_jobs+=(local.tailnet-routes)
 fi
-if [[ ${#orphaned_jobs[@]} -gt 0 ]]; then
+if [[ ${#unknown_jobs[@]} -gt 0 ]]; then
+  stop_message="launchctl couldn't check whether these Tailscale jobs are loaded: $(printf '%s\n' "${unknown_jobs[@]}" | sort -u | tr '\n' ' ')
+Check each with sudo launchctl print system/<label>, unload any that are loaded, then apply again:"
+  for label in $(printf '%s\n' "${unknown_jobs[@]}" | sort -u); do
+    stop_message+=$'\n'"  sudo launchctl bootout system/${label}"
+  done
+elif [[ ${#orphaned_jobs[@]} -gt 0 ]]; then
   stop_message="Tailscale jobs are still loaded (${orphaned_jobs[*]}). Unload them, then apply again:"
   for label in "${orphaned_jobs[@]}"; do
     stop_message+=$'\n'"  sudo launchctl bootout system/${label}"
@@ -112,10 +130,10 @@ fi
 # `sudo brew services start` left parts of the tailscale keg owned by root, and
 # install-packages' `brew bundle cleanup` runs as this user, so it can't remove
 # the formula once it leaves the Brewfile. Remove that keg here with sudo, once
-# no plist keeps the formula. It's removed, never handed back: a keg this user
-# could write would let any root job still pointing at it run their code. A job
-# this hook couldn't see would at worst lose its binary. This checks on every
-# apply, so a Mac whose daemon was retired by an earlier run still recovers.
+# no plist keeps the formula and launchd has confirmed every tailscaled job is
+# gone. It's removed, never handed back: a keg this user could write would let
+# a root job still pointing at it run their code. This checks on every apply,
+# so a Mac whose daemon was retired by an earlier run still recovers.
 if [[ ${plist_left} -eq 0 && ${tailscaled_running} -eq 0 && -z ${stop_message} ]]; then
   brew_bin="${CHEZMOI_BREW_BIN:-$(command -v brew || printf '%s' /opt/homebrew/bin/brew)}"
   brew_prefix="${CHEZMOI_BREW_PREFIX:-$("${brew_bin}" --prefix 2>/dev/null || true)}"

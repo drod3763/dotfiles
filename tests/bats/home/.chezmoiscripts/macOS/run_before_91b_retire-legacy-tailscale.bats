@@ -25,8 +25,10 @@ label="${2#system/}"
 stuck=0
 [[ " ${MOCK_STUCK_LABELS:-} " == *" ${label} "* ]] && stuck=1
 if [[ "$1" == print ]]; then
-  [[ ${stuck} -eq 1 ]]
-  exit
+  # 0 loaded, 113 no such job (launchctl's own codes); MOCK_PRINT_FAILS: query errors.
+  [[ -n "${MOCK_PRINT_FAILS:-}" ]] && exit 5
+  [[ ${stuck} -eq 1 ]] && exit 0
+  exit 113
 fi
 printf 'launchctl %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
 [[ "$1" != bootout || ${stuck} -eq 0 ]]
@@ -320,18 +322,23 @@ keg_kept() {
   [[ -n ${bootout_line} && -n ${rm_line} && ${bootout_line} -lt ${rm_line} ]] || false
 }
 
-@test "GIVEN launchctl can't be queried and no plist EXPECT keg removed, never made writable" {
+@test "GIVEN launchctl can't be queried and no plist EXPECT keg kept and apply stopped" {
   make_root_owned_keg
-  cat >"${MOCK_BIN_DIR}/launchctl" <<'MOCK'
-#!/bin/bash
-[[ "$1" == print ]] && exit 5
-printf 'launchctl %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
-MOCK
-  chmod +x "${MOCK_BIN_DIR}/launchctl"
 
-  run_script CHEZMOI_BREW_OWNER=nobody
+  run_script CHEZMOI_BREW_OWNER=nobody MOCK_PRINT_FAILS=1
 
-  [[ "${status}" -eq 0 ]] || false
-  keg_removed
-  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+  [[ "${status}" -ne 0 ]] || false
+  [[ "${output}" == *"couldn't check"* ]] || false
+  keg_kept
+}
+
+@test "GIVEN bootout runs but launchctl can't confirm the job is gone EXPECT plist kept and apply stopped" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+  make_root_owned_keg
+
+  run_script MOCK_APP_STATE=Running MOCK_CASK_INSTALLED=1 CHEZMOI_BREW_OWNER=nobody MOCK_PRINT_FAILS=1
+
+  [[ "${status}" -ne 0 ]] || false
+  [[ -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
+  keg_kept
 }
