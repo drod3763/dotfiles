@@ -5,3 +5,20 @@ ZDOTDIR=~/.config/zsh
 
 # Do not create world-writable files by default.
 umask o-w
+
+# AI agent shells get their own GitHub token, so they can push branches and
+# open PRs when you're away: SSH would wait for a 1Password approval on this
+# Mac. Markers: Claude Code (AI_AGENT, CLAUDECODE), Codex (CODEX_THREAD_ID),
+# Pi (AGENT). Your own shells keep your gh login and SSH. A nested agent shell
+# inherits GH_TOKEN and skips this, so the git settings aren't added twice.
+if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} && -z ${GH_TOKEN:-} && -r ~/.config/gh-agent/token ]]; then
+  GH_TOKEN="$(<~/.config/gh-agent/token)"
+  export GH_TOKEN
+  # Rewrite SSH GitHub remotes to HTTPS, where gh's credential helper answers
+  # with GH_TOKEN. Appended to any GIT_CONFIG_* settings already present.
+  integer _git_config_n=${GIT_CONFIG_COUNT:-0}
+  export "GIT_CONFIG_KEY_${_git_config_n}=url.https://github.com/.insteadOf"
+  export "GIT_CONFIG_VALUE_${_git_config_n}=git@github.com:"
+  export GIT_CONFIG_COUNT=$((_git_config_n + 1))
+  unset _git_config_n
+fi
