@@ -14,10 +14,20 @@ routes_helper="${CHEZMOI_TAILNET_ROUTES_HELPER:-/usr/local/libexec/tailnet-route
 resolver_dir="${CHEZMOI_RESOLVER_DIR:-/etc/resolver}"
 tailnet_dns_marker="# managed by chezmoi: tailnet-dns"
 
+job_loaded() {
+  "${launchctl_bin}" print "system/$1" >/dev/null 2>&1
+}
+
 retire_daemon() {
   local label="$1" plist="${daemons_dir}/$1.plist"
   [[ -f "${plist}" ]] || return 0
   with_sudo "${launchctl_bin}" bootout "system/${label}" >/dev/null 2>&1 || true
+  # Keep the plist while the job is still loaded, so the next apply retries and
+  # the keg handover below never treats a running root daemon as gone.
+  if job_loaded "${label}"; then
+    printf '%s\n' "Couldn't unload ${label}; leaving it in place for the next apply."
+    return 0
+  fi
   with_sudo rm -f "${plist}"
   printf '%s\n' "Removed retired launch daemon ${label}."
 }
@@ -58,10 +68,18 @@ done
 # the formula once it leaves the Brewfile. Hand the keg back once no tailscaled
 # daemon is left to use it. This checks on every apply, so a Mac whose daemon was
 # retired by an earlier run still recovers.
+# Only once nothing could still run tailscaled as root: no plist, no loaded
+# job, and no running process. Otherwise the keg would become writable by this
+# user while a root daemon can still execute it.
 daemon_left=0
 for label in "${tailscaled_labels[@]}"; do
-  [[ -f "${daemons_dir}/${label}.plist" ]] && daemon_left=1
+  if [[ -f "${daemons_dir}/${label}.plist" ]] || job_loaded "${label}"; then
+    daemon_left=1
+  fi
 done
+if pgrep -x tailscaled >/dev/null 2>&1; then
+  daemon_left=1
+fi
 if [[ ${daemon_left} -eq 0 ]]; then
   brew_prefix="${CHEZMOI_BREW_PREFIX:-$("${CHEZMOI_BREW_BIN:-$(command -v brew || printf '%s' /opt/homebrew/bin/brew)}" --prefix 2>/dev/null || true)}"
   keg_owner="${CHEZMOI_BREW_OWNER:-$(id -un)}"

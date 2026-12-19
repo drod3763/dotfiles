@@ -18,9 +18,23 @@ setup() {
 printf 'sudo %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
 exec "$@"
 EOF
+  # MOCK_STUCK_LABELS: jobs bootout can't unload, so `print` still finds them.
   cat >"${MOCK_BIN_DIR}/launchctl" <<'EOF'
 #!/bin/bash
+label="${2#system/}"
+stuck=0
+[[ " ${MOCK_STUCK_LABELS:-} " == *" ${label} "* ]] && stuck=1
+if [[ "$1" == print ]]; then
+  [[ ${stuck} -eq 1 ]]
+  exit
+fi
 printf 'launchctl %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
+[[ "$1" != bootout || ${stuck} -eq 0 ]]
+EOF
+  # MOCK_TAILSCALED_RUNNING set means a tailscaled process is still up.
+  cat >"${MOCK_BIN_DIR}/pgrep" <<'EOF'
+#!/bin/bash
+[[ -n "${MOCK_TAILSCALED_RUNNING:-}" ]]
 EOF
   # The sudo keepalive's `sleep 10` would otherwise hold bats' fds open.
   cat >"${MOCK_BIN_DIR}/sleep" <<'EOF'
@@ -225,6 +239,37 @@ MOCK
   make_root_owned_keg
 
   run_script CHEZMOI_BREW_OWNER="$(id -un)"
+
+  [[ "${status}" -eq 0 ]] || false
+  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+}
+
+@test "GIVEN bootout fails and the job stays loaded EXPECT plist kept and keg left root-owned" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+  make_root_owned_keg
+
+  run_script MOCK_APP_STATE=Running MOCK_CASK_INSTALLED=1 CHEZMOI_BREW_OWNER=nobody \
+    MOCK_STUCK_LABELS=sh.brew.tailscale
+
+  [[ "${status}" -eq 0 ]] || false
+  [[ -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
+  [[ "${output}" != *"Removed retired launch daemon sh.brew.tailscale."* ]] || false
+  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+}
+
+@test "GIVEN a loaded tailscaled job with no plist EXPECT keg left root-owned" {
+  make_root_owned_keg
+
+  run_script CHEZMOI_BREW_OWNER=nobody MOCK_STUCK_LABELS=homebrew.mxcl.tailscale
+
+  [[ "${status}" -eq 0 ]] || false
+  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+}
+
+@test "GIVEN a tailscaled process still running EXPECT keg left root-owned" {
+  make_root_owned_keg
+
+  run_script CHEZMOI_BREW_OWNER=nobody MOCK_TAILSCALED_RUNNING=1
 
   [[ "${status}" -eq 0 ]] || false
   ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
