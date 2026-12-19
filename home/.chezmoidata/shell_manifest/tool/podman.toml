@@ -1,0 +1,5 @@
+[package_catalog.packages."podman"]
+os = "mac"
+type = "personal"
+target_class = "all"
+brew_formula_name = "podman"

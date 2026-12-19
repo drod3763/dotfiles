@@ -1,0 +1,5 @@
+[package_catalog.packages."tap-can1357-tap"]
+os = "mac"
+type = "personal"
+target_class = "all"
+brew_tap_name = "can1357/tap"
