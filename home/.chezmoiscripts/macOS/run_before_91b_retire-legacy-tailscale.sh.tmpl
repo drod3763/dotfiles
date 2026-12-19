@@ -23,7 +23,7 @@ retire_daemon() {
   [[ -f "${plist}" ]] || return 0
   with_sudo "${launchctl_bin}" bootout "system/${label}" >/dev/null 2>&1 || true
   # Keep the plist while the job is still loaded, so the next apply retries and
-  # the keg handover below never treats a running root daemon as gone.
+  # the keg removal below never treats a running root daemon as gone.
   if job_loaded "${label}"; then
     printf '%s\n' "Couldn't unload ${label}; leaving it in place for the next apply."
     return 0
@@ -64,7 +64,7 @@ for label in "${tailscaled_labels[@]}"; do
 done
 
 # The work route helper ran the Homebrew tailscale CLI as root every minute.
-# Retire it before the keg handover below; while its job is still loaded, keep
+# Retire it before the keg removal below; while its job is still loaded, keep
 # the helper it runs and stop the apply.
 retire_daemon local.tailnet-routes
 routes_stuck=0
@@ -111,20 +111,23 @@ fi
 
 # `sudo brew services start` left parts of the tailscale keg owned by root, and
 # install-packages' `brew bundle cleanup` runs as this user, so it can't remove
-# the formula once it leaves the Brewfile. Hand the keg back once nothing can
-# run tailscaled as root; otherwise the keg would become writable by this user
-# under a root daemon. This checks on every apply, so a Mac whose daemon was
-# retired by an earlier run still recovers.
+# the formula once it leaves the Brewfile. Remove that keg here with sudo, once
+# no plist keeps the formula. It's removed, never handed back: a keg this user
+# could write would let any root job still pointing at it run their code. A job
+# this hook couldn't see would at worst lose its binary. This checks on every
+# apply, so a Mac whose daemon was retired by an earlier run still recovers.
 if [[ ${plist_left} -eq 0 && ${tailscaled_running} -eq 0 && -z ${stop_message} ]]; then
-  brew_prefix="${CHEZMOI_BREW_PREFIX:-$("${CHEZMOI_BREW_BIN:-$(command -v brew || printf '%s' /opt/homebrew/bin/brew)}" --prefix 2>/dev/null || true)}"
+  brew_bin="${CHEZMOI_BREW_BIN:-$(command -v brew || printf '%s' /opt/homebrew/bin/brew)}"
+  brew_prefix="${CHEZMOI_BREW_PREFIX:-$("${brew_bin}" --prefix 2>/dev/null || true)}"
   keg_owner="${CHEZMOI_BREW_OWNER:-$(id -un)}"
-  for path in "${brew_prefix}/Cellar/tailscale" "${brew_prefix}/opt/tailscale"; do
-    [[ -n ${brew_prefix} && (-e ${path} || -L ${path}) ]] || continue
-    if [[ -n "$(find "${path}" ! -user "${keg_owner}" -print -quit 2>/dev/null || true)" ]]; then
-      with_sudo chown -hR "${keg_owner}" "${path}"
-      printf '%s\n' "Gave ${path} back to ${keg_owner} so Homebrew can remove it."
-    fi
-  done
+  keg="${brew_prefix}/Cellar/tailscale" opt_link="${brew_prefix}/opt/tailscale"
+  if [[ -n ${brew_prefix} && -d ${keg} ]] &&
+    [[ -n "$(find "${keg}" "${opt_link}" ! -user "${keg_owner}" -print -quit 2>/dev/null || true)" ]]; then
+    # Its links in bin/ belong to this user; drop them while Homebrew still knows the keg.
+    "${brew_bin}" unlink tailscale >/dev/null 2>&1 || true
+    with_sudo rm -rf "${keg}" "${opt_link}"
+    printf '%s\n' "Removed the root-owned Homebrew tailscale keg (${keg})."
+  fi
 fi
 
 for file in "${resolver_dir}"/*; do

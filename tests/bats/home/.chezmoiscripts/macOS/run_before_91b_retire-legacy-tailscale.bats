@@ -63,6 +63,10 @@ EOF
   export CHEZMOI_BREW_BIN="${MOCK_BIN_DIR}/brew"
   cat >"${CHEZMOI_BREW_BIN}" <<'EOF'
 #!/bin/bash
+if [[ "$1" == unlink ]]; then
+  printf 'brew %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
+  exit 0
+fi
 [[ "$*" == "list --cask tailscale-app" && -n "${MOCK_CASK_INSTALLED:-}" ]]
 EOF
   chmod +x "${CHEZMOI_BREW_BIN}"
@@ -193,36 +197,41 @@ run_script() {
 
 # A keg `sudo brew services start` left partly root-owned. CHEZMOI_BREW_OWNER
 # stands in for the user, so the test's own files count as someone else's.
+# keg_removed and keg_kept check the outcome; the hook never chowns the keg.
 make_root_owned_keg() {
   export CHEZMOI_BREW_PREFIX="${TEST_TMPDIR}/homebrew"
   mkdir -p "${CHEZMOI_BREW_PREFIX}/Cellar/tailscale/1.104.5/bin" "${CHEZMOI_BREW_PREFIX}/opt"
   touch "${CHEZMOI_BREW_PREFIX}/Cellar/tailscale/1.104.5/bin/tailscaled"
   ln -s ../Cellar/tailscale/1.104.5 "${CHEZMOI_BREW_PREFIX}/opt/tailscale"
-  cat >"${MOCK_BIN_DIR}/chown" <<'MOCK'
-#!/bin/bash
-printf 'chown %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
-MOCK
-  chmod +x "${MOCK_BIN_DIR}/chown"
 }
 
-@test "GIVEN retired daemon and a root-owned tailscale keg EXPECT keg handed back to the user" {
+keg_removed() {
+  grep -qx "brew unlink tailscale" "${MOCK_CALLS_FILE}" &&
+    grep -qx "sudo rm -rf ${CHEZMOI_BREW_PREFIX}/Cellar/tailscale ${CHEZMOI_BREW_PREFIX}/opt/tailscale" "${MOCK_CALLS_FILE}" &&
+    [[ ! -e "${CHEZMOI_BREW_PREFIX}/Cellar/tailscale" && ! -L "${CHEZMOI_BREW_PREFIX}/opt/tailscale" ]]
+}
+
+keg_kept() {
+  [[ -d "${CHEZMOI_BREW_PREFIX}/Cellar/tailscale" ]] && ! grep -q 'rm -rf .*tailscale\|chown' "${MOCK_CALLS_FILE}"
+}
+
+@test "GIVEN retired daemon and a root-owned tailscale keg EXPECT keg removed, never made writable" {
   touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
   make_root_owned_keg
 
   run_script MOCK_APP_STATE=Running MOCK_CASK_INSTALLED=1 CHEZMOI_BREW_OWNER=nobody
 
   [[ "${status}" -eq 0 ]] || false
-  grep -qx "sudo chown -hR nobody ${CHEZMOI_BREW_PREFIX}/Cellar/tailscale" "${MOCK_CALLS_FILE}"
-  grep -qx "sudo chown -hR nobody ${CHEZMOI_BREW_PREFIX}/opt/tailscale" "${MOCK_CALLS_FILE}"
+  keg_removed
 }
 
-@test "GIVEN daemon already gone on an earlier apply EXPECT root-owned keg still handed back" {
+@test "GIVEN daemon already gone on an earlier apply EXPECT root-owned keg still removed" {
   make_root_owned_keg
 
   run_script CHEZMOI_BREW_OWNER=nobody
 
   [[ "${status}" -eq 0 ]] || false
-  grep -qx "sudo chown -hR nobody ${CHEZMOI_BREW_PREFIX}/Cellar/tailscale" "${MOCK_CALLS_FILE}"
+  keg_removed
 }
 
 @test "GIVEN brew tailscaled kept for the app EXPECT keg left root-owned" {
@@ -232,16 +241,16 @@ MOCK
   run_script CHEZMOI_BREW_OWNER=nobody
 
   [[ "${status}" -eq 0 ]] || false
-  ! grep -q '^sudo chown' "${MOCK_CALLS_FILE}" || false
+  keg_kept
 }
 
-@test "GIVEN a keg the user already owns EXPECT no chown" {
+@test "GIVEN a keg the user already owns EXPECT keg left for Homebrew" {
   make_root_owned_keg
 
   run_script CHEZMOI_BREW_OWNER="$(id -un)"
 
   [[ "${status}" -eq 0 ]] || false
-  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+  keg_kept
 }
 
 @test "GIVEN bootout fails and the job stays loaded EXPECT plist kept and keg left root-owned" {
@@ -254,7 +263,7 @@ MOCK
   [[ "${status}" -eq 0 ]] || false
   [[ -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
   [[ "${output}" != *"Removed retired launch daemon sh.brew.tailscale."* ]] || false
-  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+  keg_kept
 }
 
 @test "GIVEN a loaded tailscaled job with no plist EXPECT apply stopped before cleanup can remove the formula" {
@@ -264,7 +273,7 @@ MOCK
 
   [[ "${status}" -ne 0 ]] || false
   [[ "${output}" == *"sudo launchctl bootout system/homebrew.mxcl.tailscale"* ]] || false
-  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+  keg_kept
 }
 
 @test "GIVEN tailscaled running with no daemon plist EXPECT apply stopped before cleanup can remove the formula" {
@@ -274,7 +283,7 @@ MOCK
 
   [[ "${status}" -ne 0 ]] || false
   [[ "${output}" == *"tailscaled is still running"* ]] || false
-  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+  keg_kept
 }
 
 @test "GIVEN tailscaled running with its daemon kept EXPECT apply continues" {
@@ -296,10 +305,10 @@ MOCK
   [[ -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/local.tailnet-routes.plist" ]] || false
   [[ -e "${CHEZMOI_TAILNET_ROUTES_HELPER}" ]] || false
   [[ "${output}" == *"sudo launchctl bootout system/local.tailnet-routes"* ]] || false
-  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
+  keg_kept
 }
 
-@test "GIVEN the route helper and a root-owned keg EXPECT the helper unloaded before the keg is handed back" {
+@test "GIVEN the route helper and a root-owned keg EXPECT the helper unloaded before the keg is removed" {
   touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/local.tailnet-routes.plist" "${CHEZMOI_TAILNET_ROUTES_HELPER}"
   make_root_owned_keg
 
@@ -307,6 +316,22 @@ MOCK
 
   [[ "${status}" -eq 0 ]] || false
   bootout_line=$(grep -n 'bootout system/local.tailnet-routes' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)
-  chown_line=$(grep -n '^sudo chown' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)
-  [[ -n ${bootout_line} && -n ${chown_line} && ${bootout_line} -lt ${chown_line} ]] || false
+  rm_line=$(grep -n '^sudo rm -rf .*Cellar/tailscale' "${MOCK_CALLS_FILE}" | head -1 | cut -d: -f1)
+  [[ -n ${bootout_line} && -n ${rm_line} && ${bootout_line} -lt ${rm_line} ]] || false
+}
+
+@test "GIVEN launchctl can't be queried and no plist EXPECT keg removed, never made writable" {
+  make_root_owned_keg
+  cat >"${MOCK_BIN_DIR}/launchctl" <<'MOCK'
+#!/bin/bash
+[[ "$1" == print ]] && exit 5
+printf 'launchctl %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
+MOCK
+  chmod +x "${MOCK_BIN_DIR}/launchctl"
+
+  run_script CHEZMOI_BREW_OWNER=nobody
+
+  [[ "${status}" -eq 0 ]] || false
+  keg_removed
+  ! grep -q 'chown' "${MOCK_CALLS_FILE}" || false
 }
