@@ -55,6 +55,15 @@ teardown() {
   [ -z "${output}" ]
 }
 
+@test "GIVEN a target named by its real home path EXPECT diff and cat render it with fake values" {
+  run bash "${PLUGIN}" diff "${HOME}/.zshenv"
+  [ "${status}" -eq 0 ]
+  run bash "${PLUGIN}" cat "${HOME}/.config/npm/npmrc"
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *FAKE-* ]]
+  [ ! -e "${OP_CALLS}" ]
+}
+
 @test "GIVEN an unsupported subcommand EXPECT chezmoi agent refuses it" {
   run bash "${PLUGIN}" init
   [ "${status}" -eq 2 ]

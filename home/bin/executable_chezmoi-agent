@@ -104,14 +104,26 @@ done < <(compgen -e | grep '^OP_' || true)
 export CHEZMOI_AGENT_OP_FIXTURES="${work}/op-fixtures.json"
 cmd="$1"
 shift
+# Agents name targets by their real path (~/.zshrc); map those into the
+# scratch home, which is chezmoi's destination here.
+args=()
+for arg in "$@"; do
+  case "${arg}" in
+  "${HOME}") args+=("${work}/home") ;;
+  "${HOME}"/*) args+=("${work}/home/${arg#"${HOME}"/}") ;;
+  *) args+=("${arg}") ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
 global=(--config "${work}/config.json" --config-format json
   --persistent-state "${work}/state.boltdb" --cache "${work}/cache"
   --destination "${work}/home" --no-tty --refresh-externals=never)
 case "${cmd}" in
-apply | diff | status | managed | cat | verify)
+apply | diff | status | managed | verify)
   exec "${real}" "${global[@]}" "${cmd}" --exclude encrypted,externals,scripts "$@"
   ;;
-execute-template | data | ignored | source-path | target-path)
+cat | execute-template | data | ignored | source-path | target-path)
+  # cat takes no --exclude; it renders only the targets named.
   exec "${real}" "${global[@]}" "${cmd}" "$@"
   ;;
 *)
