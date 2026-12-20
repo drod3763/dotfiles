@@ -33,9 +33,11 @@ fi
 printf 'launchctl %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
 [[ "$1" != bootout || ${stuck} -eq 0 ]]
 EOF
-  # MOCK_TAILSCALED_RUNNING set means a tailscaled process is still up.
+  # MOCK_TAILSCALED_RUNNING set means a tailscaled process is still up;
+  # MOCK_PGREP_STATUS makes pgrep itself fail with that exit code.
   cat >"${MOCK_BIN_DIR}/pgrep" <<'EOF'
 #!/bin/bash
+[[ -z "${MOCK_PGREP_STATUS:-}" ]] || exit "${MOCK_PGREP_STATUS}"
 [[ -n "${MOCK_TAILSCALED_RUNNING:-}" ]]
 EOF
   # The sudo keepalive's `sleep 10` would otherwise hold bats' fds open.
@@ -285,6 +287,16 @@ keg_kept() {
 
   [[ "${status}" -ne 0 ]] || false
   [[ "${output}" == *"tailscaled is still running"* ]] || false
+  keg_kept
+}
+
+@test "GIVEN pgrep fails with no daemon plist EXPECT keg kept and apply stopped" {
+  make_root_owned_keg
+
+  run_script CHEZMOI_BREW_OWNER=nobody MOCK_PGREP_STATUS=3
+
+  [[ "${status}" -ne 0 ]] || false
+  [[ "${output}" == *"pgrep couldn't check whether tailscaled is running (exit 3)"* ]] || false
   keg_kept
 }
 

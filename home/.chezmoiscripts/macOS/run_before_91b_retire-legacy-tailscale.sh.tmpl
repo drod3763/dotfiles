@@ -99,9 +99,15 @@ for label in "${tailscaled_labels[@]}"; do
     orphaned_jobs+=("${label}")
   fi
 done
+# pgrep exits 0 on a match and 1 on none. Anything else (an error, or no pgrep)
+# leaves it unknown, which blocks the keg removal like a running tailscaled.
 tailscaled_running=0
-if pgrep -x tailscaled >/dev/null 2>&1; then
+pgrep_rc=0
+pgrep -x tailscaled >/dev/null 2>&1 || pgrep_rc=$?
+if [[ ${pgrep_rc} -eq 0 ]]; then
   tailscaled_running=1
+elif [[ ${pgrep_rc} -ne 1 ]]; then
+  tailscaled_running=2
 fi
 
 # The Brewfile keeps the tailscale formula only while a daemon plist exists. With
@@ -125,6 +131,8 @@ elif [[ ${#orphaned_jobs[@]} -gt 0 ]]; then
   done
 elif [[ ${tailscaled_running} -eq 1 && ${plist_left} -eq 0 ]]; then
   stop_message="tailscaled is still running with no daemon plist to keep its formula installed. Stop it (sudo pkill -x tailscaled), then apply again."
+elif [[ ${tailscaled_running} -eq 2 && ${plist_left} -eq 0 ]]; then
+  stop_message="pgrep couldn't check whether tailscaled is running (exit ${pgrep_rc}). Check with pgrep -x tailscaled, stop it if it's running (sudo pkill -x tailscaled), then apply again."
 fi
 
 # `sudo brew services start` left parts of the tailscale keg owned by root, and
