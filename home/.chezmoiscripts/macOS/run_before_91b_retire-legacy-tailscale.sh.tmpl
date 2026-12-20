@@ -1,0 +1,170 @@
+#!/bin/bash
+# Retires the Homebrew tailscaled and the old work-only tailnet route/DNS helpers.
+# Must run before install-packages: `brew bundle cleanup --zap` removes the tailscale formula,
+# and a still-loaded KeepAlive daemon would respawn-loop against the missing tailscaled binary.
+set -euo pipefail
+
+{{ includeTemplate "sudo_helpers.tmpl" . }}
+
+trap stop_sudo_keepalive EXIT
+
+launchctl_bin="${CHEZMOI_LAUNCHCTL_BIN:-/bin/launchctl}"
+daemons_dir="${CHEZMOI_LAUNCHDAEMONS_DIR:-/Library/LaunchDaemons}"
+routes_helper="${CHEZMOI_TAILNET_ROUTES_HELPER:-/usr/local/libexec/tailnet-routes}"
+resolver_dir="${CHEZMOI_RESOLVER_DIR:-/etc/resolver}"
+tailnet_dns_marker="# managed by chezmoi: tailnet-dns"
+
+# Succeeds unless launchd confirms the job doesn't exist (`print` exits 113). A
+# query that fails any other way counts as loaded, and the job is remembered in
+# unknown_jobs, so nothing is removed or replaced on a guess.
+unknown_jobs=()
+job_loaded() {
+  local rc=0
+  "${launchctl_bin}" print "system/$1" >/dev/null 2>&1 || rc=$?
+  if [[ ${rc} -eq 113 ]]; then
+    return 1
+  fi
+  if [[ ${rc} -ne 0 ]]; then
+    unknown_jobs+=("$1")
+  fi
+  return 0
+}
+
+retire_daemon() {
+  local label="$1" plist="${daemons_dir}/$1.plist"
+  [[ -f "${plist}" ]] || return 0
+  with_sudo "${launchctl_bin}" bootout "system/${label}" >/dev/null 2>&1 || true
+  # Keep the plist while the job is still loaded, so the next apply retries and
+  # the keg removal below never treats a running root daemon as gone.
+  if job_loaded "${label}"; then
+    printf '%s\n' "Couldn't unload ${label}; leaving it in place for the next apply."
+    return 0
+  fi
+  with_sudo rm -f "${plist}"
+  printf '%s\n' "Removed retired launch daemon ${label}."
+}
+
+# The app needs a person to approve its network extension and sign in. Until it's connected,
+# the brew daemon is the Mac's only tunnel, so keep it. The cask must already be installed too:
+# installing it later in this apply reruns the app's PKG, which restarts the app and extension.
+app_connected() {
+{{- if .personal }}
+  local app_cli="${CHEZMOI_TAILSCALE_APP_CLI:-/Applications/Tailscale.app/Contents/MacOS/Tailscale}"
+  local brew_bin="${CHEZMOI_BREW_BIN:-$(command -v brew || printf '%s' /opt/homebrew/bin/brew)}"
+  "${brew_bin}" list --cask tailscale-app >/dev/null 2>&1 || return 1
+  "${app_cli}" status --json 2>/dev/null | grep -qE '"BackendState":[[:space:]]*"Running"'
+{{- else }}
+  # Work Macs are off the tailnet, so there is no replacement to wait for.
+  return 0
+{{- end }}
+}
+
+# Homebrew's service-file names (current and legacy) plus `tailscaled install-system-daemon`.
+tailscaled_labels=(sh.brew.tailscale homebrew.mxcl.tailscale com.tailscale.tailscaled)
+for label in "${tailscaled_labels[@]}"; do
+  [[ -f "${daemons_dir}/${label}.plist" ]] || continue
+  if [[ -n "${SSH_CONNECTION:-}" ]]; then
+    # Stopping tailscaled drops the tunnel, which would kill an apply running over Tailscale SSH.
+    printf '%s\n' "Leaving ${label} running over SSH. Run chezmoi apply locally to retire it."
+    continue
+  fi
+  if ! app_connected; then
+    printf '%s\n' "Keeping ${label} until Homebrew has installed Tailscale.app and it is signed in. Open it, approve its network extension, sign in, then apply again."
+    continue
+  fi
+  retire_daemon "${label}"
+done
+
+# The work route helper ran the Homebrew tailscale CLI as root every minute.
+# Retire it before the keg removal below; while its job is still loaded, keep
+# the helper it runs and stop the apply.
+retire_daemon local.tailnet-routes
+routes_stuck=0
+if job_loaded local.tailnet-routes; then
+  routes_stuck=1
+elif [[ -f "${routes_helper}" ]]; then
+  with_sudo rm -f "${routes_helper}"
+  printf '%s\n' "Removed ${routes_helper}."
+fi
+
+# What could still run tailscaled as root: a daemon plist this hook kept, a job
+# still loaded with no plist (an older version of this hook deleted plists even
+# when bootout failed), or a running process.
+plist_left=0
+orphaned_jobs=()
+for label in "${tailscaled_labels[@]}"; do
+  if [[ -f "${daemons_dir}/${label}.plist" ]]; then
+    plist_left=1
+  elif job_loaded "${label}"; then
+    orphaned_jobs+=("${label}")
+  fi
+done
+# pgrep exits 0 on a match and 1 on none. Anything else (an error, or no pgrep)
+# leaves it unknown, which blocks the keg removal like a running tailscaled.
+tailscaled_running=0
+pgrep_rc=0
+pgrep -x tailscaled >/dev/null 2>&1 || pgrep_rc=$?
+if [[ ${pgrep_rc} -eq 0 ]]; then
+  tailscaled_running=1
+elif [[ ${pgrep_rc} -ne 1 ]]; then
+  tailscaled_running=2
+fi
+
+# The Brewfile keeps the tailscale formula only while a daemon plist exists. With
+# no plist, install-packages' `brew bundle cleanup` would remove tailscaled from
+# under a loaded or running daemon, so stop the apply instead (at the end, after
+# the cleanup below).
+stop_message=""
+if [[ ${routes_stuck} -eq 1 ]]; then
+  orphaned_jobs+=(local.tailnet-routes)
+fi
+if [[ ${#unknown_jobs[@]} -gt 0 ]]; then
+  stop_message="launchctl couldn't check whether these Tailscale jobs are loaded: $(printf '%s\n' "${unknown_jobs[@]}" | sort -u | tr '\n' ' ')
+Check each with sudo launchctl print system/<label>, unload any that are loaded, then apply again:"
+  for label in $(printf '%s\n' "${unknown_jobs[@]}" | sort -u); do
+    stop_message+=$'\n'"  sudo launchctl bootout system/${label}"
+  done
+elif [[ ${#orphaned_jobs[@]} -gt 0 ]]; then
+  stop_message="Tailscale jobs are still loaded (${orphaned_jobs[*]}). Unload them, then apply again:"
+  for label in "${orphaned_jobs[@]}"; do
+    stop_message+=$'\n'"  sudo launchctl bootout system/${label}"
+  done
+elif [[ ${tailscaled_running} -eq 1 && ${plist_left} -eq 0 ]]; then
+  stop_message="tailscaled is still running with no daemon plist to keep its formula installed. Stop it (sudo pkill -x tailscaled), then apply again."
+elif [[ ${tailscaled_running} -eq 2 && ${plist_left} -eq 0 ]]; then
+  stop_message="pgrep couldn't check whether tailscaled is running (exit ${pgrep_rc}). Check with pgrep -x tailscaled, stop it if it's running (sudo pkill -x tailscaled), then apply again."
+fi
+
+# `sudo brew services start` left parts of the tailscale keg owned by root, and
+# install-packages' `brew bundle cleanup` runs as this user, so it can't remove
+# the formula once it leaves the Brewfile. Remove that keg here with sudo, once
+# no plist keeps the formula and launchd has confirmed every tailscaled job is
+# gone. It's removed, never handed back: a keg this user could write would let
+# a root job still pointing at it run their code. This checks on every apply,
+# so a Mac whose daemon was retired by an earlier run still recovers.
+if [[ ${plist_left} -eq 0 && ${tailscaled_running} -eq 0 && -z ${stop_message} ]]; then
+  brew_bin="${CHEZMOI_BREW_BIN:-$(command -v brew || printf '%s' /opt/homebrew/bin/brew)}"
+  brew_prefix="${CHEZMOI_BREW_PREFIX:-$("${brew_bin}" --prefix 2>/dev/null || true)}"
+  keg_owner="${CHEZMOI_BREW_OWNER:-$(id -un)}"
+  keg="${brew_prefix}/Cellar/tailscale" opt_link="${brew_prefix}/opt/tailscale"
+  if [[ -n ${brew_prefix} && -d ${keg} ]] &&
+    [[ -n "$(find "${keg}" "${opt_link}" ! -user "${keg_owner}" -print -quit 2>/dev/null || true)" ]]; then
+    # Its links in bin/ belong to this user; drop them while Homebrew still knows the keg.
+    "${brew_bin}" unlink tailscale >/dev/null 2>&1 || true
+    with_sudo rm -rf "${keg}" "${opt_link}"
+    printf '%s\n' "Removed the root-owned Homebrew tailscale keg (${keg})."
+  fi
+fi
+
+for file in "${resolver_dir}"/*; do
+  [[ -f "${file}" ]] || continue
+  if grep -qxF "${tailnet_dns_marker}" "${file}"; then
+    with_sudo rm -f "${file}"
+    printf '%s\n' "Removed tailnet resolver ${file}."
+  fi
+done
+
+if [[ -n ${stop_message} ]]; then
+  printf '%s\n' "${stop_message}" >&2
+  exit 1
+fi
