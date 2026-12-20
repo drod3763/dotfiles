@@ -165,6 +165,21 @@ teardown() {
   [[ "${status}" -eq 0 ]]
 }
 
+@test "GIVEN Homebrew not on PATH EXPECT Power Protect fallback finds brew and installs" {
+  local brew_prefix="${TEST_TMPDIR}/homebrew"
+  local fake_app="${TEST_TMPDIR}/Applications/Amphetamine.app"
+  mkdir -p "${brew_prefix}/bin" "${fake_app}"
+  mv "${MOCK_BIN_DIR}/brew" "${brew_prefix}/bin/brew"
+  render_script '{"personal":true,"transient":false}'
+  sed -i '' "s|/Applications/Amphetamine.app|${fake_app}|g" "${RENDERED_SCRIPT}"
+
+  run env -u SSH_CONNECTION HOME="${TEST_HOME}" PATH="${MOCK_BIN_DIR}:/usr/bin:/bin:/usr/sbin:/sbin" \
+    CHEZMOI_HOMEBREW_PREFIXES="${brew_prefix}" MOCK_BREW_LIST_STATUS=1 bash "${RENDERED_SCRIPT}"
+
+  [[ "${status}" -eq 0 ]] || false
+  grep -qx 'install --cask drod3763/tap/amphetamine-power-protect' "${MOCK_BREW_CALLS_FILE}"
+}
+
 @test "GIVEN transient machine EXPECT no Power Protect fallback" {
   render_script '{"personal":true,"transient":true}'
   run grep -q 'amphetamine-power-protect' "${RENDERED_SCRIPT}"
