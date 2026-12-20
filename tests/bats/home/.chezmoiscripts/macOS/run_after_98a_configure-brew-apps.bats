@@ -171,7 +171,8 @@ teardown() {
   mkdir -p "${brew_prefix}/bin" "${fake_app}"
   mv "${MOCK_BIN_DIR}/brew" "${brew_prefix}/bin/brew"
   render_script '{"personal":true,"transient":false}'
-  sed -i '' "s|/Applications/Amphetamine.app|${fake_app}|g" "${RENDERED_SCRIPT}"
+  sed "s|/Applications/Amphetamine.app|${fake_app}|g" "${RENDERED_SCRIPT}" >"${RENDERED_SCRIPT}.tmp"
+  mv "${RENDERED_SCRIPT}.tmp" "${RENDERED_SCRIPT}"
 
   run env -u SSH_CONNECTION HOME="${TEST_HOME}" PATH="${MOCK_BIN_DIR}:/usr/bin:/bin:/usr/sbin:/sbin" \
     CHEZMOI_HOMEBREW_PREFIXES="${brew_prefix}" MOCK_BREW_LIST_STATUS=1 bash "${RENDERED_SCRIPT}"
