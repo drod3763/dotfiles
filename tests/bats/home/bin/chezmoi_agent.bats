@@ -206,12 +206,25 @@ agent_home() {
 }
 
 @test "GIVEN other chezmoi-agent.* entries in TMPDIR EXPECT reset removes only its run dirs" {
-  mkdir -p "${TMPDIR}/chezmoi-agent.Ab12Cd/home" "${TMPDIR}/chezmoi-agent.backup" "${TMPDIR}/chezmoi-agent.Zz99Yy"
+  mkdir -p "${TMPDIR}/chezmoi-agent.backup" "${TMPDIR}/chezmoi-agent.Zz99Yy"
   printf 'keep\n' >"${TMPDIR}/chezmoi-agent.log"
   run bash "${PLUGIN}" reset
   [ "${status}" -eq 0 ]
-  [ ! -e "${TMPDIR}/chezmoi-agent.Ab12Cd" ]
   [ -f "${TMPDIR}/chezmoi-agent.log" ]
   [ -d "${TMPDIR}/chezmoi-agent.backup" ]
   [ -d "${TMPDIR}/chezmoi-agent.Zz99Yy" ]
+}
+
+@test "GIVEN a chezmoi-agent.backup/home dir in TMPDIR EXPECT reset keeps it but removes real runs" {
+  mkdir -p "${XDG_CACHE_HOME}"
+  : >"${XDG_CACHE_HOME}/chezmoi-agent"
+  bash "${PLUGIN}" apply 2>/dev/null
+  run_dir="$(find "${TMPDIR}" -mindepth 1 -maxdepth 1 -name 'chezmoi-agent.*' -type d | head -1)"
+  [ -n "${run_dir}" ]
+  mkdir -p "${TMPDIR}/chezmoi-agent.backup/home"
+  printf 'keep\n' >"${TMPDIR}/chezmoi-agent.backup/home/sentinel"
+  run bash "${PLUGIN}" reset
+  [ "${status}" -eq 0 ]
+  [ ! -e "${run_dir}" ]
+  [ -f "${TMPDIR}/chezmoi-agent.backup/home/sentinel" ]
 }

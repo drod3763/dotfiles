@@ -25,10 +25,10 @@ fake_op="${CHEZMOI_AGENT_FAKE_OP:-${HOME}/.local/libexec/chezmoi-agent/op}"
 
 if [[ $1 == reset ]]; then
   rm -rf "${base}"
-  # Only run dirs this command made: mktemp's six-character suffix, a real
-  # directory this user owns, with the scratch home inside.
+  # Only run dirs this command made: a real directory this user owns, holding
+  # the marker every run writes when it starts.
   for d in "${tmp_base%/}"/chezmoi-agent.??????; do
-    if [[ -d ${d} && ! -L ${d} && -O ${d} && -d ${d}/home ]]; then
+    if [[ -d ${d} && ! -L ${d} && -O ${d} && -f ${d}/.chezmoi-agent-run ]]; then
       rm -rf "${d}"
     fi
   done
@@ -63,6 +63,7 @@ if [[ ! -L ${base} ]] && mkdir -p "${base}" 2>/dev/null && [[ ! -L ${base} ]]; t
 fi
 [[ -n ${work} ]] || work="$(mktemp -d "${tmp_base%/}/chezmoi-agent.XXXXXX")"
 mkdir "${work}/home" "${work}/cache"
+: >"${work}/.chezmoi-agent-run"
 keep=0
 trap '[[ ${keep} -eq 1 ]] || rm -rf "${work}"' EXIT
 gen="${work}"
