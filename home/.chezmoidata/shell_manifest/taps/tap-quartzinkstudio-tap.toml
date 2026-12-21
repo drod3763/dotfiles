@@ -1,0 +1,5 @@
+[package_catalog.packages."tap-quartzinkstudio-tap"]
+os = "mac"
+type = "personal"
+target_class = "all"
+brew_tap_name = "quartzinkstudio/tap"

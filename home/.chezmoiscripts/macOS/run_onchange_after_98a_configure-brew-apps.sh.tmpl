@@ -2,6 +2,17 @@
 
 set -euo pipefail
 
+# chezmoi can run this without Homebrew on PATH (a fresh Mac, a non-login shell),
+# and the brew calls below would then fail with "command not found".
+if ! command -v brew >/dev/null 2>&1; then
+  for brew_prefix in ${CHEZMOI_HOMEBREW_PREFIXES:-/opt/homebrew /usr/local}; do
+    if [[ -x "${brew_prefix}/bin/brew" ]]; then
+      export PATH="${brew_prefix}/bin:${brew_prefix}/sbin:${PATH}"
+      break
+    fi
+  done
+fi
+
 {{ includeTemplate "sudo_helpers.tmpl" . }}
 
 trap stop_sudo_keepalive EXIT
@@ -25,7 +36,7 @@ if [[ ! -d "${HOME}/.config/yazi/flavors/catppuccin-mocha.yazi" ]]; then
 fi
 {{ end -}}
 
-{{ if and (not .personal) (not .transient) -}}
+{{ if not .transient -}}
 # Power Protect for Amphetamine: companion cask whose installer requires Amphetamine.
 # The Brewfile only includes it once Amphetamine exists at render time; this covers the
 # fresh-machine first apply, where mas installs Amphetamine after the cask phase.
