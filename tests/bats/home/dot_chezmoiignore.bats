@@ -62,3 +62,22 @@ render_ignore() {
   [ "${status}" -eq 0 ]
   ! printf '%s\n' "${output}" | grep -qx '.config/docker'
 }
+
+render_remove() {
+  local override_file="${BATS_TEST_TMPDIR}/override.json"
+  printf '{"personal":%s}\n' "$1" >"${override_file}"
+  chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override_file}" \
+    <"${REPO_ROOT}/home/.chezmoiremove" 2>/dev/null
+}
+
+@test "GIVEN a personal Mac EXPECT an existing Docker config is removed" {
+  run render_remove true
+  [ "${status}" -eq 0 ]
+  printf '%s\n' "${output}" | grep -qx '.config/docker/config.json'
+}
+
+@test "GIVEN a work Mac EXPECT its Docker config is kept" {
+  run render_remove false
+  [ "${status}" -eq 0 ]
+  ! printf '%s\n' "${output}" | grep -qx '.config/docker/config.json'
+}
