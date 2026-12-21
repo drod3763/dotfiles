@@ -81,3 +81,15 @@ render_remove() {
   [ "${status}" -eq 0 ]
   ! printf '%s\n' "${output}" | grep -qx '.config/docker/config.json'
 }
+
+# The removal is for the copy older applies wrote on personal Macs. A machine
+# that has Docker installed some other way keeps its own config.
+@test "GIVEN Docker installed outside the package catalog EXPECT its config is kept" {
+  mkdir -p "${BATS_TEST_TMPDIR}/bin"
+  printf '#!/bin/sh\n' >"${BATS_TEST_TMPDIR}/bin/docker"
+  chmod +x "${BATS_TEST_TMPDIR}/bin/docker"
+
+  PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" run render_remove true
+  [ "${status}" -eq 0 ]
+  ! printf '%s\n' "${output}" | grep -qx '.config/docker/config.json'
+}
