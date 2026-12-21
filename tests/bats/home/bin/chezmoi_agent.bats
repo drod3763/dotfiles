@@ -76,3 +76,17 @@ teardown() {
   CHEZMOI_AGENT_OP_FIXTURES="${TEST_TMPDIR}/fixtures.json" run bash "${FAKE_OP}" item get unknownitem --format json
   [ "${status}" -ne 0 ]
 }
+
+@test "GIVEN caller flags that redirect the destination EXPECT chezmoi agent refuses them and writes nothing there" {
+  sentinel="${TEST_TMPDIR}/sentinel"
+  mkdir -p "${sentinel}"
+  for flag in "--destination=${sentinel}" "--destination" "-D${sentinel}" "-vD"; do
+    run bash "${PLUGIN}" apply --force "${flag}" "${sentinel}"
+    [ "${status}" -eq 2 ]
+  done
+  for flag in --config --config-format --persistent-state --cache --source --working-tree -c -S -W; do
+    run bash "${PLUGIN}" diff "${flag}" "${sentinel}/x"
+    [ "${status}" -eq 2 ]
+  done
+  [ -z "$(find "${sentinel}" -mindepth 1 -print -quit)" ]
+}
