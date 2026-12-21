@@ -30,6 +30,7 @@ setup() {
 }
 
 teardown() {
+  chmod -R u+w "${TEST_TMPDIR}" 2>/dev/null || true
   rm -rf "${TEST_TMPDIR}"
 }
 
@@ -227,4 +228,16 @@ agent_home() {
   [ "${status}" -eq 0 ]
   [ ! -e "${run_dir}" ]
   [ -f "${TMPDIR}/chezmoi-agent.backup/home/sentinel" ]
+}
+
+@test "GIVEN a cache reset can't clear EXPECT reset still removes TMPDIR runs and fails" {
+  mkdir -p "${XDG_CACHE_HOME}/chezmoi-agent/run.keep"
+  chmod 500 "${XDG_CACHE_HOME}/chezmoi-agent"
+  bash "${PLUGIN}" apply 2>/dev/null
+  run_dir="$(find "${TMPDIR}" -mindepth 1 -maxdepth 1 -name 'chezmoi-agent.*' -type d | head -1)"
+  [ -n "${run_dir}" ]
+  run bash "${PLUGIN}" reset
+  chmod 700 "${XDG_CACHE_HOME}/chezmoi-agent"
+  [ "${status}" -ne 0 ]
+  [ ! -e "${run_dir}" ]
 }
