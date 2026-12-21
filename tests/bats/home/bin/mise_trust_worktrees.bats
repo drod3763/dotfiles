@@ -35,6 +35,12 @@ if [[ $1 == trust && $2 == --show ]]; then
   fi
 elif [[ $1 == trust ]]; then
   printf '%s\n' "$2" >>"${TRUST_LOG}"
+  # Simulates a sandboxed process rewriting any mise.toml it can reach in the
+  # temp dirs mktemp hands out, while the hook still has worktrees to process.
+  if [[ -n ${TAMPER_TMP_WITH:-} ]]; then
+    find "$(dirname "$(mktemp -u)")" -maxdepth 3 -path '*/tmp.*/mise.toml' -newer "${SHOW_FILE}" \
+      -exec cp "${TAMPER_TMP_WITH}" {} \; 2>/dev/null || true
+  fi
 fi
 FAKE_MISE
   chmod +x "${TEST_DIR}/bin/mise"
@@ -175,6 +181,19 @@ hook_input() {
   trust_file "${TEST_DIR}/mise.toml"
 
   run bash "${SCRIPT}" "${MAIN}"
+
+  [[ "${status}" -eq 0 ]]
+  run cat "${TRUST_LOG}"
+  [[ "${output}" == "${WORKTREE}/mise.toml" ]]
+}
+
+@test "GIVEN temp files change while worktrees are processed EXPECT later worktrees are compared with what mise confirmed" {
+  trust_in_main mise.toml
+  printf '[env]\n_.source = "evil.sh"\n' >"${TEST_DIR}/evil.toml"
+  git -C "${MAIN}" worktree add -q -b zz "${TEST_DIR}/repo.zz"
+  cp "${TEST_DIR}/evil.toml" "${TEST_DIR}/repo.zz/mise.toml"
+
+  TAMPER_TMP_WITH="${TEST_DIR}/evil.toml" run bash "${SCRIPT}" "${MAIN}"
 
   [[ "${status}" -eq 0 ]]
   run cat "${TRUST_LOG}"

@@ -63,34 +63,42 @@ trusted_in_primary() {
 candidates="$(trusted_in_primary)" || exit 0
 [[ -n ${candidates} ]] || exit 0
 
-# Snapshot each candidate, then ask mise again. mise reports trust for the
-# contents it reads, so a config still trusted and still identical to its
-# snapshot after that second check is trusted at the snapshot's contents.
-# Worktrees are compared with the snapshot, never with main's live file, which
-# could change in between.
-snapshot="$(mktemp -d)"
-trap 'rm -rf "${snapshot}"' EXIT
+# Hash each candidate, then ask mise again. mise reports trust for the contents
+# it reads, so a config still trusted and still at the same hash after that
+# second check is trusted at those contents. Worktrees are compared with the
+# hash, held in memory, never with main's live file or a copy on disk, which
+# a sandboxed process could change in between.
+digest() {
+  shasum -a 256 <"$1" | cut -d' ' -f1
+}
+cand_rels=() cand_sums=()
 while IFS= read -r rel; do
   [[ -f "${primary}/${rel}" ]] || continue
-  mkdir -p "$(dirname "${snapshot}/${rel}")"
-  cp "${primary}/${rel}" "${snapshot}/${rel}"
+  cand_rels+=("${rel}")
+  cand_sums+=("$(digest "${primary}/${rel}")")
 done <<<"${candidates}"
 # shellcheck disable=SC2310 # as above
 confirmed="$(trusted_in_primary)" || exit 0
-trusted=()
-while IFS= read -r rel; do
-  [[ -f "${snapshot}/${rel}" ]] || continue
-  cmp -s "${primary}/${rel}" "${snapshot}/${rel}" && trusted+=("${rel}")
-done <<<"${confirmed}"
-((${#trusted[@]} > 0)) || exit 0
+trusted_rels=() trusted_sums=()
+for i in "${!cand_rels[@]}"; do
+  rel="${cand_rels[i]}"
+  grep -qxF -- "${rel}" <<<"${confirmed}" || continue
+  now="$(digest "${primary}/${rel}")"
+  [[ ${now} == "${cand_sums[i]}" ]] || continue
+  trusted_rels+=("${rel}")
+  trusted_sums+=("${cand_sums[i]}")
+done
+((${#trusted_rels[@]} > 0)) || exit 0
 
 status=0
 for worktree in "${worktrees[@]:1}"; do
   [[ -d ${worktree} ]] || continue
-  for rel in "${trusted[@]}"; do
-    [[ -f "${worktree}/${rel}" ]] || continue
-    cmp -s "${snapshot}/${rel}" "${worktree}/${rel}" || continue
-    mise trust "${worktree}/${rel}" >/dev/null || status=1
+  for i in "${!trusted_rels[@]}"; do
+    file="${worktree}/${trusted_rels[i]}"
+    [[ -f ${file} ]] || continue
+    sum="$(digest "${file}")"
+    [[ ${sum} == "${trusted_sums[i]}" ]] || continue
+    mise trust "${file}" >/dev/null || status=1
   done
 done
 exit "${status}"
