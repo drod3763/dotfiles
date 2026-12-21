@@ -99,6 +99,17 @@
         "matcher": "",
         "hooks": []
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{ .chezmoi.homeDir }}/bin/mise-trust-worktrees --hook"
+          }
+        ]
+      }
     ]
   },
   "statusLine": {

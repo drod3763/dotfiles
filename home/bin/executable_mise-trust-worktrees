@@ -1,0 +1,116 @@
+#!/bin/bash
+# Trusts a git worktree's mise configs when they match ones you already trust.
+#
+# mise's paranoid mode ties trust to a file's contents and doesn't share it
+# between a repo's checkouts, so every new worktree asked for `mise trust` even
+# when its mise.toml was byte-identical to the main checkout's. For each config
+# that `mise trust --show` lists as trusted in the main checkout, this trusts the
+# same path in every linked worktree, but only if the two files are identical
+# and mise reports the worktree's copy as untrusted (not ignored). A config
+# that differs (edited on the branch, say) still needs your approval.
+#
+#   mise-trust-worktrees [DIR]   the repository containing DIR (default: .)
+#   mise-trust-worktrees --hook  Claude Code PostToolUse hook: reads the hook's
+#                                JSON on stdin and acts only after a Bash command
+#                                that can create a worktree (`wt switch`, `git
+#                                worktree add`), in the command's cwd.
+#
+# Agents can't run `mise trust` from the sandbox, and shouldn't. Claude Code runs
+# its hooks outside the sandbox, and only content already trusted in the main
+# checkout can be trusted here, so an agent can't widen what mise runs.
+set -euo pipefail
+
+dir="."
+if [[ ${1:-} == --hook ]]; then
+  input="$(cat)"
+  command -v jq >/dev/null 2>&1 || exit 0
+  cmd="$(jq -r '.tool_input.command // empty' <<<"${input}")"
+  dir="$(jq -r '.cwd // empty' <<<"${input}")"
+  # Only commands that can create a worktree: `wt switch` (with --create, or to
+  # a branch that has no worktree yet) or `git worktree add`.
+  create_re='(^|[;&|[:space:]])(wt[[:space:]]([^;&|]*[[:space:]])?switch([[:space:]]|$)|git[[:space:]]([^;&|]*[[:space:]])?worktree[[:space:]]+add([[:space:]]|$))'
+  [[ ${cmd} =~ ${create_re} ]] || exit 0
+  [[ -n ${dir} && -d ${dir} ]] || exit 0
+elif [[ -n ${1:-} ]]; then
+  dir="$1"
+fi
+
+command -v mise >/dev/null 2>&1 || exit 0
+
+listing="$(git -C "${dir}" worktree list --porcelain 2>/dev/null)" || exit 0
+worktrees=()
+while IFS= read -r line; do
+  [[ ${line} == "worktree "* ]] && worktrees+=("${line#worktree }")
+done <<<"${listing}"
+# The first entry is the main checkout; with no linked worktree there's nothing to do.
+((${#worktrees[@]} > 1)) || exit 0
+primary="${worktrees[0]}"
+
+# Prints, one per line, the configs in checkout DIR that mise reports with trust
+# status STATE ("trusted", "untrusted"), relative to DIR. Global configs in its
+# parents are left out.
+configs_in() {
+  local dir="$1" state="$2" shown line path
+  shown="$(mise trust --show -C "${dir}" 2>/dev/null)" || return 1
+  while IFS= read -r line; do
+    [[ ${line} == *": ${state}" ]] || continue
+    path="${line%": ${state}"}"
+    # mise shows paths under HOME as ~/...; the tilde is literal text here.
+    # shellcheck disable=SC2088
+    [[ ${path} == "~/"* ]] && path="${HOME}/${path#"~/"}"
+    [[ ${path} == "${dir}/"* ]] && printf '%s\n' "${path#"${dir}/"}"
+  done <<<"${shown}"
+  return 0
+}
+trusted_in_primary() {
+  configs_in "${primary}" trusted
+}
+
+# shellcheck disable=SC2310 # a failed mise call means there is nothing to trust
+candidates="$(trusted_in_primary)" || exit 0
+[[ -n ${candidates} ]] || exit 0
+
+# Hash each candidate, then ask mise again. mise reports trust for the contents
+# it reads, so a config still trusted and still at the same hash after that
+# second check is trusted at those contents. Worktrees are compared with the
+# hash, held in memory, never with main's live file or a copy on disk, which
+# a sandboxed process could change in between.
+digest() {
+  shasum -a 256 <"$1" | cut -d' ' -f1
+}
+cand_rels=() cand_sums=()
+while IFS= read -r rel; do
+  [[ -f "${primary}/${rel}" ]] || continue
+  cand_rels+=("${rel}")
+  cand_sums+=("$(digest "${primary}/${rel}")")
+done <<<"${candidates}"
+# shellcheck disable=SC2310 # as above
+confirmed="$(trusted_in_primary)" || exit 0
+trusted_rels=() trusted_sums=()
+for i in "${!cand_rels[@]}"; do
+  rel="${cand_rels[i]}"
+  grep -qxF -- "${rel}" <<<"${confirmed}" || continue
+  now="$(digest "${primary}/${rel}")"
+  [[ ${now} == "${cand_sums[i]}" ]] || continue
+  trusted_rels+=("${rel}")
+  trusted_sums+=("${cand_sums[i]}")
+done
+((${#trusted_rels[@]} > 0)) || exit 0
+
+status=0
+for worktree in "${worktrees[@]:1}"; do
+  [[ -d ${worktree} ]] || continue
+  # Only configs mise calls untrusted: one you ignored with `mise trust
+  # --ignore`, or anything mise reports some other way, is left alone.
+  # shellcheck disable=SC2310 # a failed mise call means nothing to trust here
+  untrusted="$(configs_in "${worktree}" untrusted)" || continue
+  for i in "${!trusted_rels[@]}"; do
+    grep -qxF -- "${trusted_rels[i]}" <<<"${untrusted}" || continue
+    file="${worktree}/${trusted_rels[i]}"
+    [[ -f ${file} ]] || continue
+    sum="$(digest "${file}")"
+    [[ ${sum} == "${trusted_sums[i]}" ]] || continue
+    mise trust "${file}" >/dev/null || status=1
+  done
+done
+exit "${status}"
