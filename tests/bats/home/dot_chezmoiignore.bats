@@ -63,22 +63,24 @@ render_ignore() {
   ! printf '%s\n' "${output}" | grep -qx '.config/docker'
 }
 
-# Renders .chezmoiremove for a Mac in a scratch HOME, with a PATH that has no
-# docker unless the test adds one. $1 is personal (true/false), $2 is the
-# contents of an existing ~/.config/docker/config.json (none if empty).
+# Renders .chezmoiremove for a Mac in a scratch HOME, with its own minimal
+# chezmoi config (the real one runs hooks that need Homebrew) and a PATH that
+# has no docker unless the test adds one. $1 is personal (true/false), $2 is
+# the contents of an existing ~/.config/docker/config.json (none if empty).
 render_remove() {
   local home="${BATS_TEST_TMPDIR}/home" bin="${BATS_TEST_TMPDIR}/bin"
-  local override_file="${BATS_TEST_TMPDIR}/override.json" chezmoi_bin
+  local config="${BATS_TEST_TMPDIR}/chezmoi.toml" chezmoi_bin
   chezmoi_bin="$(command -v chezmoi)"
   mkdir -p "${home}" "${bin}"
   if [[ -n ${2:-} ]]; then
     mkdir -p "${home}/.config/docker"
     printf '%s\n' "$2" >"${home}/.config/docker/config.json"
   fi
-  printf '{"personal":%s}\n' "$1" >"${override_file}"
-  HOME="${home}" PATH="${CHEZMOI_HELPERS_DIR}/bin:${bin}:$(dirname "${chezmoi_bin}"):/usr/bin:/bin" \
-    "${chezmoi_bin}" execute-template --config "${REAL_HOME}/.config/chezmoi/chezmoi.toml" \
-    --source "${REPO_ROOT}/home" --override-data-file "${override_file}" \
+  printf '[onepassword]\nmode = "account"\n[data]\npersonal = %s\ntransient = false\n' "$1" >"${config}"
+  # chezmoi runs by its full path; its own directory stays off PATH, since
+  # Homebrew may have put docker there too.
+  HOME="${home}" PATH="${CHEZMOI_HELPERS_DIR}/bin:${bin}:/usr/bin:/bin" \
+    "${chezmoi_bin}" execute-template --config "${config}" --source "${REPO_ROOT}/home" \
     <"${REPO_ROOT}/home/.chezmoiremove" 2>/dev/null
 }
 
@@ -89,20 +91,20 @@ removes_docker_config() {
 }
 
 @test "GIVEN a personal Mac with the work ECR Docker config EXPECT it's removed" {
-  REAL_HOME="${HOME}" run render_remove true "${ECR_CONFIG}"
+  run render_remove true "${ECR_CONFIG}"
   [ "${status}" -eq 0 ]
   removes_docker_config
 }
 
 @test "GIVEN a work Mac EXPECT its Docker config is kept" {
-  REAL_HOME="${HOME}" run render_remove false "${ECR_CONFIG}"
+  run render_remove false "${ECR_CONFIG}"
   [ "${status}" -eq 0 ]
   ! removes_docker_config
 }
 
 # The removal is only for the copy older applies wrote on personal Macs.
 @test "GIVEN a personal Mac with a Docker config of its own EXPECT it's kept" {
-  REAL_HOME="${HOME}" run render_remove true '{"credsStore": "osxkeychain"}'
+  run render_remove true '{"credsStore": "osxkeychain"}'
   [ "${status}" -eq 0 ]
   ! removes_docker_config
 }
@@ -112,7 +114,7 @@ removes_docker_config() {
   printf '#!/bin/sh\n' >"${BATS_TEST_TMPDIR}/bin/docker"
   chmod +x "${BATS_TEST_TMPDIR}/bin/docker"
 
-  REAL_HOME="${HOME}" run render_remove true "${ECR_CONFIG}"
+  run render_remove true "${ECR_CONFIG}"
   [ "${status}" -eq 0 ]
   ! removes_docker_config
 }
