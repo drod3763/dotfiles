@@ -49,7 +49,10 @@ if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} && -z ${CHEZ
   export "GIT_CONFIG_VALUE_$((_git_config_n + 3))="
   export "GIT_CONFIG_KEY_$((_git_config_n + 4))=credential.https://github.com.helper"
   export "GIT_CONFIG_VALUE_$((_git_config_n + 4))=!gh auth git-credential"
-  export GIT_CONFIG_COUNT=$((_git_config_n + 5))
+  # An empty value also drops any Authorization header set for GitHub.
+  export "GIT_CONFIG_KEY_$((_git_config_n + 5))=http.https://github.com/.extraHeader"
+  export "GIT_CONFIG_VALUE_$((_git_config_n + 5))="
+  export GIT_CONFIG_COUNT=$((_git_config_n + 6))
   unset _git_config_n
 fi
 
