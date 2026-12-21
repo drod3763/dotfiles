@@ -59,7 +59,13 @@ EOF
   cat >"${CHEZMOI_TAILSCALE_APP_CLI}" <<'EOF'
 #!/bin/bash
 [[ -n "${MOCK_APP_STATE:-}" ]] || exit 1
-printf '{\n  "BackendState": "%s"\n}\n' "${MOCK_APP_STATE}"
+printf '{\n  "BackendState": "%s",\n' "${MOCK_APP_STATE}"
+# The real status JSON goes on for a while after BackendState (peers, users).
+# MOCK_APP_PEERS lines of it; a reader that stops early makes printf hit SIGPIPE.
+for ((i = 0; i < ${MOCK_APP_PEERS:-0}; i++)); do
+  printf '  "Peer%d": {"HostName": "host-%d", "Online": true},\n' "${i}" "${i}" || exit $?
+done
+printf '  "Self": {}\n}\n'
 EOF
   chmod +x "${CHEZMOI_TAILSCALE_APP_CLI}"
 
@@ -101,6 +107,18 @@ run_script() {
   [[ "${status}" -eq 0 ]] || false
   [[ "${output}" == *"Removed retired launch daemon sh.brew.tailscale."* ]] || false
   grep -qx "sudo ${CHEZMOI_LAUNCHCTL_BIN} bootout system/sh.brew.tailscale" "${MOCK_CALLS_FILE}"
+  [[ ! -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
+}
+
+# On a real Mac the status JSON lists every peer after BackendState, so the
+# CLI is still writing when a check that stops at the first match exits.
+@test "GIVEN a connected app whose status lists many peers EXPECT daemon retired" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+
+  run_script MOCK_APP_STATE=Running MOCK_CASK_INSTALLED=1 MOCK_APP_PEERS=20000
+
+  [[ "${status}" -eq 0 ]] || false
+  [[ "${output}" == *"Removed retired launch daemon sh.brew.tailscale."* ]] || false
   [[ ! -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
 }
 
