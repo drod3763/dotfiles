@@ -262,3 +262,17 @@ agent_home() {
   [ -d "${XDG_CACHE_HOME}/chezmoi-agent/run.backup" ]
   [ -z "$(find "${XDG_CACHE_HOME}/chezmoi-agent" -name .chezmoi-agent-run -print -quit)" ]
 }
+
+@test "GIVEN aged unmarked entries in the cache dir EXPECT a run prunes only old marked runs" {
+  base="${XDG_CACHE_HOME}/chezmoi-agent"
+  mkdir -p "${base}/run.backup" "${base}/run.Ab12Cd/home"
+  printf 'keep\n' >"${base}/run.backup/sentinel"
+  printf 'keep\n' >"${base}/run.notes"
+  : >"${base}/run.Ab12Cd/.chezmoi-agent-run"
+  touch -t 202001010000 "${base}/run.backup" "${base}/run.notes" "${base}/run.Ab12Cd"
+  run bash "${PLUGIN}" managed
+  [ "${status}" -eq 0 ]
+  [ -f "${base}/run.backup/sentinel" ]
+  [ -f "${base}/run.notes" ]
+  [ ! -e "${base}/run.Ab12Cd" ]
+}

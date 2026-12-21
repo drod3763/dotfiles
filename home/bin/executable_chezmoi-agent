@@ -23,18 +23,23 @@ tmp_base="${TMPDIR:-/tmp}"
 # Overridable for tests and for trying a branch before it is applied.
 fake_op="${CHEZMOI_AGENT_FAKE_OP:-${HOME}/.local/libexec/chezmoi-agent/op}"
 
+# A run dir this command made: a real directory this user owns, holding the
+# marker every run writes when it starts. Cleanup removes nothing else.
+is_run() {
+  [[ -d $1 && ! -L $1 && -O $1 && -f $1/.chezmoi-agent-run ]]
+}
+
 if [[ $1 == reset ]]; then
-  # Removes only run dirs this command made: real directories this user owns,
-  # holding the marker every run writes when it starts. Anything else at these
-  # paths is left alone. Each is tried even if another fails, as from a
-  # sandbox that can't write the cache; any failure fails the reset.
+  # Each run is tried even if another fails, as from a sandbox that can't
+  # write the cache; any failure fails the reset.
   rc=0
   runs=("${tmp_base%/}"/chezmoi-agent.??????)
   if [[ -d ${base} && ! -L ${base} ]]; then
     runs+=("${base}"/run.??????)
   fi
   for d in "${runs[@]}"; do
-    if [[ -d ${d} && ! -L ${d} && -O ${d} && -f ${d}/.chezmoi-agent-run ]]; then
+    # shellcheck disable=SC2310 # a test, not a step that should exit
+    if is_run "${d}"; then
       rm -rf "${d}" || rc=1
     fi
   done
@@ -67,7 +72,13 @@ done
 work=""
 if [[ ! -L ${base} ]] && mkdir -p "${base}" 2>/dev/null && [[ ! -L ${base} ]]; then
   # Runs from earlier days; only apply keeps its run.
-  find "${base}" -mindepth 1 -maxdepth 1 -name 'run.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+  for d in "${base}"/run.??????; do
+    aged="$(find "${d}" -maxdepth 0 -mmin +1440 2>/dev/null || true)"
+    # shellcheck disable=SC2310 # a test, not a step that should exit
+    if [[ -n ${aged} ]] && is_run "${d}"; then
+      rm -rf "${d}" 2>/dev/null || true
+    fi
+  done
   work="$(mktemp -d "${base}/run.XXXXXX" 2>/dev/null)" || work=""
 fi
 [[ -n ${work} ]] || work="$(mktemp -d "${tmp_base%/}/chezmoi-agent.XXXXXX")"
