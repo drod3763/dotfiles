@@ -41,3 +41,24 @@ setup() {
     home/private_dot_config/chezmoi/age-identities/identities.txt
   [ "${status}" -eq 0 ]
 }
+
+# Docker is a work-only package, and its config names the work AWS account's
+# ECR registry. Personal Macs must not get it.
+render_ignore() {
+  local override_file="${BATS_TEST_TMPDIR}/override.json"
+  printf '{"personal":%s}\n' "$1" >"${override_file}"
+  chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override_file}" \
+    <"${REPO_ROOT}/home/.chezmoiignore" 2>/dev/null
+}
+
+@test "GIVEN a personal Mac EXPECT the Docker config is ignored" {
+  run render_ignore true
+  [ "${status}" -eq 0 ]
+  printf '%s\n' "${output}" | grep -qx '.config/docker'
+}
+
+@test "GIVEN a work Mac EXPECT the Docker config is managed" {
+  run render_ignore false
+  [ "${status}" -eq 0 ]
+  ! printf '%s\n' "${output}" | grep -qx '.config/docker'
+}
