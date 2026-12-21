@@ -50,7 +50,7 @@ teardown() {
 @test "GIVEN chezmoi agent apply EXPECT scripts and encrypted files are left out" {
   bash "${PLUGIN}" apply
   [ -z "$(find "${AGENT_HOME}" -name '*.age' -print -quit)" ]
-  run bash "${PLUGIN}" managed --include scripts
+  run bash "${PLUGIN}" managed --include=scripts
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
 }
@@ -111,16 +111,26 @@ teardown() {
     run bash "${PLUGIN}" managed "${flag}" encrypted
     [ "${status}" -eq 2 ]
   done
-  run bash "${PLUGIN}" managed --include scripts
+  run bash "${PLUGIN}" managed --include=scripts
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
 }
 
 @test "GIVEN only allowed flags EXPECT chezmoi agent passes them through" {
-  run bash "${PLUGIN}" managed -v --include=files --path-style absolute -iscripts
+  run bash "${PLUGIN}" managed -v --include=files --path-style=absolute
   [ "${status}" -eq 0 ]
   run bash "${PLUGIN}" managed --mode=file
   [ "${status}" -eq 2 ]
   run bash "${PLUGIN}" diff --pager cat
   [ "${status}" -eq 2 ]
+}
+
+@test "GIVEN a flag value or cluster that hides an output flag EXPECT chezmoi agent refuses it" {
+  sentinel="${TEST_TMPDIR}/sentinel-file"
+  printf 'real' >"${sentinel}"
+  run bash "${PLUGIN}" execute-template --left-delimiter -- "--output=${sentinel}" literal
+  [ "${status}" -eq 2 ]
+  run bash "${PLUGIN}" execute-template "-io${sentinel}" literal
+  [ "${status}" -eq 2 ]
+  [ "$(cat "${sentinel}")" = "real" ]
 }

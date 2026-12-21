@@ -115,7 +115,9 @@ shift
 # last on no command line, and chezmoi takes the last of a repeated flag, so a
 # caller's --destination, --config, --output or --exclude would otherwise win
 # (and a new --exclude would let scripts run). Anything not on this list is
-# refused; arguments that aren't flags are targets, templates or flag values.
+# refused. Flags that take a value must have it attached (--format=json), so
+# no flag can swallow the next argument, and `--` can only end the flags. Short
+# flags are limited to booleans that mean the same in every subcommand.
 args=()
 positional=0
 for arg in "$@"; do
@@ -123,27 +125,12 @@ for arg in "$@"; do
     case "${arg}" in
     --) positional=1 ;;
     --dry-run | --verbose | --force | --keep-going | --tree | --parent-dirs | --reverse | \
-      --nul-path-separator | --no-pager | --file | --help | \
-      --include | --include=* | --recursive | --recursive=* | --format | --format=* | \
-      --path-style | --path-style=* | --script-contents | --script-contents=* | \
-      --color | --color=* | --left-delimiter | --left-delimiter=* | \
-      --right-delimiter | --right-delimiter=*) ;;
-    --*)
-      echo "chezmoi agent: ${arg%%=*} isn't allowed" >&2
-      exit 2
-      ;;
-    -[nvirkfptP0h]*)
-      # A short cluster; -i and -p may carry an attached value.
-      cluster="${arg#-}"
-      flags="${cluster%%[ip]*}"
-      [[ ${flags} == "${cluster}" ]] || flags+="${cluster:${#flags}:1}"
-      if [[ ${flags} == *[!nvirkfptP0h]* ]]; then
-        echo "chezmoi agent: ${arg} isn't allowed" >&2
-        exit 2
-      fi
-      ;;
+      --nul-path-separator | --no-pager | --help | --recursive | --script-contents | \
+      --include=* | --recursive=* | --format=* | --path-style=* | --script-contents=* | \
+      --color=* | --left-delimiter=* | --right-delimiter=*) ;;
+    -[nvrktP0h] | -[nvrktP0h][nvrktP0h] | -[nvrktP0h][nvrktP0h][nvrktP0h]) ;;
     -?*)
-      echo "chezmoi agent: ${arg} isn't allowed" >&2
+      echo "chezmoi agent: ${arg%%=*} isn't allowed here (value flags need =value)" >&2
       exit 2
       ;;
     *) ;;
