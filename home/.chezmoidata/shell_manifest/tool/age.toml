@@ -3,3 +3,17 @@ os = "mac"
 type = "common"
 target_class = "all"
 brew_formula_name = "age"
+
+# age 1.4 warns on every decrypt with a classic X25519 key, so each apply
+# printed one line per encrypted file. Staying on X25519 is deliberate: the
+# post-quantum option is a hybrid with NIST's ML-KEM, and it needs age 1.3+
+# everywhere these files are decrypted.
+[shell_manifest.entries.age]
+priority = 240
+
+[shell_manifest.entries.age.rules]
+when_tool = "age"
+
+[shell_manifest.entries.age.exports.AGE_PQC_WARNINGS]
+kind = "literal"
+value = "SILENCE_I_KNOW_ITS_NOT_SAFE"
