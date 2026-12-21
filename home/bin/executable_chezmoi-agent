@@ -43,8 +43,17 @@ done
   exit 1
 }
 
-mkdir -p "${work}/home" "${work}/cache"
+mkdir -p "${work}/home" "${work}/cache" "${work}/bin"
 chmod 700 "${work}"
+
+# Nothing below may reach the real 1Password: drop its credentials and
+# account selection along with the token chezmoi refuses in account mode, and
+# put the fake op first on PATH so a template that runs `op` itself gets it.
+while IFS= read -r var; do
+  unset "${var}"
+done < <(compgen -e | grep '^OP_' || true)
+ln -sfn "${fake_op}" "${work}/bin/op"
+export PATH="${work}/bin:${PATH}"
 
 # Config: the user's own settings and data, with every secret path cut off.
 "${real}" dump-config --format json >"${work}/user-config.json"
@@ -99,11 +108,6 @@ for i, spec in enumerate(op.get("age_identities", [])):
 json.dump(fixtures, open(work + "/op-fixtures.json", "w"), indent=1)
 PY
 
-# Nothing below may reach the real 1Password: drop its credentials and
-# account selection along with the token chezmoi refuses in account mode.
-while IFS= read -r var; do
-  unset "${var}"
-done < <(compgen -e | grep '^OP_' || true)
 export CHEZMOI_AGENT_OP_FIXTURES="${work}/op-fixtures.json"
 cmd="$1"
 shift

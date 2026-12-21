@@ -90,3 +90,8 @@ teardown() {
   done
   [ -z "$(find "${sentinel}" -mindepth 1 -print -quit)" ]
 }
+
+@test "GIVEN a template that runs op directly EXPECT it reaches the fake op, never the real one" {
+  run bash "${PLUGIN}" execute-template '{{ output "op" "whoami" }}'
+  [ ! -e "${OP_CALLS}" ]
+}
