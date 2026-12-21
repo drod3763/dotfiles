@@ -204,3 +204,14 @@ agent_home() {
   [ "${status}" -eq 0 ]
   [[ ${output} == *"rendered into ${TMPDIR}/chezmoi-agent."* ]] || false
 }
+
+@test "GIVEN other chezmoi-agent.* entries in TMPDIR EXPECT reset removes only its run dirs" {
+  mkdir -p "${TMPDIR}/chezmoi-agent.Ab12Cd/home" "${TMPDIR}/chezmoi-agent.backup" "${TMPDIR}/chezmoi-agent.Zz99Yy"
+  printf 'keep\n' >"${TMPDIR}/chezmoi-agent.log"
+  run bash "${PLUGIN}" reset
+  [ "${status}" -eq 0 ]
+  [ ! -e "${TMPDIR}/chezmoi-agent.Ab12Cd" ]
+  [ -f "${TMPDIR}/chezmoi-agent.log" ]
+  [ -d "${TMPDIR}/chezmoi-agent.backup" ]
+  [ -d "${TMPDIR}/chezmoi-agent.Zz99Yy" ]
+}

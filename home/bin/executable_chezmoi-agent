@@ -24,7 +24,14 @@ tmp_base="${TMPDIR:-/tmp}"
 fake_op="${CHEZMOI_AGENT_FAKE_OP:-${HOME}/.local/libexec/chezmoi-agent/op}"
 
 if [[ $1 == reset ]]; then
-  rm -rf "${base}" "${tmp_base%/}"/chezmoi-agent.*
+  rm -rf "${base}"
+  # Only run dirs this command made: mktemp's six-character suffix, a real
+  # directory this user owns, with the scratch home inside.
+  for d in "${tmp_base%/}"/chezmoi-agent.??????; do
+    if [[ -d ${d} && ! -L ${d} && -O ${d} && -d ${d}/home ]]; then
+      rm -rf "${d}"
+    fi
+  done
   exit 0
 fi
 
