@@ -186,3 +186,22 @@ agent_zsh() {
     zsh -c 'unset $(git rev-parse --local-env-vars); zsh -c "printf \"protocol=https\nhost=github.com\n\n\" | git credential fill 2>/dev/null"'
   [[ ${output} != *personal* ]]
 }
+
+@test "GIVEN an agent login shell after macOS path_helper EXPECT the chezmoi shim stays first" {
+  mkdir -p "${TEST_HOME}/.local/shims" "${TEST_HOME}/.config/zsh"
+  if [[ -f "${REPO_ROOT}/home/private_dot_config/zsh/dot_zprofile" ]]; then
+    cp "${REPO_ROOT}/home/private_dot_config/zsh/dot_zprofile" "${TEST_HOME}/.config/zsh/.zprofile"
+  fi
+  run env -i HOME="${TEST_HOME}" PATH="${TEST_HOME}/.local/shims:/usr/bin:/bin" AI_AGENT=1 \
+    zsh -lc 'print -r -- ${path[1]}'
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "${TEST_HOME}/.local/shims" ]
+}
+
+@test "GIVEN an agent shell with the shim later on PATH EXPECT it moves first" {
+  mkdir -p "${TEST_HOME}/.local/shims"
+  run env -i HOME="${TEST_HOME}" PATH="/usr/bin:${TEST_HOME}/.local/shims:/bin" AI_AGENT=1 \
+    zsh -c 'print -r -- ${path[1]}'
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "${TEST_HOME}/.local/shims" ]
+}

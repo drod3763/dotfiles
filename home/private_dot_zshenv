@@ -69,7 +69,9 @@ unset _git_config_n
 
 # Agent shells reach chezmoi through ~/.local/shims/chezmoi, which sends them
 # to `chezmoi-agent` (fake secrets, scratch home). Non-interactive shells never
-# source .zshrc's PATH section, so put the shim first here too.
-if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} && :${PATH}: != *:${HOME}/.local/shims:* ]]; then
-  PATH="${HOME}/.local/shims:${PATH}"
+# source .zshrc's PATH section, so put the shim first here too, moving it if it
+# is already on PATH. macOS login shells reorder PATH after this file, so
+# $ZDOTDIR/.zprofile does the same again.
+if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
+  path=("${HOME}/.local/shims" ${path:#${HOME}/.local/shims})
 fi
