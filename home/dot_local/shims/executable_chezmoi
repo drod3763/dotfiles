@@ -43,7 +43,7 @@ run_agent() {
 refuse() {
   {
     echo "chezmoi: '${1:-}' isn't available in agent shells, which have no 1Password access."
-    echo "Use: chezmoi diff|apply|status|cat|verify|execute-template|data (rendered with fake secrets into a scratch home),"
+    echo "Use: chezmoi diff|apply|status|cat|execute-template|data (rendered with fake secrets into a scratch home),"
     echo "or forget|git for source changes. Edit source files directly instead of chezmoi add or chattr, which read"
     echo "live files and real age keys. Ask the user to run anything else, such as a real apply."
   } >&2
@@ -51,7 +51,7 @@ refuse() {
 }
 
 case "${1:-}" in
-apply | diff | status | managed | cat | verify | execute-template | data | ignored | source-path | target-path | reset)
+apply | diff | status | managed | cat | execute-template | data | ignored | source-path | target-path | reset)
   run_agent "$@"
   ;;
 agent)
