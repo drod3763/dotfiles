@@ -1,0 +1,44 @@
+#!/bin/bash
+# Fake 1Password CLI for `chezmoi-agent`. chezmoi's onepassword template
+# function runs `op item get --format json <item> --vault <vault>`; this
+# answers from the fixture `chezmoi-agent` builds out of .onepassword.items, so
+# every field, label and URL label a template looks up exists with a fake value.
+# Anything else fails loudly rather than reaching the real 1Password.
+set -euo pipefail
+
+fixtures="${CHEZMOI_AGENT_OP_FIXTURES:-}"
+if [[ -z ${fixtures} || ! -r ${fixtures} ]]; then
+  echo "chezmoi-agent op: no fixture file (CHEZMOI_AGENT_OP_FIXTURES)" >&2
+  exit 1
+fi
+
+if [[ ${1:-} != "item" || ${2:-} != "get" ]]; then
+  echo "chezmoi-agent op: unsupported command: $*" >&2
+  exit 1
+fi
+shift 2
+
+item=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+  --format | --vault | --account | --session) shift 2 ;;
+  --format=* | --vault=* | --account=* | --session=*) shift ;;
+  -*)
+    echo "chezmoi-agent op: unsupported flag: $1" >&2
+    exit 1
+    ;;
+  *)
+    item="$1"
+    shift
+    ;;
+  esac
+done
+
+exec /usr/bin/python3 -I -c '
+import json, sys
+fixtures = json.load(open(sys.argv[1]))
+item = sys.argv[2]
+if item not in fixtures:
+    sys.exit("chezmoi-agent op: unknown item %s (add it to .onepassword.items)" % item)
+json.dump(fixtures[item], sys.stdout)
+' "${fixtures}" "${item}"

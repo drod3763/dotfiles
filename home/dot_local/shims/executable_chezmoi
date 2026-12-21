@@ -1,0 +1,72 @@
+#!/bin/bash
+# chezmoi shim. Your own shells pass straight through to the real chezmoi.
+# AI agent shells (the markers ~/.zshenv checks) hold no 1Password access, so
+# commands that render the source go to `chezmoi-agent`, which fakes every
+# secret and writes to a scratch home. Commands that only touch the source
+# repo pass through; anything that could change this machine, or copy live
+# files or decrypted secrets into the source (add, chattr), is refused.
+set -euo pipefail
+
+self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+real=""
+IFS=: read -ra path_dirs <<<"${PATH}"
+for dir in "${path_dirs[@]}"; do
+  [[ -n ${dir} && -d ${dir} ]] || continue
+  resolved="$(cd "${dir}" && pwd -P)" || continue
+  [[ ${resolved} != "${self_dir}" ]] || continue
+  if [[ -x "${dir}/chezmoi" ]]; then
+    real="${dir}/chezmoi"
+    break
+  fi
+done
+if [[ -z ${real} ]]; then
+  echo "chezmoi shim: no chezmoi binary found on PATH" >&2
+  exit 127
+fi
+
+if [[ -z ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
+  exec "${real}" "$@"
+fi
+
+# chezmoi has no plugin dispatch, so `chezmoi-agent` is its own command, in
+# ~/bin. It calls chezmoi itself; point it past this shim.
+agent_cmd="${HOME}/bin/chezmoi-agent"
+[[ -x ${agent_cmd} ]] || agent_cmd="$(command -v chezmoi-agent || true)"
+run_agent() {
+  if [[ -z ${agent_cmd} ]]; then
+    echo "chezmoi shim: chezmoi-agent isn't installed; run a real chezmoi apply first" >&2
+    exit 127
+  fi
+  CHEZMOI_AGENT_REAL_CHEZMOI="${real}" exec "${agent_cmd}" "$@"
+}
+
+refuse() {
+  {
+    echo "chezmoi: '${1:-}' isn't available in agent shells, which have no 1Password access."
+    echo "Use: chezmoi diff|apply|status|cat|execute-template|data (rendered with fake secrets into a scratch home),"
+    echo "or forget|git for source changes. Edit source files directly instead of chezmoi add or chattr, which read"
+    echo "live files and real age keys. Ask the user to run anything else, such as a real apply."
+  } >&2
+  exit 2
+}
+
+case "${1:-}" in
+apply | diff | status | managed | cat | execute-template | data | ignored | source-path | target-path | reset)
+  run_agent "$@"
+  ;;
+agent)
+  shift
+  run_agent "$@"
+  ;;
+forget | git | help | version | completion)
+  exec "${real}" "$@"
+  ;;
+--version | -h | --help)
+  # Alone only: a later --help=false would let chezmoi run whatever follows.
+  [[ $# -eq 1 ]] || refuse "$*"
+  exec "${real}" "$1"
+  ;;
+*)
+  refuse "${1:-}"
+  ;;
+esac

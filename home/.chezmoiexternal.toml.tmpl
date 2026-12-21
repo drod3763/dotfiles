@@ -10,7 +10,9 @@ url = "https://raw.githubusercontent.com/catppuccin/micro/main/themes/catppuccin
 [".config/zsh/catppuccin_macchiato-zsh-syntax-highlighting.zsh"]
 type = "file"
 url = "https://raw.githubusercontent.com/catppuccin/zsh-syntax-highlighting/main/themes/catppuccin_macchiato-zsh-syntax-highlighting.zsh"
-{{ if lookPath "op" -}}
+{{/* `chezmoi-agent` fakes 1Password, so this URL would be fake too, and chezmoi
+   downloads archives just to read the source state. */ -}}
+{{ if and (lookPath "op") (not (get . "chezmoiAgent")) -}}
 {{ $dropbox := .onepassword.items.dropbox -}}
 ["Library/Fonts/"]
 type = "archive"

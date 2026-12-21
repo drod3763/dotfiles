@@ -1,1 +1,2 @@
-{{- includeTemplate "onepassword_field.tmpl" (dict "item" "hdb5vly2xj6jehcuz4f5bxiaqe" "vault" "dev" "field_id" "reg_code") -}}
+{{- $hazel := .onepassword.items.hazel -}}
+{{- includeTemplate "onepassword_field.tmpl" (dict "item" $hazel.item "vault" $hazel.vault "field_id" $hazel.fields.license_key) -}}

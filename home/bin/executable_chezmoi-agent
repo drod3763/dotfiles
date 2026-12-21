@@ -1,0 +1,213 @@
+#!/bin/bash
+# Standalone command (chezmoi has no plugin dispatch): `chezmoi-agent <command> [args]`.
+#
+# Runs chezmoi with every secret faked, for AI agents. 1Password reads go to a
+# fake `op` that answers with placeholder values, and everything else that can
+# reach secret material or change the machine is left out: encrypted files
+# (age identities), externals, scripts and hooks. Output goes to a scratch home,
+# never the real one, and chezmoi's state is kept apart from the real state.
+set -euo pipefail
+
+usage() {
+  echo "usage: chezmoi-agent <apply|diff|status|managed|cat|execute-template|data|reset> [args]" >&2
+  exit 2
+}
+[[ $# -gt 0 ]] || usage
+
+# Runs live under ~/.cache, which an agent's sandbox can't write. A sandboxed
+# run can't create a dir there either, so it falls back to its own temp dir.
+# Either way every run gets a fresh, unpredictable dir, so nothing one run
+# leaves behind (or swaps in while another runs) is trusted by the next.
+base="${XDG_CACHE_HOME:-${HOME}/.cache}/chezmoi-agent"
+tmp_base="${TMPDIR:-/tmp}"
+# Overridable for tests and for trying a branch before it is applied.
+fake_op="${CHEZMOI_AGENT_FAKE_OP:-${HOME}/.local/libexec/chezmoi-agent/op}"
+
+# A run dir this command made: a real directory this user owns, holding the
+# marker every run writes when it starts. Cleanup removes nothing else.
+is_run() {
+  [[ -d $1 && ! -L $1 && -O $1 && -f $1/.chezmoi-agent-run ]]
+}
+
+if [[ $1 == reset ]]; then
+  # Each run is tried even if another fails, as from a sandbox that can't
+  # write the cache; any failure fails the reset.
+  rc=0
+  runs=("${tmp_base%/}"/chezmoi-agent.??????)
+  if [[ -d ${base} && ! -L ${base} ]]; then
+    runs+=("${base}"/run.??????)
+  fi
+  for d in "${runs[@]}"; do
+    # shellcheck disable=SC2310 # a test, not a step that should exit
+    if is_run "${d}"; then
+      rm -rf "${d}" || rc=1
+    fi
+  done
+  if [[ -d ${base} && ! -L ${base} ]]; then
+    rmdir "${base}" 2>/dev/null || true
+  fi
+  exit "${rc}"
+fi
+
+# The real chezmoi, skipping wrappers such as ~/.local/shims/chezmoi. The shim
+# passes its own answer, which survives any spelling of the shims dir on PATH.
+real="${CHEZMOI_AGENT_REAL_CHEZMOI:-}"
+[[ -z ${real} || -x ${real} ]] || real=""
+IFS=: read -ra path_dirs <<<"${PATH}"
+for dir in "${path_dirs[@]}"; do
+  [[ -z ${real} ]] || break
+  [[ -n ${dir} && ${dir} != "${HOME}/.local/shims" && -x "${dir}/chezmoi" ]] || continue
+  real="${dir}/chezmoi"
+  break
+done
+[[ -n ${real} ]] || {
+  echo "chezmoi-agent: no chezmoi binary found on PATH" >&2
+  exit 127
+}
+[[ -x ${fake_op} && $(basename "${fake_op}") == op ]] || {
+  echo "chezmoi-agent: missing fake op at ${fake_op}" >&2
+  exit 1
+}
+
+work=""
+if [[ ! -L ${base} ]] && mkdir -p "${base}" 2>/dev/null && [[ ! -L ${base} ]]; then
+  # Runs from earlier days; only apply keeps its run.
+  for d in "${base}"/run.??????; do
+    aged="$(find "${d}" -maxdepth 0 -mmin +1440 2>/dev/null || true)"
+    # shellcheck disable=SC2310 # a test, not a step that should exit
+    if [[ -n ${aged} ]] && is_run "${d}"; then
+      rm -rf "${d}" 2>/dev/null || true
+    fi
+  done
+  work="$(mktemp -d "${base}/run.XXXXXX" 2>/dev/null)" || work=""
+fi
+[[ -n ${work} ]] || work="$(mktemp -d "${tmp_base%/}/chezmoi-agent.XXXXXX")"
+mkdir "${work}/home" "${work}/cache"
+: >"${work}/.chezmoi-agent-run"
+keep=0
+trap '[[ ${keep} -eq 1 ]] || rm -rf "${work}"' EXIT
+gen="${work}"
+
+# Nothing below may reach the real 1Password: drop its credentials and
+# account selection along with the token chezmoi refuses in account mode, and
+# put the fake op's own dir (which holds nothing else) first on PATH so a
+# template that runs `op` itself gets it.
+while IFS= read -r var; do
+  unset "${var}"
+done < <(compgen -e | grep '^OP_' || true)
+PATH="$(cd "$(dirname "${fake_op}")" && pwd -P):${PATH}"
+export PATH
+
+# Config: the user's own settings and data, with every secret path cut off.
+"${real}" dump-config --format json >"${gen}/user-config.json"
+/usr/bin/python3 -I - "${gen}" "${fake_op}" "${work}" <<'PY'
+import json, sys
+gen, fake_op, work = sys.argv[1], sys.argv[2], sys.argv[3]
+c = json.load(open(gen + "/user-config.json"))
+import os
+if os.environ.get("CHEZMOI_AGENT_SOURCE"):
+    c["sourceDir"] = os.environ["CHEZMOI_AGENT_SOURCE"]
+c["destDir"] = work + "/home"
+c["cacheDir"] = work + "/cache"
+c["onepassword"] = {"command": fake_op, "mode": "account", "prompt": False}
+c["hooks"] = {}
+# Templates check this to leave out what fake secrets would break.
+c.setdefault("data", {})["chezmoiAgent"] = True
+c.setdefault("age", {})["identities"] = []
+c["age"]["identity"] = ""
+c.get("edit", {}).update({"apply": False})
+c.get("git", {}).update({"autoadd": False, "autocommit": False, "autopush": False})
+json.dump(c, open(gen + "/config.json", "w"), indent=1)
+PY
+
+"${real}" --config "${gen}/config.json" --config-format json data --format json >"${gen}/data.json"
+source_dir="$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceDir"])' "${gen}/config.json")"
+/usr/bin/python3 -I - "${gen}" "${source_dir}" <<'PY'
+import json, os, re, sys
+gen, source_dir = sys.argv[1], sys.argv[2]
+op = json.load(open(gen + "/data.json")).get("onepassword", {})
+# Labels and field IDs some templates pass literally rather than through
+# .onepassword.items; every fake item carries them too.
+literal = set()
+for root, _, files in os.walk(source_dir):
+    for f in files:
+        try:
+            text = open(os.path.join(root, f), errors="ignore").read()
+        except OSError:
+            continue
+        literal.update(re.findall(r'"(?:label|field_id)" "([^"]+)"', text))
+fixtures = {}
+def add(item, name, fields):
+    entry = fixtures.setdefault(item, {"id": item, "title": "FAKE " + name, "fields": [], "urls": []})
+    for key, ref in (fields or {}).items():
+        value = "FAKE-%s-%s" % (name, key)
+        entry["fields"].append({"id": ref, "label": ref, "value": value})
+        entry["urls"].append({"label": ref, "href": "fake.invalid/%s/%s" % (name, key)})
+for name, spec in op.get("items", {}).items():
+    add(spec["item"], name, spec.get("fields"))
+    add(spec["item"], name, {ref: ref for ref in sorted(literal)})
+for i, spec in enumerate(op.get("age_identities", [])):
+    add(spec["item"], "age_identity_%d" % i, {"credential": "credential"})
+json.dump(fixtures, open(gen + "/op-fixtures.json", "w"), indent=1)
+PY
+
+export CHEZMOI_AGENT_OP_FIXTURES="${gen}/op-fixtures.json"
+cmd="$1"
+shift
+# Only flags known to be safe pass through. The isolation settings below come
+# last on no command line, and chezmoi takes the last of a repeated flag, so a
+# caller's --destination, --config, --output or --exclude would otherwise win
+# (and a new --exclude would let scripts run). Anything not on this list is
+# refused. Flags that take a value must have it attached (--format=json), so
+# no flag can swallow the next argument, and `--` can only end the flags. Short
+# flags are limited to booleans that mean the same in every subcommand.
+args=()
+positional=0
+for arg in "$@"; do
+  if [[ ${positional} -eq 0 ]]; then
+    case "${arg}" in
+    --) positional=1 ;;
+    --dry-run | --verbose | --force | --keep-going | --tree | --parent-dirs | --reverse | \
+      --nul-path-separator | --no-pager | --file | --help | --recursive | --script-contents | \
+      --include=* | --recursive=* | --format=* | --path-style=* | --script-contents=* | \
+      --color=* | --left-delimiter=* | --right-delimiter=*) ;;
+    -[nvrktP0h] | -[nvrktP0h][nvrktP0h] | -[nvrktP0h][nvrktP0h][nvrktP0h]) ;;
+    -?*)
+      echo "chezmoi-agent: ${arg%%=*} isn't allowed here (value flags need =value)" >&2
+      exit 2
+      ;;
+    *) ;;
+    esac
+  fi
+  # Agents name targets by their real path (~/.zshrc); map those into the
+  # scratch home, which is chezmoi's destination here.
+  case "${arg}" in
+  "${HOME}") args+=("${work}/home") ;;
+  "${HOME}"/*) args+=("${work}/home/${arg#"${HOME}"/}") ;;
+  *) args+=("${arg}") ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
+global=(--config "${gen}/config.json" --config-format json
+  --persistent-state "${work}/state.boltdb" --cache "${work}/cache"
+  --destination "${work}/home" --no-tty --refresh-externals=never)
+# Every run starts from an empty scratch home, so diff and status show all
+# that chezmoi would write. verify could never pass there, so it isn't offered.
+case "${cmd}" in
+apply | diff | status | managed)
+  "${real}" "${global[@]}" "${cmd}" --exclude encrypted,externals,scripts "$@"
+  # Only a finished apply keeps its run; a failed one is cleaned up on exit.
+  if [[ ${cmd} == apply ]]; then
+    keep=1
+    echo "chezmoi-agent: rendered into ${work}/home" >&2
+  fi
+  ;;
+cat | execute-template | data | ignored | source-path | target-path)
+  # cat takes no --exclude; it renders only the targets named.
+  "${real}" "${global[@]}" "${cmd}" "$@"
+  ;;
+*)
+  echo "chezmoi-agent: '${cmd}' isn't supported" >&2
+  usage
+  ;;
+esac
