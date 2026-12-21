@@ -1,0 +1,68 @@
+#!/bin/bash
+# Trusts a git worktree's mise configs when they match ones you already trust.
+#
+# mise's paranoid mode ties trust to a file's contents and doesn't share it
+# between a repo's checkouts, so every new worktree asked for `mise trust` even
+# when its mise.toml was byte-identical to the main checkout's. For each config
+# that `mise trust --show` lists as trusted in the main checkout, this trusts the
+# same path in every linked worktree, but only if the two files are identical.
+# A config that differs (edited on the branch, say) still needs your approval.
+#
+#   mise-trust-worktrees [DIR]   the repository containing DIR (default: .)
+#   mise-trust-worktrees --hook  Claude Code PostToolUse hook: reads the hook's
+#                                JSON on stdin and acts only after a Bash command
+#                                that created a worktree, in the command's cwd.
+#
+# Agents can't run `mise trust` from the sandbox, and shouldn't. Claude Code runs
+# its hooks outside the sandbox, and only content already trusted in the main
+# checkout can be trusted here, so an agent can't widen what mise runs.
+set -euo pipefail
+
+dir="."
+if [[ ${1:-} == --hook ]]; then
+  input="$(cat)"
+  command -v jq >/dev/null 2>&1 || exit 0
+  cmd="$(jq -r '.tool_input.command // empty' <<<"${input}")"
+  dir="$(jq -r '.cwd // empty' <<<"${input}")"
+  # Only commands that create a worktree: `wt switch -c|--create` or `git worktree add`.
+  create_re='(^|[;&|[:space:]])(wt[[:space:]]([^;&|]*[[:space:]])?switch[[:space:]]([^;&|]*[[:space:]])?(-c|--create)([[:space:]=]|$)|git[[:space:]]([^;&|]*[[:space:]])?worktree[[:space:]]+add([[:space:]]|$))'
+  [[ ${cmd} =~ ${create_re} ]] || exit 0
+  [[ -n ${dir} && -d ${dir} ]] || exit 0
+elif [[ -n ${1:-} ]]; then
+  dir="$1"
+fi
+
+command -v mise >/dev/null 2>&1 || exit 0
+
+listing="$(git -C "${dir}" worktree list --porcelain 2>/dev/null)" || exit 0
+worktrees=()
+while IFS= read -r line; do
+  [[ ${line} == "worktree "* ]] && worktrees+=("${line#worktree }")
+done <<<"${listing}"
+# The first entry is the main checkout; with no linked worktree there's nothing to do.
+((${#worktrees[@]} > 1)) || exit 0
+primary="${worktrees[0]}"
+
+shown="$(mise trust --show -C "${primary}" 2>/dev/null)" || exit 0
+trusted=()
+while IFS= read -r line; do
+  [[ ${line} == *": trusted" ]] || continue
+  path="${line%: trusted}"
+  # mise shows paths under HOME as ~/...; the tilde is literal text here.
+  # shellcheck disable=SC2088
+  [[ ${path} == "~/"* ]] && path="${HOME}/${path#"~/"}"
+  # Only the checkout's own configs, not global ones in its parents.
+  [[ ${path} == "${primary}/"* ]] && trusted+=("${path#"${primary}/"}")
+done <<<"${shown}"
+((${#trusted[@]} > 0)) || exit 0
+
+status=0
+for worktree in "${worktrees[@]:1}"; do
+  [[ -d ${worktree} ]] || continue
+  for rel in "${trusted[@]}"; do
+    [[ -f "${worktree}/${rel}" ]] || continue
+    cmp -s "${primary}/${rel}" "${worktree}/${rel}" || continue
+    mise trust "${worktree}/${rel}" >/dev/null || status=1
+  done
+done
+exit "${status}"

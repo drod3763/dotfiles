@@ -209,3 +209,10 @@ write_moshi_live() {
   [[ "${status}" -ne 0 ]]
   [[ ! -s "${OUTPUT_FILE}" ]]
 }
+
+@test "GIVEN managed settings EXPECT a Bash PostToolUse hook trusts matching worktree mise configs" {
+  run jq -e --arg c "${HOME}/bin/mise-trust-worktrees --hook" \
+    'any(.hooks.PostToolUse[]; .matcher == "Bash" and any(.hooks[]; .type == "command" and .command == $c))' \
+    "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
