@@ -21,14 +21,19 @@ fi
 {{- $servers = dict "github" (get $servers "github") -}}
 {{- end -}}
 {{- $github := merge (dict) (get $servers "github") -}}
-{{- if eq (includeTemplate "github_mcp_agent_pat.tmpl" .) "true" -}}
+{{- $githubAuth := includeTemplate "github_mcp_auth.tmpl" . -}}
+{{- if eq $githubAuth "agent" -}}
 {{- /* The token is read at connect time, so it's never rendered here. */ -}}
 {{-   $_ := set $github "headersHelper" (joinPath .chezmoi.homeDir "bin/gh-agent-mcp-headers") -}}
-{{- else -}}
+{{- else if eq $githubAuth "pat" -}}
 {{-   $githubItem := .onepassword.items.github -}}
 {{-   $_ := set $github "headers" (dict "Authorization" (printf "Bearer %s" (includeTemplate "onepassword_field.tmpl" (dict "item" $githubItem.item "vault" $githubItem.vault "field_id" $githubItem.fields.github_mcp_pat)))) -}}
 {{- end -}}
-{{- $_ := set $servers "github" $github -}}
+{{- if eq $githubAuth "none" -}}
+{{-   $servers = omit $servers "github" -}}
+{{- else -}}
+{{-   $_ := set $servers "github" $github -}}
+{{- end -}}
 {{- if hasKey $servers "launchdarkly" -}}
 {{- $launchdarkly := merge (dict) (get $servers "launchdarkly") -}}
 {{- $ldArgs := concat ((get $launchdarkly "args") | default (list)) (list (includeTemplate "onepassword_field_label.tmpl" (dict "item" $workDomainItem.item "vault" $workDomainItem.vault "label" $workDomainItem.fields.launchdarkly_reader_token_label))) -}}

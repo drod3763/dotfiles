@@ -4,9 +4,9 @@
 {{- $servers = dict "github" (get $servers "github") -}}
 {{- end -}}
 {{- $github := merge (dict) (get $servers "github") -}}
-{{- if eq (includeTemplate "github_mcp_agent_pat.tmpl" .) "true" -}}
+{{- if ne (includeTemplate "github_mcp_auth.tmpl" .) "pat" -}}
 {{- /* Cursor can't read a token at connect time, and rendering the agent PAT
-       would print it in chezmoi diff, so personal Macs get no GitHub server. */ -}}
+       would print it in chezmoi diff, so personal machines get no GitHub server. */ -}}
 {{-   $servers = omit $servers "github" -}}
 {{- else -}}
 {{-   $githubItem := .onepassword.items.github -}}

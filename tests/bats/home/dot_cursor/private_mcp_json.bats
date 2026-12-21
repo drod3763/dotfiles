@@ -45,3 +45,17 @@ render() {
   [[ "${status}" -eq 0 ]]
   [[ "${output}" != *sk-mock* ]]
 }
+
+# A personal Mac still bootstrapping uses a 1Password service account, which
+# can't read the agent PAT. It must not fall back to the broader MCP PAT.
+@test "GIVEN a personal Mac in service-account mode EXPECT no MCP PAT is rendered" {
+  config="${TEST_TMPDIR}/chezmoi.toml"
+  printf '[onepassword]\nmode = "service"\n[data]\npersonal = true\n' >"${config}"
+
+  run --separate-stderr env OP_SERVICE_ACCOUNT_TOKEN=mock bash -c \
+    'source "${0}/../../helpers/chezmoi.bash"; chezmoi_execute_template --config "${1}" --source "${2}/home" <"${3}"' \
+    "${BATS_TEST_DIRNAME}" "${config}" "${REPO_ROOT}" "${TEMPLATE_PATH}"
+
+  [[ "${status}" -eq 0 ]]
+  [[ "${output}" != *ghp_mock* ]]
+}
