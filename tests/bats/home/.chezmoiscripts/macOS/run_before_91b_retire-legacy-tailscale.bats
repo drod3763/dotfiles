@@ -28,16 +28,35 @@ if [[ "$1" == print ]]; then
   # 0 loaded, 113 no such job (launchctl's own codes); MOCK_PRINT_FAILS: query errors.
   [[ -n "${MOCK_PRINT_FAILS:-}" ]] && exit 5
   [[ ${stuck} -eq 1 ]] && exit 0
+  # MOCK_UNLOAD_LAG: after bootout, `print` still finds the job this many times.
+  lag_file="${MOCK_CALLS_FILE}.lag.${label}"
+  if [[ -f ${lag_file} ]]; then
+    left="$(<"${lag_file}")"
+    if ((left > 0)); then
+      echo $((left - 1)) >"${lag_file}"
+      exit 0
+    fi
+  fi
   exit 113
 fi
+[[ "$1" == bootout ]] && echo "${MOCK_UNLOAD_LAG:-0}" >"${MOCK_CALLS_FILE}.lag.${label}"
 printf 'launchctl %s\n' "$*" >>"${MOCK_CALLS_FILE:?}"
 [[ "$1" != bootout || ${stuck} -eq 0 ]]
 EOF
   # MOCK_TAILSCALED_RUNNING set means a tailscaled process is still up;
   # MOCK_PGREP_STATUS makes pgrep itself fail with that exit code.
+  # MOCK_EXIT_LAG: tailscaled is still running for this many pgrep calls.
   cat >"${MOCK_BIN_DIR}/pgrep" <<'EOF'
 #!/bin/bash
 [[ -z "${MOCK_PGREP_STATUS:-}" ]] || exit "${MOCK_PGREP_STATUS}"
+if [[ -n "${MOCK_EXIT_LAG:-}" ]]; then
+  lag_file="${MOCK_CALLS_FILE}.exitlag"
+  [[ -f ${lag_file} ]] || echo "${MOCK_EXIT_LAG}" >"${lag_file}"
+  left="$(<"${lag_file}")"
+  ((left > 0)) || exit 1
+  echo $((left - 1)) >"${lag_file}"
+  exit 0
+fi
 [[ -n "${MOCK_TAILSCALED_RUNNING:-}" ]]
 EOF
   # The sudo keepalive's `sleep 10` would otherwise hold bats' fds open.
@@ -120,6 +139,27 @@ run_script() {
   [[ "${status}" -eq 0 ]] || false
   [[ "${output}" == *"Removed retired launch daemon sh.brew.tailscale."* ]] || false
   [[ ! -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
+}
+
+# launchd can still list a job for a moment after bootout returns, and the
+# daemon's tailscaled can take a moment to exit.
+@test "GIVEN launchd lists the job briefly after bootout EXPECT plist removed in one apply" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+
+  run_script MOCK_APP_STATE=Running MOCK_CASK_INSTALLED=1 MOCK_UNLOAD_LAG=3
+
+  [[ "${status}" -eq 0 ]] || false
+  [[ "${output}" == *"Removed retired launch daemon sh.brew.tailscale."* ]] || false
+  [[ ! -e "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist" ]] || false
+}
+
+@test "GIVEN tailscaled exits shortly after its daemon is retired EXPECT apply continues" {
+  touch "${CHEZMOI_LAUNCHDAEMONS_DIR}/sh.brew.tailscale.plist"
+
+  run_script MOCK_APP_STATE=Running MOCK_CASK_INSTALLED=1 MOCK_EXIT_LAG=3
+
+  [[ "${status}" -eq 0 ]] || false
+  [[ "${output}" != *"tailscaled is still running"* ]] || false
 }
 
 @test "GIVEN legacy and install-system-daemon plists EXPECT both retired" {

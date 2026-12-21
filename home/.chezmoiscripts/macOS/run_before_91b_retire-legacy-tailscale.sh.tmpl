@@ -30,10 +30,25 @@ job_loaded() {
   return 0
 }
 
+# launchd can keep listing a job for a moment after `bootout` returns. Waits up
+# to about 10 seconds for it to go; job_loaded below makes the final call.
+wait_for_unload() {
+  local i rc
+  for ((i = 0; i < 20; i++)); do
+    rc=0
+    "${launchctl_bin}" print "system/$1" >/dev/null 2>&1 || rc=$?
+    [[ ${rc} -eq 113 ]] && return 0
+    sleep 0.5
+  done
+  return 0
+}
+
+retired_any=0
 retire_daemon() {
   local label="$1" plist="${daemons_dir}/$1.plist"
   [[ -f "${plist}" ]] || return 0
   with_sudo "${launchctl_bin}" bootout "system/${label}" >/dev/null 2>&1 || true
+  wait_for_unload "${label}"
   # Keep the plist while the job is still loaded, so the next apply retries and
   # the keg removal below never treats a running root daemon as gone.
   if job_loaded "${label}"; then
@@ -41,6 +56,7 @@ retire_daemon() {
     return 0
   fi
   with_sudo rm -f "${plist}"
+  retired_any=1
   printf '%s\n' "Removed retired launch daemon ${label}."
 }
 
@@ -109,6 +125,15 @@ done
 tailscaled_running=0
 pgrep_rc=0
 pgrep -x tailscaled >/dev/null 2>&1 || pgrep_rc=$?
+# A daemon retired just now takes its tailscaled down a moment later. Give it
+# up to about 10 seconds before treating it as still running.
+if [[ ${retired_any} -eq 1 ]]; then
+  for ((i = 0; i < 20 && pgrep_rc == 0; i++)); do
+    sleep 0.5
+    pgrep_rc=0
+    pgrep -x tailscaled >/dev/null 2>&1 || pgrep_rc=$?
+  done
+fi
 if [[ ${pgrep_rc} -eq 0 ]]; then
   tailscaled_running=1
 elif [[ ${pgrep_rc} -ne 1 ]]; then
