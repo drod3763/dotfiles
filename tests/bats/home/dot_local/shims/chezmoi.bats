@@ -74,3 +74,11 @@ shim() {
   [ "${status}" -eq 127 ]
   [[ ${output} == *"chezmoi-agent isn't installed"* ]] || false
 }
+
+@test "GIVEN an agent shell running add or chattr EXPECT a refusal, so live secrets can't enter the source" {
+  for cmd in add chattr; do
+    run shim AGENT=1 "${TEST_DIR}/shims/chezmoi" "${cmd}" "${TEST_DIR}/.config/npm/npmrc"
+    [ "${status}" -eq 2 ]
+    [[ ${output} != real* ]] || false
+  done
+}

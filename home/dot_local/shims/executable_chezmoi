@@ -3,7 +3,8 @@
 # AI agent shells (the markers ~/.zshenv checks) hold no 1Password access, so
 # commands that render the source go to `chezmoi-agent`, which fakes every
 # secret and writes to a scratch home. Commands that only touch the source
-# repo pass through; anything that could change this machine is refused.
+# repo pass through; anything that could change this machine, or copy live
+# files or decrypted secrets into the source (add, chattr), is refused.
 set -euo pipefail
 
 self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -47,14 +48,15 @@ agent)
   shift
   run_agent "$@"
   ;;
-add | forget | chattr | git | help | version | --version | -h | --help | completion)
+forget | git | help | version | --version | -h | --help | completion)
   exec "${real}" "$@"
   ;;
 *)
   {
     echo "chezmoi: '${1:-}' isn't available in agent shells, which have no 1Password access."
     echo "Use: chezmoi diff|apply|status|cat|verify|execute-template|data (rendered with fake secrets into a scratch home),"
-    echo "or add|forget|chattr|git for source changes. Ask the user to run anything else, such as a real apply."
+    echo "or forget|git for source changes. Edit source files directly instead of chezmoi add or chattr, which read"
+    echo "live files and real age keys. Ask the user to run anything else, such as a real apply."
   } >&2
   exit 2
   ;;
