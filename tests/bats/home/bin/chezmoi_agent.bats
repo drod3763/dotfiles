@@ -18,8 +18,9 @@ setup() {
 
   export CHEZMOI_AGENT_SOURCE="${REPO_ROOT}/home"
   export CHEZMOI_AGENT_FAKE_OP="${FAKE_OP}"
-  export XDG_STATE_HOME="${TEST_TMPDIR}/state"
-  AGENT_HOME="${XDG_STATE_HOME}/chezmoi-agent/home"
+  export XDG_CACHE_HOME="${TEST_TMPDIR}/cache"
+  export TMPDIR="${TEST_TMPDIR}/tmp"
+  mkdir -p "${TMPDIR}"
 
   mkdir -p "${TEST_TMPDIR}/trap-bin"
   OP_CALLS="${TEST_TMPDIR}/real-op-calls"
@@ -32,15 +33,22 @@ teardown() {
   rm -rf "${TEST_TMPDIR}"
 }
 
+# The scratch home apply kept, from its "rendered into" line.
+agent_home() {
+  find "${XDG_CACHE_HOME}/chezmoi-agent" -mindepth 2 -maxdepth 2 -name home -type d | head -1
+}
+
 @test "GIVEN chezmoi-agent apply EXPECT every target renders without a real op call" {
   run bash "${PLUGIN}" apply
   [ "${status}" -eq 0 ]
   [ ! -e "${OP_CALLS}" ]
+  AGENT_HOME="$(agent_home)"
   [ -n "$(find "${AGENT_HOME}" -type f -print -quit)" ]
 }
 
 @test "GIVEN a 1Password-backed file EXPECT it holds only fake values" {
   bash "${PLUGIN}" apply
+  AGENT_HOME="$(agent_home)"
   grep -q 'FAKE-' "${AGENT_HOME}/.config/npm/npmrc"
   grep -q 'FAKE-' "${AGENT_HOME}/.config/git/config"
 }
@@ -53,6 +61,7 @@ teardown() {
 
 @test "GIVEN chezmoi-agent apply EXPECT scripts and encrypted files are left out" {
   bash "${PLUGIN}" apply
+  AGENT_HOME="$(agent_home)"
   [ -z "$(find "${AGENT_HOME}" -name '*.age' -print -quit)" ]
   run bash "${PLUGIN}" managed --include=scripts
   [ "${status}" -eq 0 ]
@@ -158,29 +167,40 @@ teardown() {
   [ "${output}" = "rendered" ]
 }
 
-@test "GIVEN executables left in the scratch dir EXPECT renders never put it on PATH" {
-  mkdir -p "${XDG_STATE_HOME}/chezmoi-agent/bin"
-  printf '#!/bin/sh\necho planted\n' >"${XDG_STATE_HOME}/chezmoi-agent/bin/bash"
-  chmod +x "${XDG_STATE_HOME}/chezmoi-agent/bin/bash"
+@test "GIVEN two runs EXPECT each gets its own fresh scratch dir under the cache" {
+  bash "${PLUGIN}" apply 2>/dev/null
+  bash "${PLUGIN}" apply 2>/dev/null
+  [ "$(find "${XDG_CACHE_HOME}/chezmoi-agent" -mindepth 1 -maxdepth 1 -name 'run.*' | wc -l | tr -d ' ')" = 2 ]
+}
+
+@test "GIVEN files left in the scratch base EXPECT renders never use them" {
+  mkdir -p "${XDG_CACHE_HOME}/chezmoi-agent/bin"
+  printf '#!/bin/sh\necho planted\n' >"${XDG_CACHE_HOME}/chezmoi-agent/bin/bash"
+  chmod +x "${XDG_CACHE_HOME}/chezmoi-agent/bin/bash"
   run bash "${PLUGIN}" execute-template '{{ env "PATH" }}'
   [ "${status}" -eq 0 ]
-  [[ ${output} != *"chezmoi-agent/bin"* ]] || false
+  [[ ${output} != *"chezmoi-agent"* ]] || false
 }
 
-@test "GIVEN scratch files symlinked outside the scratch dir EXPECT the targets stay untouched" {
-  mkdir -p "${XDG_STATE_HOME}/chezmoi-agent"
-  printf 'real' >"${TEST_TMPDIR}/sentinel"
-  for f in user-config.json config.json data.json op-fixtures.json; do
-    ln -sfn "${TEST_TMPDIR}/sentinel" "${XDG_STATE_HOME}/chezmoi-agent/${f}"
-  done
-  bash "${PLUGIN}" data >/dev/null 2>&1 || true
-  [ "$(cat "${TEST_TMPDIR}/sentinel")" = "real" ]
-}
-
-@test "GIVEN a symlinked scratch home EXPECT chezmoi-agent refuses to run" {
-  mkdir -p "${XDG_STATE_HOME}/chezmoi-agent" "${TEST_TMPDIR}/elsewhere"
-  ln -sfn "${TEST_TMPDIR}/elsewhere" "${XDG_STATE_HOME}/chezmoi-agent/home"
+@test "GIVEN a symlinked scratch base EXPECT the run goes to a private temp dir instead" {
+  mkdir -p "${TEST_TMPDIR}/elsewhere" "${XDG_CACHE_HOME}"
+  ln -sfn "${TEST_TMPDIR}/elsewhere" "${XDG_CACHE_HOME}/chezmoi-agent"
   run bash "${PLUGIN}" apply
-  [ "${status}" -ne 0 ]
+  [ "${status}" -eq 0 ]
   [ -z "$(find "${TEST_TMPDIR}/elsewhere" -mindepth 1 -print -quit)" ]
+  [[ ${output} == *"rendered into ${TMPDIR}/chezmoi-agent."* ]] || false
+}
+
+@test "GIVEN a non-apply command EXPECT its scratch dir is removed afterwards" {
+  bash "${PLUGIN}" managed >/dev/null
+  [ -z "$(find "${XDG_CACHE_HOME}/chezmoi-agent" -mindepth 1 -maxdepth 1 -name 'run.*' -print -quit)" ]
+}
+
+@test "GIVEN the cache dir can't be written (an agent sandbox) EXPECT the run uses a private temp dir" {
+  mkdir -p "${XDG_CACHE_HOME}"
+  chmod 500 "${XDG_CACHE_HOME}"
+  run bash "${PLUGIN}" apply
+  chmod 700 "${XDG_CACHE_HOME}"
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *"rendered into ${TMPDIR}/chezmoi-agent."* ]] || false
 }

@@ -14,12 +14,17 @@ usage() {
 }
 [[ $# -gt 0 ]] || usage
 
-work="${XDG_STATE_HOME:-${HOME}/.local/state}/chezmoi-agent"
+# Runs live under ~/.cache, which an agent's sandbox can't write. A sandboxed
+# run can't create a dir there either, so it falls back to its own temp dir.
+# Either way every run gets a fresh, unpredictable dir, so nothing one run
+# leaves behind (or swaps in while another runs) is trusted by the next.
+base="${XDG_CACHE_HOME:-${HOME}/.cache}/chezmoi-agent"
+tmp_base="${TMPDIR:-/tmp}"
 # Overridable for tests and for trying a branch before it is applied.
 fake_op="${CHEZMOI_AGENT_FAKE_OP:-${HOME}/.local/libexec/chezmoi-agent/op}"
 
 if [[ $1 == reset ]]; then
-  rm -rf "${work}"
+  rm -rf "${base}" "${tmp_base%/}"/chezmoi-agent.*
   exit 0
 fi
 
@@ -43,20 +48,17 @@ done
   exit 1
 }
 
-# The scratch dir is writable from an agent's sandbox, so a later run outside
-# it must not trust anything found there: no symlinked dirs or state file, no
-# executables taken from it, and the generated config and fixtures go to a
-# fresh private dir instead.
-for p in "${work}" "${work}/home" "${work}/cache" "${work}/state.boltdb"; do
-  if [[ -L ${p} ]]; then
-    echo "chezmoi-agent: ${p} is a symlink; run chezmoi-agent reset" >&2
-    exit 1
-  fi
-done
-mkdir -p "${work}/home" "${work}/cache"
-chmod 700 "${work}"
-gen="$(mktemp -d "${TMPDIR:-/tmp}/chezmoi-agent.XXXXXX")"
-trap 'rm -rf "${gen}"' EXIT
+work=""
+if [[ ! -L ${base} ]] && mkdir -p "${base}" 2>/dev/null && [[ ! -L ${base} ]]; then
+  # Runs from earlier days; only apply keeps its run.
+  find "${base}" -mindepth 1 -maxdepth 1 -name 'run.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+  work="$(mktemp -d "${base}/run.XXXXXX" 2>/dev/null)" || work=""
+fi
+[[ -n ${work} ]] || work="$(mktemp -d "${tmp_base%/}/chezmoi-agent.XXXXXX")"
+mkdir "${work}/home" "${work}/cache"
+keep=0
+trap '[[ ${keep} -eq 1 ]] || rm -rf "${work}"' EXIT
+gen="${work}"
 
 # Nothing below may reach the real 1Password: drop its credentials and
 # account selection along with the token chezmoi refuses in account mode, and
@@ -163,6 +165,10 @@ global=(--config "${gen}/config.json" --config-format json
   --destination "${work}/home" --no-tty --refresh-externals=never)
 case "${cmd}" in
 apply | diff | status | managed | verify)
+  if [[ ${cmd} == apply ]]; then
+    keep=1
+    echo "chezmoi-agent: rendered into ${work}/home" >&2
+  fi
   "${real}" "${global[@]}" "${cmd}" --exclude encrypted,externals,scripts "$@"
   ;;
 cat | execute-template | data | ignored | source-path | target-path)

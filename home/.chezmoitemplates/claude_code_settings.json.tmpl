@@ -81,8 +81,6 @@
     "filesystem": {
       "allowWrite": [
         "~/.config/chezmoi/chezmoi-agent.toml",
-        {{/* chezmoi-agent's scratch home, config and fake-op fixtures: fake values only. */ -}}
-        {{ joinPath (env "XDG_STATE_HOME" | default (joinPath .chezmoi.homeDir ".local/state")) "chezmoi-agent" | toJson }},
         "~/Projects"
 {{- if eq .chezmoi.os "darwin" }},
         {{ output "getconf" "DARWIN_USER_TEMP_DIR" | trim | toJson }}
