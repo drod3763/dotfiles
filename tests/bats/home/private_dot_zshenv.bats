@@ -205,3 +205,10 @@ agent_zsh() {
   [ "${status}" -eq 0 ]
   [ "${output}" = "${TEST_HOME}/.local/shims" ]
 }
+
+@test "GIVEN an agent shell started with tracing on EXPECT the token never appears in the trace" {
+  run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" AI_AGENT=1 zsh -x -c true
+  [ "${status}" -eq 0 ]
+  [[ ${output} != *agent_test_token* ]] || false
+  [[ ${output} == *gh-agent* ]] || false
+}
