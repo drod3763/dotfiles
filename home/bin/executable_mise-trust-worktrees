@@ -43,17 +43,45 @@ done <<<"${listing}"
 ((${#worktrees[@]} > 1)) || exit 0
 primary="${worktrees[0]}"
 
-shown="$(mise trust --show -C "${primary}" 2>/dev/null)" || exit 0
+# Prints, one per line, the configs in the main checkout that mise reports as
+# trusted, relative to the checkout. Global configs in its parents are left out.
+trusted_in_primary() {
+  local shown line path
+  shown="$(mise trust --show -C "${primary}" 2>/dev/null)" || return 1
+  while IFS= read -r line; do
+    [[ ${line} == *": trusted" ]] || continue
+    path="${line%: trusted}"
+    # mise shows paths under HOME as ~/...; the tilde is literal text here.
+    # shellcheck disable=SC2088
+    [[ ${path} == "~/"* ]] && path="${HOME}/${path#"~/"}"
+    [[ ${path} == "${primary}/"* ]] && printf '%s\n' "${path#"${primary}/"}"
+  done <<<"${shown}"
+  return 0
+}
+
+# shellcheck disable=SC2310 # a failed mise call means there is nothing to trust
+candidates="$(trusted_in_primary)" || exit 0
+[[ -n ${candidates} ]] || exit 0
+
+# Snapshot each candidate, then ask mise again. mise reports trust for the
+# contents it reads, so a config still trusted and still identical to its
+# snapshot after that second check is trusted at the snapshot's contents.
+# Worktrees are compared with the snapshot, never with main's live file, which
+# could change in between.
+snapshot="$(mktemp -d)"
+trap 'rm -rf "${snapshot}"' EXIT
+while IFS= read -r rel; do
+  [[ -f "${primary}/${rel}" ]] || continue
+  mkdir -p "$(dirname "${snapshot}/${rel}")"
+  cp "${primary}/${rel}" "${snapshot}/${rel}"
+done <<<"${candidates}"
+# shellcheck disable=SC2310 # as above
+confirmed="$(trusted_in_primary)" || exit 0
 trusted=()
-while IFS= read -r line; do
-  [[ ${line} == *": trusted" ]] || continue
-  path="${line%: trusted}"
-  # mise shows paths under HOME as ~/...; the tilde is literal text here.
-  # shellcheck disable=SC2088
-  [[ ${path} == "~/"* ]] && path="${HOME}/${path#"~/"}"
-  # Only the checkout's own configs, not global ones in its parents.
-  [[ ${path} == "${primary}/"* ]] && trusted+=("${path#"${primary}/"}")
-done <<<"${shown}"
+while IFS= read -r rel; do
+  [[ -f "${snapshot}/${rel}" ]] || continue
+  cmp -s "${primary}/${rel}" "${snapshot}/${rel}" && trusted+=("${rel}")
+done <<<"${confirmed}"
 ((${#trusted[@]} > 0)) || exit 0
 
 status=0
@@ -61,7 +89,7 @@ for worktree in "${worktrees[@]:1}"; do
   [[ -d ${worktree} ]] || continue
   for rel in "${trusted[@]}"; do
     [[ -f "${worktree}/${rel}" ]] || continue
-    cmp -s "${primary}/${rel}" "${worktree}/${rel}" || continue
+    cmp -s "${snapshot}/${rel}" "${worktree}/${rel}" || continue
     mise trust "${worktree}/${rel}" >/dev/null || status=1
   done
 done

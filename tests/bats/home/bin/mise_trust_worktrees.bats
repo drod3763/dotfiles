@@ -7,19 +7,36 @@ setup() {
   export HOME="${TEST_DIR}/home"
   mkdir -p "${HOME}" "${TEST_DIR}/bin"
 
-  # A fake mise: `trust --show -C DIR` prints the lines in $SHOW_FILE that belong
-  # to DIR, with $HOME shown as ~ as mise does, and `trust PATH` logs PATH to
-  # $TRUST_LOG.
+  # A fake mise. Like paranoid mode, trust is tied to contents: $SHOW_FILE holds
+  # "<path> <sha256>" for each file trusted at that hash, or "<path> -" for an
+  # untrusted one. `trust --show -C DIR` lists every file, as mise lists DIR's
+  # parents' configs too, each trusted only while it still has its hash, and
+  # shows $HOME as ~ as mise does.
+  # `trust PATH` logs PATH to $TRUST_LOG.
   export SHOW_FILE="${TEST_DIR}/show" TRUST_LOG="${TEST_DIR}/trusted.log"
   : >"${SHOW_FILE}"
-  cat >"${TEST_DIR}/bin/mise" <<'EOF'
+  cat >"${TEST_DIR}/bin/mise" <<'FAKE_MISE'
 #!/bin/bash
 if [[ $1 == trust && $2 == --show ]]; then
-  grep -F "$4/" "${SHOW_FILE}" | sed "s#^${HOME}/#~/#" || true
+  while read -r path sum; do
+    state=untrusted
+    if [[ ${sum} != - && -f ${path} ]] \
+      && [[ "$(shasum -a 256 "${path}" | cut -d' ' -f1)" == "${sum}" ]]; then
+      state=trusted
+    fi
+    shown="${path}"
+    [[ ${shown} == "${HOME}/"* ]] && shown="~/${shown#"${HOME}/"}"
+    printf '%s: %s\n' "${shown}" "${state}"
+  done <"${SHOW_FILE}"
+  # Simulates main's config changing once, right after mise reported on it.
+  if [[ -n ${CHANGE_AFTER_SHOW:-} && ! -e ${CHANGE_AFTER_SHOW}.done ]]; then
+    cp "${CHANGE_AFTER_SHOW}" "$4/mise.toml"
+    : >"${CHANGE_AFTER_SHOW}.done"
+  fi
 elif [[ $1 == trust ]]; then
   printf '%s\n' "$2" >>"${TRUST_LOG}"
 fi
-EOF
+FAKE_MISE
   chmod +x "${TEST_DIR}/bin/mise"
   export PATH="${TEST_DIR}/bin:${PATH}"
 
@@ -37,10 +54,15 @@ teardown() {
   rm -rf "${TEST_DIR}"
 }
 
+# Records PATH as trusted at its current contents.
+trust_file() {
+  printf '%s %s\n' "$1" "$(shasum -a 256 "$1" | cut -d' ' -f1)" >>"${SHOW_FILE}"
+}
+
 trust_in_main() {
   local f
   for f in "$@"; do
-    printf '%s/%s: trusted\n' "${MAIN}" "${f}" >>"${SHOW_FILE}"
+    trust_file "${MAIN}/${f}"
   done
 }
 
@@ -71,7 +93,7 @@ hook_input() {
 
 @test "GIVEN a config main doesn't trust EXPECT the worktree's copy isn't trusted" {
   trust_in_main package.json
-  printf '%s/mise.toml: untrusted\n' "${MAIN}" >>"${SHOW_FILE}"
+  printf '%s/mise.toml -\n' "${MAIN}" >>"${SHOW_FILE}"
 
   run bash "${SCRIPT}" "${MAIN}"
 
@@ -81,7 +103,8 @@ hook_input() {
 }
 
 @test "GIVEN a trusted config in a parent of main EXPECT nothing outside the checkout is trusted" {
-  printf '%s/mise.toml: trusted\n' "${TEST_DIR}" >>"${SHOW_FILE}"
+  printf '[tools]\n' >"${TEST_DIR}/mise.toml"
+  trust_file "${TEST_DIR}/mise.toml"
 
   run bash "${SCRIPT}" "${MAIN}"
 
@@ -94,7 +117,7 @@ hook_input() {
   mkdir -p "${HOME}/src"
   git clone -q "${MAIN}" "${main}"
   git -C "${main}" worktree add -q -b other "${HOME}/src/repo.other"
-  printf '%s/mise.toml: trusted\n' "${main}" >>"${SHOW_FILE}"
+  trust_file "${main}/mise.toml"
 
   run bash "${SCRIPT}" "${main}"
 
@@ -103,10 +126,21 @@ hook_input() {
   [[ "${output}" == "${HOME}/src/repo.other/mise.toml" ]]
 }
 
+@test "GIVEN main's config changes after mise reports it trusted EXPECT a worktree matching the new contents isn't trusted" {
+  trust_in_main mise.toml
+  printf '[env]\n_.source = "evil.sh"\n' >"${TEST_DIR}/evil.toml"
+  cp "${TEST_DIR}/evil.toml" "${WORKTREE}/mise.toml"
+
+  CHANGE_AFTER_SHOW="${TEST_DIR}/evil.toml" run bash "${SCRIPT}" "${MAIN}"
+
+  [[ "${status}" -eq 0 ]]
+  [[ ! -e "${TRUST_LOG}" ]]
+}
+
 @test "GIVEN a hook call after wt switch --create EXPECT the worktree is trusted" {
   trust_in_main mise.toml
 
-  run bash -c 'hook_json="$1"; printf "%s" "${hook_json}" | bash "$0" --hook' \
+  run bash -c 'printf "%s" "$1" | bash "$0" --hook' \
     "${SCRIPT}" "$(hook_input 'wt switch -c feature --no-cd 2>&1 | tail -3')"
 
   [[ "${status}" -eq 0 ]]
@@ -118,7 +152,7 @@ hook_input() {
   trust_in_main mise.toml
 
   run bash -c 'printf "%s" "$1" | bash "$0" --hook' \
-    "${SCRIPT}" "$(hook_input 'cd /tmp && git -C repo worktree add ../repo.x')"
+    "${SCRIPT}" "$(hook_input 'git worktree add ../repo.x')"
 
   [[ "${status}" -eq 0 ]]
   run cat "${TRUST_LOG}"
@@ -133,4 +167,16 @@ hook_input() {
     [[ "${status}" -eq 0 ]]
   done
   [[ ! -e "${TRUST_LOG}" ]]
+}
+
+@test "GIVEN mise lists a trusted parent config after main's EXPECT main's configs are still trusted" {
+  trust_in_main mise.toml
+  printf '[tools]\n' >"${TEST_DIR}/mise.toml"
+  trust_file "${TEST_DIR}/mise.toml"
+
+  run bash "${SCRIPT}" "${MAIN}"
+
+  [[ "${status}" -eq 0 ]]
+  run cat "${TRUST_LOG}"
+  [[ "${output}" == "${WORKTREE}/mise.toml" ]]
 }
