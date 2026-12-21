@@ -95,3 +95,13 @@ teardown() {
   run bash "${PLUGIN}" execute-template '{{ output "op" "whoami" }}'
   [ ! -e "${OP_CALLS}" ]
 }
+
+@test "GIVEN an output flag EXPECT chezmoi agent refuses it and leaves the file alone" {
+  sentinel="${TEST_TMPDIR}/sentinel-file"
+  printf 'real' >"${sentinel}"
+  for flag in "--output=${sentinel}" "--output" "-o${sentinel}" "-o" "-vo"; do
+    run bash "${PLUGIN}" cat "${flag}" "${sentinel}" "${HOME}/.config/npm/npmrc"
+    [ "${status}" -eq 2 ]
+  done
+  [ "$(cat "${sentinel}")" = "real" ]
+}

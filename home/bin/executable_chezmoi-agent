@@ -115,17 +115,19 @@ shift
 # scratch home, which is chezmoi's destination here.
 # The isolation settings below come last on no command line: chezmoi takes the
 # last of a repeated flag, so a caller's --destination or --config would win.
-# Refuse them in every spelling, including short clusters such as -vD.
+# Refuse them in every spelling, including short clusters such as -vD, along
+# with --output, which writes wherever it's pointed.
 args=()
 for arg in "$@"; do
   case "${arg}" in
   --destination | --destination=* | --config | --config=* | --config-format | --config-format=* | \
     --persistent-state | --persistent-state=* | --cache | --cache=* | --source | --source=* | \
-    --working-tree | --working-tree=* | --refresh-externals | --refresh-externals=*)
+    --working-tree | --working-tree=* | --refresh-externals | --refresh-externals=* | \
+    --output | --output=*)
     echo "chezmoi agent: ${arg%%=*} can't be overridden" >&2
     exit 2
     ;;
-  -[!-]*[DcSWR]* | -[DcSWR]*)
+  -[!-]*[DcSWRo]* | -[DcSWRo]*)
     echo "chezmoi agent: ${arg} can't be overridden" >&2
     exit 2
     ;;
