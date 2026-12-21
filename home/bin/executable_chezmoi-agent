@@ -38,29 +38,42 @@ done
   echo "chezmoi-agent: no chezmoi binary found on PATH" >&2
   exit 127
 }
-[[ -x ${fake_op} ]] || {
+[[ -x ${fake_op} && $(basename "${fake_op}") == op ]] || {
   echo "chezmoi-agent: missing fake op at ${fake_op}" >&2
   exit 1
 }
 
-mkdir -p "${work}/home" "${work}/cache" "${work}/bin"
+# The scratch dir is writable from an agent's sandbox, so a later run outside
+# it must not trust anything found there: no symlinked dirs or state file, no
+# executables taken from it, and the generated config and fixtures go to a
+# fresh private dir instead.
+for p in "${work}" "${work}/home" "${work}/cache" "${work}/state.boltdb"; do
+  if [[ -L ${p} ]]; then
+    echo "chezmoi-agent: ${p} is a symlink; run chezmoi-agent reset" >&2
+    exit 1
+  fi
+done
+mkdir -p "${work}/home" "${work}/cache"
 chmod 700 "${work}"
+gen="$(mktemp -d "${TMPDIR:-/tmp}/chezmoi-agent.XXXXXX")"
+trap 'rm -rf "${gen}"' EXIT
 
 # Nothing below may reach the real 1Password: drop its credentials and
 # account selection along with the token chezmoi refuses in account mode, and
-# put the fake op first on PATH so a template that runs `op` itself gets it.
+# put the fake op's own dir (which holds nothing else) first on PATH so a
+# template that runs `op` itself gets it.
 while IFS= read -r var; do
   unset "${var}"
 done < <(compgen -e | grep '^OP_' || true)
-ln -sfn "${fake_op}" "${work}/bin/op"
-export PATH="${work}/bin:${PATH}"
+PATH="$(cd "$(dirname "${fake_op}")" && pwd -P):${PATH}"
+export PATH
 
 # Config: the user's own settings and data, with every secret path cut off.
-"${real}" dump-config --format json >"${work}/user-config.json"
-/usr/bin/python3 -I - "${work}" "${fake_op}" <<'PY'
+"${real}" dump-config --format json >"${gen}/user-config.json"
+/usr/bin/python3 -I - "${gen}" "${fake_op}" "${work}" <<'PY'
 import json, sys
-work, fake_op = sys.argv[1], sys.argv[2]
-c = json.load(open(work + "/user-config.json"))
+gen, fake_op, work = sys.argv[1], sys.argv[2], sys.argv[3]
+c = json.load(open(gen + "/user-config.json"))
 import os
 if os.environ.get("CHEZMOI_AGENT_SOURCE"):
     c["sourceDir"] = os.environ["CHEZMOI_AGENT_SOURCE"]
@@ -74,15 +87,15 @@ c.setdefault("age", {})["identities"] = []
 c["age"]["identity"] = ""
 c.get("edit", {}).update({"apply": False})
 c.get("git", {}).update({"autoadd": False, "autocommit": False, "autopush": False})
-json.dump(c, open(work + "/config.json", "w"), indent=1)
+json.dump(c, open(gen + "/config.json", "w"), indent=1)
 PY
 
-"${real}" --config "${work}/config.json" --config-format json data --format json >"${work}/data.json"
-source_dir="$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceDir"])' "${work}/config.json")"
-/usr/bin/python3 -I - "${work}" "${source_dir}" <<'PY'
+"${real}" --config "${gen}/config.json" --config-format json data --format json >"${gen}/data.json"
+source_dir="$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceDir"])' "${gen}/config.json")"
+/usr/bin/python3 -I - "${gen}" "${source_dir}" <<'PY'
 import json, os, re, sys
-work, source_dir = sys.argv[1], sys.argv[2]
-op = json.load(open(work + "/data.json")).get("onepassword", {})
+gen, source_dir = sys.argv[1], sys.argv[2]
+op = json.load(open(gen + "/data.json")).get("onepassword", {})
 # Labels and field IDs some templates pass literally rather than through
 # .onepassword.items; every fake item carries them too.
 literal = set()
@@ -105,10 +118,10 @@ for name, spec in op.get("items", {}).items():
     add(spec["item"], name, {ref: ref for ref in sorted(literal)})
 for i, spec in enumerate(op.get("age_identities", [])):
     add(spec["item"], "age_identity_%d" % i, {"credential": "credential"})
-json.dump(fixtures, open(work + "/op-fixtures.json", "w"), indent=1)
+json.dump(fixtures, open(gen + "/op-fixtures.json", "w"), indent=1)
 PY
 
-export CHEZMOI_AGENT_OP_FIXTURES="${work}/op-fixtures.json"
+export CHEZMOI_AGENT_OP_FIXTURES="${gen}/op-fixtures.json"
 cmd="$1"
 shift
 # Only flags known to be safe pass through. The isolation settings below come
@@ -145,16 +158,16 @@ for arg in "$@"; do
   esac
 done
 set -- ${args[@]+"${args[@]}"}
-global=(--config "${work}/config.json" --config-format json
+global=(--config "${gen}/config.json" --config-format json
   --persistent-state "${work}/state.boltdb" --cache "${work}/cache"
   --destination "${work}/home" --no-tty --refresh-externals=never)
 case "${cmd}" in
 apply | diff | status | managed | verify)
-  exec "${real}" "${global[@]}" "${cmd}" --exclude encrypted,externals,scripts "$@"
+  "${real}" "${global[@]}" "${cmd}" --exclude encrypted,externals,scripts "$@"
   ;;
 cat | execute-template | data | ignored | source-path | target-path)
   # cat takes no --exclude; it renders only the targets named.
-  exec "${real}" "${global[@]}" "${cmd}" "$@"
+  "${real}" "${global[@]}" "${cmd}" "$@"
   ;;
 *)
   echo "chezmoi-agent: '${cmd}' isn't supported" >&2

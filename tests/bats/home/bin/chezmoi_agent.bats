@@ -10,7 +10,11 @@ setup() {
   REPO_ROOT="$(git rev-parse --show-toplevel)"
   TEST_TMPDIR="$(mktemp -d)"
   PLUGIN="${REPO_ROOT}/home/bin/executable_chezmoi-agent"
-  FAKE_OP="${REPO_ROOT}/home/dot_local/libexec/chezmoi-agent/executable_op"
+  # Installed as ~/.local/libexec/chezmoi-agent/op; the plugin needs the name op.
+  FAKE_OP="${TEST_TMPDIR}/libexec/op"
+  mkdir -p "${TEST_TMPDIR}/libexec"
+  cp "${REPO_ROOT}/home/dot_local/libexec/chezmoi-agent/executable_op" "${FAKE_OP}"
+  chmod +x "${FAKE_OP}"
 
   export CHEZMOI_AGENT_SOURCE="${REPO_ROOT}/home"
   export CHEZMOI_AGENT_FAKE_OP="${FAKE_OP}"
@@ -152,4 +156,31 @@ teardown() {
   run bash "${PLUGIN}" execute-template --file "${TEST_TMPDIR}/t.tmpl"
   [ "${status}" -eq 0 ]
   [ "${output}" = "rendered" ]
+}
+
+@test "GIVEN executables left in the scratch dir EXPECT renders never put it on PATH" {
+  mkdir -p "${XDG_STATE_HOME}/chezmoi-agent/bin"
+  printf '#!/bin/sh\necho planted\n' >"${XDG_STATE_HOME}/chezmoi-agent/bin/bash"
+  chmod +x "${XDG_STATE_HOME}/chezmoi-agent/bin/bash"
+  run bash "${PLUGIN}" execute-template '{{ env "PATH" }}'
+  [ "${status}" -eq 0 ]
+  [[ ${output} != *"chezmoi-agent/bin"* ]] || false
+}
+
+@test "GIVEN scratch files symlinked outside the scratch dir EXPECT the targets stay untouched" {
+  mkdir -p "${XDG_STATE_HOME}/chezmoi-agent"
+  printf 'real' >"${TEST_TMPDIR}/sentinel"
+  for f in user-config.json config.json data.json op-fixtures.json; do
+    ln -sfn "${TEST_TMPDIR}/sentinel" "${XDG_STATE_HOME}/chezmoi-agent/${f}"
+  done
+  bash "${PLUGIN}" data >/dev/null 2>&1 || true
+  [ "$(cat "${TEST_TMPDIR}/sentinel")" = "real" ]
+}
+
+@test "GIVEN a symlinked scratch home EXPECT chezmoi-agent refuses to run" {
+  mkdir -p "${XDG_STATE_HOME}/chezmoi-agent" "${TEST_TMPDIR}/elsewhere"
+  ln -sfn "${TEST_TMPDIR}/elsewhere" "${XDG_STATE_HOME}/chezmoi-agent/home"
+  run bash "${PLUGIN}" apply
+  [ "${status}" -ne 0 ]
+  [ -z "$(find "${TEST_TMPDIR}/elsewhere" -mindepth 1 -print -quit)" ]
 }
