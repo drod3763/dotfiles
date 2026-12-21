@@ -99,3 +99,9 @@ agent_zsh() {
   [ "${status}" -eq 0 ]
   [[ ${output} == *password=agent_test_token* ]]
 }
+
+@test "GIVEN an agent shell that inherits a personal GH_TOKEN EXPECT the agent token and git settings replace it" {
+  run agent_zsh AGENT=1 GH_TOKEN=personal_token
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "agent_test_token|3|url.https://github.com/.insteadof git@github.com:" ]
+}
