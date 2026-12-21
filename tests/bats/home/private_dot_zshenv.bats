@@ -134,3 +134,18 @@ agent_zsh() {
     zsh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null'
   [[ ${output} != *personal* ]]
 }
+
+@test "GIVEN a GitHub SSH remote the rewrite misses EXPECT agent git's ssh can't use personal keys" {
+  mkdir -p "${TEST_HOME}/bin"
+  printf '#!/bin/sh\necho "$@" >>"%s/ssh-args"\nexit 255\n' "${TEST_HOME}" >"${TEST_HOME}/bin/ssh"
+  chmod +x "${TEST_HOME}/bin/ssh"
+  run env -i HOME="${TEST_HOME}" PATH="${TEST_HOME}/bin:/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
+    SSH_AUTH_SOCK=/tmp/personal-agent.sock GIT_SSH_COMMAND="ssh -i personal" \
+    zsh -c 'git ls-remote ssh://git@ssh.github.com:443/o/r.git'
+  [ "${status}" -ne 0 ]
+  args="$(cat "${TEST_HOME}/ssh-args")"
+  [[ ${args} == *"-F /dev/null"* ]]
+  [[ ${args} == *"IdentityAgent=none"* ]]
+  [[ ${args} == *"IdentityFile=none"* ]]
+  [[ ${args} != *personal* ]]
+}

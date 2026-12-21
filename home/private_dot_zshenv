@@ -20,6 +20,11 @@ if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
   # No askpass or terminal prompt fallback: if gh has no agent token, git
   # fails instead of asking a program or person for your own credentials.
   export GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false GIT_TERMINAL_PROMPT=0
+  # Any SSH remote the HTTPS rewrite below misses (an explicit port, another
+  # host name) gets an ssh with no keys: no ssh config, no agent (your
+  # 1Password one included) and no key files, so it fails instead of pushing
+  # as you.
+  export GIT_SSH_COMMAND="ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o IdentitiesOnly=yes -o BatchMode=yes"
   if [[ -r ~/.config/gh-agent/token ]]; then
     GH_TOKEN="$(<~/.config/gh-agent/token)"
     export GH_TOKEN
