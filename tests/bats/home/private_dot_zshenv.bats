@@ -29,25 +29,25 @@ agent_zsh() {
 @test "GIVEN Claude Code shell EXPECT agent token and HTTPS rewrite" {
   run agent_zsh AI_AGENT=claude-code_2-1-318_agent
   [ "${status}" -eq 0 ]
-  [ "${output}" = "agent_test_token|1|url.https://github.com/.insteadof git@github.com:" ]
+  [ "${output}" = "agent_test_token|3|url.https://github.com/.insteadof git@github.com:" ]
 }
 
 @test "GIVEN CLAUDECODE only EXPECT agent token" {
   run agent_zsh CLAUDECODE=1
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|1\|* ]]
+  [[ ${output} == agent_test_token\|3\|* ]]
 }
 
 @test "GIVEN Codex shell EXPECT agent token" {
   run agent_zsh CODEX_THREAD_ID=01a28cec-0732-7f21-8c7b-0d2394a2e2f6
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|1\|* ]]
+  [[ ${output} == agent_test_token\|3\|* ]]
 }
 
 @test "GIVEN Pi shell EXPECT agent token" {
   run agent_zsh AGENT=1
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|1\|* ]]
+  [[ ${output} == agent_test_token\|3\|* ]]
 }
 
 @test "GIVEN your own shell EXPECT no token and no rewrite" {
@@ -65,7 +65,7 @@ agent_zsh() {
 @test "GIVEN existing GIT_CONFIG settings EXPECT the rewrite is appended after them" {
   run agent_zsh AGENT=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|2\|* ]]
+  [[ ${output} == agent_test_token\|4\|* ]]
   run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" AGENT=1 GIT_CONFIG_COUNT=1 \
     GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat zsh -c 'git config --get core.pager'
   [ "${output}" = "cat" ]
@@ -75,7 +75,7 @@ agent_zsh() {
   run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" AGENT=1 \
     zsh -c 'zsh -c "printf %s \${GIT_CONFIG_COUNT}"'
   [ "${status}" -eq 0 ]
-  [ "${output}" = "1" ]
+  [ "${output}" = "3" ]
 }
 
 @test "GIVEN an agent shell with no token file EXPECT nothing set" {
@@ -83,4 +83,19 @@ agent_zsh() {
   run agent_zsh AGENT=1
   [ "${status}" -eq 0 ]
   [ "${output}" = "||" ]
+}
+
+@test "GIVEN a personal credential helper ahead of gh EXPECT agent git uses only the agent token" {
+  mkdir -p "${TEST_HOME}/bin"
+  # Stands in for `gh auth git-credential get`, which answers with GH_TOKEN.
+  printf '#!/bin/sh\n[ "$3" = get ] && printf "username=x-access-token\\npassword=%%s\\n" "${GH_TOKEN}"\nexit 0\n' >"${TEST_HOME}/bin/gh"
+  chmod +x "${TEST_HOME}/bin/gh"
+  # Stands in for a Keychain helper holding your personal GitHub login.
+  printf '[credential "https://github.com"]\n\thelper = "!f() { echo username=personal; echo password=personal-pass; }; f"\n' \
+    >"${TEST_HOME}/.gitconfig"
+  run env -i HOME="${TEST_HOME}" PATH="${TEST_HOME}/bin:/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 \
+    GIT_TERMINAL_PROMPT=0 AGENT=1 \
+    zsh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill'
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *password=agent_test_token* ]]
 }
