@@ -82,7 +82,7 @@ agent_zsh() {
   rm "${TEST_HOME}/.config/gh-agent/token"
   run agent_zsh AGENT=1
   [ "${status}" -eq 0 ]
-  [ "${output}" = "|8|url.https://github.com/.insteadof git@github.com:" ]
+  [ "${output}" = "agent-token-missing|8|url.https://github.com/.insteadof git@github.com:" ]
 }
 
 @test "GIVEN no agent token and inherited personal credentials EXPECT gh and git fail closed" {
@@ -93,7 +93,7 @@ agent_zsh() {
     AGENT=1 GH_TOKEN=personal_token GITHUB_TOKEN=personal_token \
     zsh -c 'printf "%s|%s|%s\n" "${GH_TOKEN:-}" "${GITHUB_TOKEN:-}" "${GH_CONFIG_DIR:-}"
       printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null'
-  [[ ${output} == "||${TEST_HOME}/.config/gh-agent/gh"* ]]
+  [[ ${output} == "agent-token-missing||${TEST_HOME}/.config/gh-agent/gh"* ]]
   [[ ${output} != *personal* ]]
 }
 
@@ -163,5 +163,17 @@ agent_zsh() {
     >"${TEST_HOME}/.gitconfig"
   run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
     zsh -c 'printf "protocol=https\nhost=gist.github.com\n\n" | git credential fill 2>/dev/null'
+  [[ ${output} != *personal* ]]
+}
+
+@test "GIVEN no agent token and gh that falls back to a stored login EXPECT agent git never gets it" {
+  rm "${TEST_HOME}/.config/gh-agent/token"
+  mkdir -p "${TEST_HOME}/bin"
+  # Stands in for gh reading your login from the Keychain when GH_TOKEN is unset.
+  printf '#!/bin/sh\n[ "$3" = get ] || exit 0\nprintf "username=x-access-token\\npassword=%%s\\n" "${GH_TOKEN:-personal-keychain-token}"\n' \
+    >"${TEST_HOME}/bin/gh"
+  chmod +x "${TEST_HOME}/bin/gh"
+  run env -i HOME="${TEST_HOME}" PATH="${TEST_HOME}/bin:/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
+    zsh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null'
   [[ ${output} != *personal* ]]
 }

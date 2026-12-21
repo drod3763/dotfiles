@@ -27,8 +27,11 @@ if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
   export GIT_SSH_COMMAND="ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o IdentitiesOnly=yes -o BatchMode=yes"
   if [[ -r ~/.config/gh-agent/token ]]; then
     GH_TOKEN="$(<~/.config/gh-agent/token)"
-    export GH_TOKEN
   fi
+  # With no usable agent token, gh would fall back to your login in the
+  # Keychain. A placeholder GH_TOKEN keeps it from looking; GitHub rejects it.
+  [[ -n ${GH_TOKEN:-} ]] || GH_TOKEN=agent-token-missing
+  export GH_TOKEN
   export GH_CONFIG_DIR="${HOME}/.config/gh-agent/gh"
 fi
 if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} && -z ${CHEZMOI_AGENT_GIT:-} ]]; then
