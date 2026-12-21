@@ -1,0 +1,15 @@
+#!/bin/bash
+# Claude Code's headersHelper for the GitHub MCP server on personal Macs.
+# Prints the Authorization header for the agent PAT, read from the file that
+# ~/.zshenv also gives agent shells as GH_TOKEN. Reading it at connect time
+# keeps the token out of ~/.config/claude/.claude.json and out of chezmoi diff.
+set -euo pipefail
+
+token_file="${HOME}/.config/gh-agent/token"
+token="$(<"${token_file}")"
+# A PAT is letters, digits and underscores; anything else would break the JSON.
+if [[ ! ${token} =~ ^[A-Za-z0-9_]+$ ]]; then
+  echo "gh-agent-mcp-headers: ${token_file} doesn't hold a GitHub token" >&2
+  exit 1
+fi
+printf '{"Authorization":"Bearer %s"}\n' "${token}"

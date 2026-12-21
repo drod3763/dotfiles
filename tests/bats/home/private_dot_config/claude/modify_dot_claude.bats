@@ -14,7 +14,17 @@ setup() {
   export PATH="${MOCK_BIN_DIR}:${PATH}"
 
   RENDERED_SCRIPT="${TEST_TMPDIR}/modify_dot_claude"
-  chezmoi_execute_template <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
+  render_script false
+}
+
+# The GitHub MCP auth depends on the profile: personal Macs in account mode read
+# the agent PAT at connect time (the fake op returns it as sk-mock, which must
+# never be rendered), others send the MCP PAT (ghp_mock). These tests run in
+# account mode, as on a personal Mac.
+render_script() {
+  local override_file="${TEST_TMPDIR}/override.json"
+  printf '{"personal":%s}\n' "${1}" >"${override_file}"
+  chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override_file}" <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
   chmod +x "${RENDERED_SCRIPT}"
 }
 
@@ -55,4 +65,37 @@ JSON
   [[ "${status}" -eq 0 ]]
   run jq -e '.mcpServers.github.headers.Authorization == "Bearer ghp_mock"' "${output_file}"
   [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN a personal Mac EXPECT the GitHub MCP server reads the agent PAT at connect time" {
+  render_script true
+
+  output_file="${TEST_TMPDIR}/output.json"
+
+  run bash -c 'printf "{}\n" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
+
+  [[ "${status}" -eq 0 ]]
+  run jq -e --arg helper "${HOME}/bin/gh-agent-mcp-headers" \
+    '.mcpServers.github.headersHelper == $helper and .mcpServers.github.headers == null' "${output_file}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN a personal Mac EXPECT the rendered script holds no agent token" {
+  render_script true
+
+  run grep -c sk-mock "${RENDERED_SCRIPT}"
+  [[ "${output}" == 0 ]]
+}
+
+# A personal Mac still bootstrapping uses a 1Password service account, which
+# can't read the agent PAT. It must not fall back to the broader MCP PAT.
+@test "GIVEN a personal Mac in service-account mode EXPECT no MCP PAT is rendered" {
+  config="${TEST_TMPDIR}/chezmoi.toml"
+  printf '[onepassword]\nmode = "service"\n[data]\npersonal = true\n' >"${config}"
+
+  OP_SERVICE_ACCOUNT_TOKEN=mock chezmoi_execute_template --config "${config}" \
+    --source "${REPO_ROOT}/home" <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
+
+  run grep -c ghp_mock "${RENDERED_SCRIPT}"
+  [[ "${output}" == 0 ]]
 }
