@@ -1,3 +1,5 @@
 tmp/
 __pycache__/
 node_modules/
+# The agent GitHub token (~/.config/gh-agent/token) must never be committed.
+home/**/*gh-agent/
