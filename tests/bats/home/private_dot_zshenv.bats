@@ -78,11 +78,23 @@ agent_zsh() {
   [ "${output}" = "3" ]
 }
 
-@test "GIVEN an agent shell with no token file EXPECT nothing set" {
+@test "GIVEN an agent shell with no token file EXPECT no token but git settings still applied" {
   rm "${TEST_HOME}/.config/gh-agent/token"
   run agent_zsh AGENT=1
   [ "${status}" -eq 0 ]
-  [ "${output}" = "||" ]
+  [ "${output}" = "|3|url.https://github.com/.insteadof git@github.com:" ]
+}
+
+@test "GIVEN no agent token and inherited personal credentials EXPECT gh and git fail closed" {
+  rm "${TEST_HOME}/.config/gh-agent/token"
+  printf '[credential "https://github.com"]\n\thelper = "!f() { echo username=personal; echo password=personal-pass; }; f"\n' \
+    >"${TEST_HOME}/.gitconfig"
+  run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+    AGENT=1 GH_TOKEN=personal_token GITHUB_TOKEN=personal_token \
+    zsh -c 'printf "%s|%s|%s\n" "${GH_TOKEN:-}" "${GITHUB_TOKEN:-}" "${GH_CONFIG_DIR:-}"
+      printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null'
+  [[ ${output} == "||${TEST_HOME}/.config/gh-agent/gh"* ]]
+  [[ ${output} != *personal* ]]
 }
 
 @test "GIVEN a personal credential helper ahead of gh EXPECT agent git uses only the agent token" {
