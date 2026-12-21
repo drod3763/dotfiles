@@ -111,28 +111,46 @@ PY
 export CHEZMOI_AGENT_OP_FIXTURES="${work}/op-fixtures.json"
 cmd="$1"
 shift
-# Agents name targets by their real path (~/.zshrc); map those into the
-# scratch home, which is chezmoi's destination here.
-# The isolation settings below come last on no command line: chezmoi takes the
-# last of a repeated flag, so a caller's --destination or --config would win.
-# Refuse them in every spelling, including short clusters such as -vD, along
-# with --output, which writes wherever it's pointed.
+# Only flags known to be safe pass through. The isolation settings below come
+# last on no command line, and chezmoi takes the last of a repeated flag, so a
+# caller's --destination, --config, --output or --exclude would otherwise win
+# (and a new --exclude would let scripts run). Anything not on this list is
+# refused; arguments that aren't flags are targets, templates or flag values.
 args=()
+positional=0
 for arg in "$@"; do
-  case "${arg}" in
-  --destination | --destination=* | --config | --config=* | --config-format | --config-format=* | \
-    --persistent-state | --persistent-state=* | --cache | --cache=* | --source | --source=* | \
-    --working-tree | --working-tree=* | --refresh-externals | --refresh-externals=* | \
-    --output | --output=*)
-    echo "chezmoi agent: ${arg%%=*} can't be overridden" >&2
-    exit 2
-    ;;
-  -[!-]*[DcSWRo]* | -[DcSWRo]*)
-    echo "chezmoi agent: ${arg} can't be overridden" >&2
-    exit 2
-    ;;
-  *) ;;
-  esac
+  if [[ ${positional} -eq 0 ]]; then
+    case "${arg}" in
+    --) positional=1 ;;
+    --dry-run | --verbose | --force | --keep-going | --tree | --parent-dirs | --reverse | \
+      --nul-path-separator | --no-pager | --file | --help | \
+      --include | --include=* | --recursive | --recursive=* | --format | --format=* | \
+      --path-style | --path-style=* | --script-contents | --script-contents=* | \
+      --color | --color=* | --left-delimiter | --left-delimiter=* | \
+      --right-delimiter | --right-delimiter=*) ;;
+    --*)
+      echo "chezmoi agent: ${arg%%=*} isn't allowed" >&2
+      exit 2
+      ;;
+    -[nvirkfptP0h]*)
+      # A short cluster; -i and -p may carry an attached value.
+      cluster="${arg#-}"
+      flags="${cluster%%[ip]*}"
+      [[ ${flags} == "${cluster}" ]] || flags+="${cluster:${#flags}:1}"
+      if [[ ${flags} == *[!nvirkfptP0h]* ]]; then
+        echo "chezmoi agent: ${arg} isn't allowed" >&2
+        exit 2
+      fi
+      ;;
+    -?*)
+      echo "chezmoi agent: ${arg} isn't allowed" >&2
+      exit 2
+      ;;
+    *) ;;
+    esac
+  fi
+  # Agents name targets by their real path (~/.zshrc); map those into the
+  # scratch home, which is chezmoi's destination here.
   case "${arg}" in
   "${HOME}") args+=("${work}/home") ;;
   "${HOME}"/*) args+=("${work}/home/${arg#"${HOME}"/}") ;;

@@ -105,3 +105,22 @@ teardown() {
   done
   [ "$(cat "${sentinel}")" = "real" ]
 }
+
+@test "GIVEN a caller's own exclude flag EXPECT chezmoi agent refuses it so scripts stay excluded" {
+  for flag in "--exclude=encrypted,externals" "--exclude" "-xencrypted" "-x" "-nx"; do
+    run bash "${PLUGIN}" managed "${flag}" encrypted
+    [ "${status}" -eq 2 ]
+  done
+  run bash "${PLUGIN}" managed --include scripts
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "GIVEN only allowed flags EXPECT chezmoi agent passes them through" {
+  run bash "${PLUGIN}" managed -v --include=files --path-style absolute -iscripts
+  [ "${status}" -eq 0 ]
+  run bash "${PLUGIN}" managed --mode=file
+  [ "${status}" -eq 2 ]
+  run bash "${PLUGIN}" diff --pager cat
+  [ "${status}" -eq 2 ]
+}
