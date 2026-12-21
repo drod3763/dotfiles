@@ -25,3 +25,19 @@ setup() {
     home/private_dot_config/gh-agent/token
   [ "${status}" -eq 0 ]
 }
+
+@test "GIVEN the rendered .chezmoiignore EXPECT the age identities directory is ignored" {
+  run chezmoi_execute_template --source "${REPO_ROOT}/home" <"${REPO_ROOT}/home/.chezmoiignore"
+  [ "${status}" -eq 0 ]
+  printf '%s\n' "${output}" | grep -qx '.config/chezmoi/age-identities'
+  printf '%s\n' "${output}" | grep -qx '.config/chezmoi/age-identities/\*\*'
+}
+
+@test "GIVEN age identities added to the source EXPECT git ignores them" {
+  run git -C "${REPO_ROOT}" check-ignore -q --no-index \
+    home/private_dot_config/chezmoi/private_age-identities/private_identities.txt
+  [ "${status}" -eq 0 ]
+  run git -C "${REPO_ROOT}" check-ignore -q --no-index \
+    home/private_dot_config/chezmoi/age-identities/identities.txt
+  [ "${status}" -eq 0 ]
+}
