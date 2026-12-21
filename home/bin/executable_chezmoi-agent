@@ -195,11 +195,12 @@ global=(--config "${gen}/config.json" --config-format json
 # that chezmoi would write. verify could never pass there, so it isn't offered.
 case "${cmd}" in
 apply | diff | status | managed)
+  "${real}" "${global[@]}" "${cmd}" --exclude encrypted,externals,scripts "$@"
+  # Only a finished apply keeps its run; a failed one is cleaned up on exit.
   if [[ ${cmd} == apply ]]; then
     keep=1
     echo "chezmoi-agent: rendered into ${work}/home" >&2
   fi
-  "${real}" "${global[@]}" "${cmd}" --exclude encrypted,externals,scripts "$@"
   ;;
 cat | execute-template | data | ignored | source-path | target-path)
   # cat takes no --exclude; it renders only the targets named.

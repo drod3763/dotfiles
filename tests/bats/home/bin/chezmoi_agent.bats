@@ -282,3 +282,12 @@ agent_home() {
   [ "${status}" -eq 2 ]
   [[ ${output} == *"'verify' isn't supported"* ]] || false
 }
+
+@test "GIVEN an apply that fails EXPECT no rendered message and no kept run" {
+  mkdir -p "${TEST_TMPDIR}/badsrc"
+  printf '{{ fail "boom" }}\\n' >"${TEST_TMPDIR}/badsrc/dot_bad.tmpl"
+  CHEZMOI_AGENT_SOURCE="${TEST_TMPDIR}/badsrc" run bash "${PLUGIN}" apply
+  [ "${status}" -ne 0 ]
+  [[ ${output} != *"rendered into"* ]] || false
+  [ -z "$(find "${XDG_CACHE_HOME}/chezmoi-agent" "${TMPDIR}" -mindepth 1 -maxdepth 1 -name 'run.*' -o -mindepth 1 -maxdepth 1 -name 'chezmoi-agent.*' 2>/dev/null)" ]
+}
