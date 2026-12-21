@@ -35,19 +35,19 @@ agent_zsh() {
 @test "GIVEN CLAUDECODE only EXPECT agent token" {
   run agent_zsh CLAUDECODE=1
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|8\|* ]]
+  [[ ${output} == agent_test_token\|8\|* ]] || false
 }
 
 @test "GIVEN Codex shell EXPECT agent token" {
   run agent_zsh CODEX_THREAD_ID=01a28cec-0732-7f21-8c7b-0d2394a2e2f6
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|8\|* ]]
+  [[ ${output} == agent_test_token\|8\|* ]] || false
 }
 
 @test "GIVEN Pi shell EXPECT agent token" {
   run agent_zsh AGENT=1
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|8\|* ]]
+  [[ ${output} == agent_test_token\|8\|* ]] || false
 }
 
 @test "GIVEN your own shell EXPECT no token and no rewrite" {
@@ -65,7 +65,7 @@ agent_zsh() {
 @test "GIVEN existing GIT_CONFIG settings EXPECT the rewrite is appended after them" {
   run agent_zsh AGENT=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|9\|* ]]
+  [[ ${output} == agent_test_token\|9\|* ]] || false
   run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" AGENT=1 GIT_CONFIG_COUNT=1 \
     GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat zsh -c 'git config --get core.pager'
   [ "${output}" = "cat" ]
@@ -93,8 +93,8 @@ agent_zsh() {
     AGENT=1 GH_TOKEN=personal_token GITHUB_TOKEN=personal_token \
     zsh -c 'printf "%s|%s|%s\n" "${GH_TOKEN:-}" "${GITHUB_TOKEN:-}" "${GH_CONFIG_DIR:-}"
       printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null'
-  [[ ${output} == "agent-token-missing||${TEST_HOME}/.config/gh-agent/gh"* ]]
-  [[ ${output} != *personal* ]]
+  [[ ${output} == "agent-token-missing||${TEST_HOME}/.config/gh-agent/gh"* ]] || false
+  [[ ${output} != *personal* ]] || false
 }
 
 @test "GIVEN a personal credential helper ahead of gh EXPECT agent git uses only the agent token" {
@@ -109,7 +109,7 @@ agent_zsh() {
     GIT_TERMINAL_PROMPT=0 AGENT=1 \
     zsh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill'
   [ "${status}" -eq 0 ]
-  [[ ${output} == *password=agent_test_token* ]]
+  [[ ${output} == *password=agent_test_token* ]] || false
 }
 
 @test "GIVEN an agent shell that inherits a personal GH_TOKEN EXPECT the agent token and git settings replace it" {
@@ -132,7 +132,7 @@ agent_zsh() {
   run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
     GIT_ASKPASS="${TEST_HOME}/askpass" SSH_ASKPASS="${TEST_HOME}/askpass" \
     zsh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null'
-  [[ ${output} != *personal* ]]
+  [[ ${output} != *personal* ]] || false
 }
 
 @test "GIVEN a GitHub SSH remote the rewrite misses EXPECT agent git's ssh can't use personal keys" {
@@ -144,17 +144,17 @@ agent_zsh() {
     zsh -c 'git ls-remote ssh://git@ssh.github.com:443/o/r.git'
   [ "${status}" -ne 0 ]
   args="$(cat "${TEST_HOME}/ssh-args")"
-  [[ ${args} == *"-F /dev/null"* ]]
-  [[ ${args} == *"IdentityAgent=none"* ]]
-  [[ ${args} == *"IdentityFile=none"* ]]
-  [[ ${args} != *personal* ]]
+  [[ ${args} == *"-F /dev/null"* ]] || false
+  [[ ${args} == *"IdentityAgent=none"* ]] || false
+  [[ ${args} == *"IdentityFile=none"* ]] || false
+  [[ ${args} != *personal* ]] || false
 }
 
 @test "GIVEN an Authorization extra header for GitHub EXPECT agent git drops it" {
   printf '[http "https://github.com/"]\n\textraHeader = "Authorization: Basic personal"\n' >"${TEST_HOME}/.gitconfig"
   run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
     zsh -c 'git config --get-urlmatch http.extraHeader https://github.com/o/r.git'
-  [[ ${output} != *personal* ]]
+  [[ ${output} != *personal* ]] || false
 }
 
 @test "GIVEN a personal credential helper for gist.github.com EXPECT agent git never uses it" {
@@ -163,7 +163,7 @@ agent_zsh() {
     >"${TEST_HOME}/.gitconfig"
   run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
     zsh -c 'printf "protocol=https\nhost=gist.github.com\n\n" | git credential fill 2>/dev/null'
-  [[ ${output} != *personal* ]]
+  [[ ${output} != *personal* ]] || false
 }
 
 @test "GIVEN no agent token and gh that falls back to a stored login EXPECT agent git never gets it" {
@@ -175,5 +175,5 @@ agent_zsh() {
   chmod +x "${TEST_HOME}/bin/gh"
   run env -i HOME="${TEST_HOME}" PATH="${TEST_HOME}/bin:/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
     zsh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null'
-  [[ ${output} != *personal* ]]
+  [[ ${output} != *personal* ]] || false
 }

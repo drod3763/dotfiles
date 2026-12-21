@@ -1,7 +1,7 @@
 #!/bin/bash
 # chezmoi shim. Your own shells pass straight through to the real chezmoi.
 # AI agent shells (the markers ~/.zshenv checks) hold no 1Password access, so
-# commands that render the source go to `chezmoi agent`, which fakes every
+# commands that render the source go to `chezmoi-agent`, which fakes every
 # secret and writes to a scratch home. Commands that only touch the source
 # repo pass through; anything that could change this machine is refused.
 set -euo pipefail
@@ -27,12 +27,27 @@ if [[ -z ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
   exec "${real}" "$@"
 fi
 
+# chezmoi has no plugin dispatch, so `chezmoi-agent` is its own command, in
+# ~/bin. It calls chezmoi itself; point it past this shim.
+agent_cmd="${HOME}/bin/chezmoi-agent"
+[[ -x ${agent_cmd} ]] || agent_cmd="$(command -v chezmoi-agent || true)"
+run_agent() {
+  if [[ -z ${agent_cmd} ]]; then
+    echo "chezmoi shim: chezmoi-agent isn't installed; run a real chezmoi apply first" >&2
+    exit 127
+  fi
+  CHEZMOI_AGENT_REAL_CHEZMOI="${real}" exec "${agent_cmd}" "$@"
+}
+
 case "${1:-}" in
 apply | diff | status | managed | cat | verify | execute-template | data | ignored | source-path | target-path | reset)
-  # The plugin calls chezmoi itself; point it past this shim.
-  CHEZMOI_AGENT_REAL_CHEZMOI="${real}" exec "${real}" agent "$@"
+  run_agent "$@"
   ;;
-agent | add | forget | chattr | git | help | version | --version | -h | --help | completion)
+agent)
+  shift
+  run_agent "$@"
+  ;;
+add | forget | chattr | git | help | version | --version | -h | --help | completion)
   exec "${real}" "$@"
   ;;
 *)

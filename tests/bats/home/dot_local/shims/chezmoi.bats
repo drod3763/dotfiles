@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
 # ~/.local/shims/chezmoi: your shells get the real chezmoi; agent shells get
-# `chezmoi agent` for anything that renders, and a refusal for anything that
+# `chezmoi-agent` for anything that renders, and a refusal for anything that
 # could change this machine. A stub chezmoi records how it was called.
 
 setup() {
@@ -12,6 +12,10 @@ setup() {
   chmod +x "${TEST_DIR}/shims/chezmoi"
   printf '#!/bin/sh\necho "real $*"\n' >"${TEST_DIR}/real-bin/chezmoi"
   chmod +x "${TEST_DIR}/real-bin/chezmoi"
+  # chezmoi-agent lives in ~/bin; the stub shows which chezmoi it was told to use.
+  mkdir -p "${TEST_DIR}/bin"
+  printf '#!/bin/sh\necho "agent $* (real=${CHEZMOI_AGENT_REAL_CHEZMOI})"\n' >"${TEST_DIR}/bin/chezmoi-agent"
+  chmod +x "${TEST_DIR}/bin/chezmoi-agent"
 }
 
 teardown() {
@@ -29,17 +33,17 @@ shim() {
   [ "${output}" = "real apply --force" ]
 }
 
-@test "GIVEN an agent shell running diff EXPECT chezmoi agent" {
+@test "GIVEN an agent shell running diff EXPECT chezmoi-agent" {
   run shim AI_AGENT=claude-code "${TEST_DIR}/shims/chezmoi" diff /home/x/.zshrc
   [ "${status}" -eq 0 ]
-  [ "${output}" = "real agent diff /home/x/.zshrc" ]
+  [ "${output}" = "agent diff /home/x/.zshrc (real=${TEST_DIR}/real-bin/chezmoi)" ]
 }
 
-@test "GIVEN each agent marker running apply EXPECT chezmoi agent" {
+@test "GIVEN each agent marker running apply EXPECT chezmoi-agent" {
   for marker in AI_AGENT=x CLAUDECODE=1 CODEX_THREAD_ID=x AGENT=1; do
     run shim "${marker}" "${TEST_DIR}/shims/chezmoi" apply
     [ "${status}" -eq 0 ]
-    [ "${output}" = "real agent apply" ]
+    [ "${output}" = "agent apply (real=${TEST_DIR}/real-bin/chezmoi)" ]
   done
 }
 
@@ -53,13 +57,20 @@ shim() {
   for cmd in update init edit purge; do
     run shim AGENT=1 "${TEST_DIR}/shims/chezmoi" "${cmd}"
     [ "${status}" -eq 2 ]
-    [[ ${output} == *"isn't available in agent shells"* ]]
-    [[ ${output} != real* ]]
+    [[ ${output} == *"isn't available in agent shells"* ]] || false
+    [[ ${output} != real* ]] || false
   done
 }
 
 @test "GIVEN an agent shell with a flag before the command EXPECT a refusal" {
   run shim AGENT=1 "${TEST_DIR}/shims/chezmoi" --source /tmp apply
   [ "${status}" -eq 2 ]
-  [[ ${output} != real* ]]
+  [[ ${output} != real* ]] || false
+}
+
+@test "GIVEN an agent shell without chezmoi-agent installed EXPECT a clear error" {
+  rm "${TEST_DIR}/bin/chezmoi-agent"
+  run shim AGENT=1 "${TEST_DIR}/shims/chezmoi" diff
+  [ "${status}" -eq 127 ]
+  [[ ${output} == *"chezmoi-agent isn't installed"* ]] || false
 }

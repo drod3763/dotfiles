@@ -65,7 +65,7 @@ if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} && -z ${CHEZ
 fi
 
 # Agent shells reach chezmoi through ~/.local/shims/chezmoi, which sends them
-# to `chezmoi agent` (fake secrets, scratch home). Non-interactive shells never
+# to `chezmoi-agent` (fake secrets, scratch home). Non-interactive shells never
 # source .zshrc's PATH section, so put the shim first here too.
 if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} && :${PATH}: != *:${HOME}/.local/shims:* ]]; then
   PATH="${HOME}/.local/shims:${PATH}"
