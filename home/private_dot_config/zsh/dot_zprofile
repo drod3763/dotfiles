@@ -1,0 +1,6 @@
+# macOS login shells (zsh -l) run /etc/zprofile after ~/.zshenv, and its
+# path_helper moves the system dirs ahead of ~/.local/shims. Put the chezmoi
+# shim back first in agent shells, as ~/.zshenv does.
+if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
+  path=("${HOME}/.local/shims" ${path:#${HOME}/.local/shims})
+fi

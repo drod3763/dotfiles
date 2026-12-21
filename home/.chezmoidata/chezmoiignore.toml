@@ -2,6 +2,12 @@
 base = [
   "*.deb",
   "*.tar.gz",
+  # The agent GitHub token, written in plaintext at apply time; never import it.
+  ".config/gh-agent",
+  ".config/gh-agent/**",
+  # Age private keys, written from 1Password at bootstrap; never import them.
+  ".config/chezmoi/age-identities",
+  ".config/chezmoi/age-identities/**",
   "1password_settings.json",
   "functions",
   "key.txt.age",
