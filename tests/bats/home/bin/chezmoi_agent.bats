@@ -276,3 +276,9 @@ agent_home() {
   [ -f "${base}/run.notes" ]
   [ ! -e "${base}/run.Ab12Cd" ]
 }
+
+@test "GIVEN verify EXPECT a refusal, since every run starts from an empty scratch home" {
+  run bash "${PLUGIN}" verify
+  [ "${status}" -eq 2 ]
+  [[ ${output} == *"'verify' isn't supported"* ]] || false
+}

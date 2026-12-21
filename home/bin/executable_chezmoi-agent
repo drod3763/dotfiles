@@ -191,8 +191,10 @@ set -- ${args[@]+"${args[@]}"}
 global=(--config "${gen}/config.json" --config-format json
   --persistent-state "${work}/state.boltdb" --cache "${work}/cache"
   --destination "${work}/home" --no-tty --refresh-externals=never)
+# Every run starts from an empty scratch home, so diff and status show all
+# that chezmoi would write. verify could never pass there, so it isn't offered.
 case "${cmd}" in
-apply | diff | status | managed | verify)
+apply | diff | status | managed)
   if [[ ${cmd} == apply ]]; then
     keep=1
     echo "chezmoi-agent: rendered into ${work}/home" >&2
