@@ -1,5 +1,5 @@
 #!/bin/bash
-# chezmoi plugin: `chezmoi agent <command> [args]`.
+# Standalone command (chezmoi has no plugin dispatch): `chezmoi-agent <command> [args]`.
 #
 # Runs chezmoi with every secret faked, for AI agents. 1Password reads go to a
 # fake `op` that answers with placeholder values, and everything else that can
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: chezmoi agent <apply|diff|status|managed|cat|execute-template|data|reset> [args]" >&2
+  echo "usage: chezmoi-agent <apply|diff|status|managed|cat|execute-template|data|reset> [args]" >&2
   exit 2
 }
 [[ $# -gt 0 ]] || usage
@@ -35,11 +35,11 @@ for dir in "${path_dirs[@]}"; do
   break
 done
 [[ -n ${real} ]] || {
-  echo "chezmoi agent: no chezmoi binary found on PATH" >&2
+  echo "chezmoi-agent: no chezmoi binary found on PATH" >&2
   exit 127
 }
 [[ -x ${fake_op} ]] || {
-  echo "chezmoi agent: missing fake op at ${fake_op}" >&2
+  echo "chezmoi-agent: missing fake op at ${fake_op}" >&2
   exit 1
 }
 
@@ -130,7 +130,7 @@ for arg in "$@"; do
       --color=* | --left-delimiter=* | --right-delimiter=*) ;;
     -[nvrktP0h] | -[nvrktP0h][nvrktP0h] | -[nvrktP0h][nvrktP0h][nvrktP0h]) ;;
     -?*)
-      echo "chezmoi agent: ${arg%%=*} isn't allowed here (value flags need =value)" >&2
+      echo "chezmoi-agent: ${arg%%=*} isn't allowed here (value flags need =value)" >&2
       exit 2
       ;;
     *) ;;
@@ -157,7 +157,7 @@ cat | execute-template | data | ignored | source-path | target-path)
   exec "${real}" "${global[@]}" "${cmd}" "$@"
   ;;
 *)
-  echo "chezmoi agent: '${cmd}' isn't supported" >&2
+  echo "chezmoi-agent: '${cmd}' isn't supported" >&2
   usage
   ;;
 esac

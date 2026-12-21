@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 
-# `chezmoi agent` renders the whole source with fake secrets. These run the
+# `chezmoi-agent` renders the whole source with fake secrets. These run the
 # real plugin against this checkout, with a trap `op` first on PATH: any call
 # that reaches it is a real 1Password read the plugin should have prevented.
 
@@ -28,7 +28,7 @@ teardown() {
   rm -rf "${TEST_TMPDIR}"
 }
 
-@test "GIVEN chezmoi agent apply EXPECT every target renders without a real op call" {
+@test "GIVEN chezmoi-agent apply EXPECT every target renders without a real op call" {
   run bash "${PLUGIN}" apply
   [ "${status}" -eq 0 ]
   [ ! -e "${OP_CALLS}" ]
@@ -47,7 +47,7 @@ teardown() {
   [ ! -e "${OP_CALLS}" ]
 }
 
-@test "GIVEN chezmoi agent apply EXPECT scripts and encrypted files are left out" {
+@test "GIVEN chezmoi-agent apply EXPECT scripts and encrypted files are left out" {
   bash "${PLUGIN}" apply
   [ -z "$(find "${AGENT_HOME}" -name '*.age' -print -quit)" ]
   run bash "${PLUGIN}" managed --include=scripts
@@ -60,11 +60,11 @@ teardown() {
   [ "${status}" -eq 0 ]
   run bash "${PLUGIN}" cat "${HOME}/.config/npm/npmrc"
   [ "${status}" -eq 0 ]
-  [[ ${output} == *FAKE-* ]]
+  [[ ${output} == *FAKE-* ]] || false
   [ ! -e "${OP_CALLS}" ]
 }
 
-@test "GIVEN an unsupported subcommand EXPECT chezmoi agent refuses it" {
+@test "GIVEN an unsupported subcommand EXPECT chezmoi-agent refuses it" {
   run bash "${PLUGIN}" init
   [ "${status}" -eq 2 ]
 }
@@ -77,7 +77,7 @@ teardown() {
   [ "${status}" -ne 0 ]
 }
 
-@test "GIVEN caller flags that redirect the destination EXPECT chezmoi agent refuses them and writes nothing there" {
+@test "GIVEN caller flags that redirect the destination EXPECT chezmoi-agent refuses them and writes nothing there" {
   sentinel="${TEST_TMPDIR}/sentinel"
   mkdir -p "${sentinel}"
   for flag in "--destination=${sentinel}" "--destination" "-D${sentinel}" "-vD"; do
@@ -96,7 +96,7 @@ teardown() {
   [ ! -e "${OP_CALLS}" ]
 }
 
-@test "GIVEN an output flag EXPECT chezmoi agent refuses it and leaves the file alone" {
+@test "GIVEN an output flag EXPECT chezmoi-agent refuses it and leaves the file alone" {
   sentinel="${TEST_TMPDIR}/sentinel-file"
   printf 'real' >"${sentinel}"
   for flag in "--output=${sentinel}" "--output" "-o${sentinel}" "-o" "-vo"; do
@@ -106,7 +106,7 @@ teardown() {
   [ "$(cat "${sentinel}")" = "real" ]
 }
 
-@test "GIVEN a caller's own exclude flag EXPECT chezmoi agent refuses it so scripts stay excluded" {
+@test "GIVEN a caller's own exclude flag EXPECT chezmoi-agent refuses it so scripts stay excluded" {
   for flag in "--exclude=encrypted,externals" "--exclude" "-xencrypted" "-x" "-nx"; do
     run bash "${PLUGIN}" managed "${flag}" encrypted
     [ "${status}" -eq 2 ]
@@ -116,7 +116,7 @@ teardown() {
   [ -z "${output}" ]
 }
 
-@test "GIVEN only allowed flags EXPECT chezmoi agent passes them through" {
+@test "GIVEN only allowed flags EXPECT chezmoi-agent passes them through" {
   run bash "${PLUGIN}" managed -v --include=files --path-style=absolute
   [ "${status}" -eq 0 ]
   run bash "${PLUGIN}" managed --mode=file
@@ -125,7 +125,7 @@ teardown() {
   [ "${status}" -eq 2 ]
 }
 
-@test "GIVEN a flag value or cluster that hides an output flag EXPECT chezmoi agent refuses it" {
+@test "GIVEN a flag value or cluster that hides an output flag EXPECT chezmoi-agent refuses it" {
   sentinel="${TEST_TMPDIR}/sentinel-file"
   printf 'real' >"${sentinel}"
   run bash "${PLUGIN}" execute-template --left-delimiter -- "--output=${sentinel}" literal
@@ -133,4 +133,16 @@ teardown() {
   run bash "${PLUGIN}" execute-template "-io${sentinel}" literal
   [ "${status}" -eq 2 ]
   [ "$(cat "${sentinel}")" = "real" ]
+}
+
+@test "GIVEN the installed command on PATH EXPECT chezmoi-agent renders with fake values" {
+  mkdir -p "${TEST_TMPDIR}/home-bin"
+  cp "${PLUGIN}" "${TEST_TMPDIR}/home-bin/chezmoi-agent"
+  chmod +x "${TEST_TMPDIR}/home-bin/chezmoi-agent"
+  run env PATH="${TEST_TMPDIR}/home-bin:${PATH}" chezmoi-agent
+  [ "${status}" -eq 2 ]
+  [[ ${output} == "usage: chezmoi-agent "* ]] || false
+  run env PATH="${TEST_TMPDIR}/home-bin:${PATH}" chezmoi-agent cat "${HOME}/.config/npm/npmrc"
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *FAKE-* ]] || false
 }

@@ -1,7 +1,7 @@
 #!/bin/bash
-# Fake 1Password CLI for `chezmoi agent`. chezmoi's onepassword template
+# Fake 1Password CLI for `chezmoi-agent`. chezmoi's onepassword template
 # function runs `op item get --format json <item> --vault <vault>`; this
-# answers from the fixture `chezmoi agent` builds out of .onepassword.items, so
+# answers from the fixture `chezmoi-agent` builds out of .onepassword.items, so
 # every field, label and URL label a template looks up exists with a fake value.
 # Anything else fails loudly rather than reaching the real 1Password.
 set -euo pipefail
