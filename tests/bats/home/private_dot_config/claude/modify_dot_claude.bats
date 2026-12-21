@@ -17,9 +17,10 @@ setup() {
   render_script false
 }
 
-# The GitHub MCP token depends on the profile: personal Macs in account mode get
-# the agent PAT (the fake op's "credential" field, sk-mock), others the MCP PAT
-# (ghp_mock). These tests run in account mode, as on a personal Mac.
+# The GitHub MCP auth depends on the profile: personal Macs in account mode read
+# the agent PAT at connect time (the fake op returns it as sk-mock, which must
+# never be rendered), others send the MCP PAT (ghp_mock). These tests run in
+# account mode, as on a personal Mac.
 render_script() {
   local override_file="${TEST_TMPDIR}/override.json"
   printf '{"personal":%s}\n' "${1}" >"${override_file}"
@@ -66,7 +67,7 @@ JSON
   [[ "${status}" -eq 0 ]]
 }
 
-@test "GIVEN a personal Mac EXPECT the GitHub MCP server uses the agent PAT" {
+@test "GIVEN a personal Mac EXPECT the GitHub MCP server reads the agent PAT at connect time" {
   render_script true
 
   output_file="${TEST_TMPDIR}/output.json"
@@ -74,6 +75,14 @@ JSON
   run bash -c 'printf "{}\n" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
 
   [[ "${status}" -eq 0 ]]
-  run jq -e '.mcpServers.github.headers.Authorization == "Bearer sk-mock"' "${output_file}"
+  run jq -e --arg helper "${HOME}/bin/gh-agent-mcp-headers" \
+    '.mcpServers.github.headersHelper == $helper and .mcpServers.github.headers == null' "${output_file}"
   [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN a personal Mac EXPECT the rendered script holds no agent token" {
+  render_script true
+
+  run grep -c sk-mock "${RENDERED_SCRIPT}"
+  [[ "${output}" == 0 ]]
 }

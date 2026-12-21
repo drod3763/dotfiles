@@ -16,17 +16,18 @@ teardown() {
 }
 
 # Renders in account mode, as on a personal Mac. The fake op returns sk-mock
-# for the agent PAT and ghp_mock for the MCP PAT.
+# for the agent PAT, which must never be rendered, and ghp_mock for the MCP PAT.
 render() {
   local override_file="${TEST_TMPDIR}/override.json"
   printf '{"personal":%s}\n' "${1}" >"${override_file}"
   chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override_file}" <"${TEMPLATE_PATH}"
 }
 
-@test "GIVEN a personal Mac EXPECT Cursor's GitHub MCP server uses the agent PAT" {
+@test "GIVEN a personal Mac EXPECT Cursor gets no GitHub MCP server" {
   run --separate-stderr render true
+
   [[ "${status}" -eq 0 ]]
-  run jq -e '.mcpServers.github.headers.Authorization == "Bearer sk-mock"' <<<"${output}"
+  run jq -e '.mcpServers == {}' <<<"${output}"
   [[ "${status}" -eq 0 ]]
 }
 
@@ -36,4 +37,11 @@ render() {
   [[ "${status}" -eq 0 ]]
   run jq -e '.mcpServers.github.headers.Authorization == "Bearer ghp_mock"' <<<"${output}"
   [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN a personal Mac EXPECT Cursor's MCP config holds no agent token" {
+  run --separate-stderr render true
+
+  [[ "${status}" -eq 0 ]]
+  [[ "${output}" != *sk-mock* ]]
 }

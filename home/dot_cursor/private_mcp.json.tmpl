@@ -4,8 +4,15 @@
 {{- $servers = dict "github" (get $servers "github") -}}
 {{- end -}}
 {{- $github := merge (dict) (get $servers "github") -}}
-{{- $_ := set $github "headers" (dict "Authorization" (printf "Bearer %s" (includeTemplate "github_mcp_token.tmpl" .))) -}}
-{{- $_ := set $servers "github" $github -}}
+{{- if eq (includeTemplate "github_mcp_agent_pat.tmpl" .) "true" -}}
+{{- /* Cursor can't read a token at connect time, and rendering the agent PAT
+       would print it in chezmoi diff, so personal Macs get no GitHub server. */ -}}
+{{-   $servers = omit $servers "github" -}}
+{{- else -}}
+{{-   $githubItem := .onepassword.items.github -}}
+{{-   $_ := set $github "headers" (dict "Authorization" (printf "Bearer %s" (includeTemplate "onepassword_field.tmpl" (dict "item" $githubItem.item "vault" $githubItem.vault "field_id" $githubItem.fields.github_mcp_pat)))) -}}
+{{-   $_ := set $servers "github" $github -}}
+{{- end -}}
 {{- if hasKey $servers "launchdarkly" -}}
 {{- $launchdarkly := merge (dict) (get $servers "launchdarkly") -}}
 {{- $ldArgs := concat ((get $launchdarkly "args") | default (list)) (list (includeTemplate "onepassword_field_label.tmpl" (dict "item" $workDomainItem.item "vault" $workDomainItem.vault "label" $workDomainItem.fields.launchdarkly_reader_token_label))) -}}

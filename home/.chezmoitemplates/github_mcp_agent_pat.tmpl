@@ -1,0 +1,6 @@
+{{- /* "true" when the GitHub MCP server should use the agent PAT that agent
+shells get as GH_TOKEN: personal Macs in 1Password account mode, where
+~/.config/gh-agent/token is written. Agents can read the MCP configs, so the
+connector then reaches no further than gh and git do in an agent shell.
+Elsewhere the Private vault isn't readable, so it stays the MCP PAT. */ -}}
+{{- and (eq .chezmoi.os "darwin") .personal (eq .chezmoi.config.onepassword.mode "account") -}}

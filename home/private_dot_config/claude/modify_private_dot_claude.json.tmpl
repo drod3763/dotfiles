@@ -21,7 +21,13 @@ fi
 {{- $servers = dict "github" (get $servers "github") -}}
 {{- end -}}
 {{- $github := merge (dict) (get $servers "github") -}}
-{{- $_ := set $github "headers" (dict "Authorization" (printf "Bearer %s" (includeTemplate "github_mcp_token.tmpl" .))) -}}
+{{- if eq (includeTemplate "github_mcp_agent_pat.tmpl" .) "true" -}}
+{{- /* The token is read at connect time, so it's never rendered here. */ -}}
+{{-   $_ := set $github "headersHelper" (joinPath .chezmoi.homeDir "bin/gh-agent-mcp-headers") -}}
+{{- else -}}
+{{-   $githubItem := .onepassword.items.github -}}
+{{-   $_ := set $github "headers" (dict "Authorization" (printf "Bearer %s" (includeTemplate "onepassword_field.tmpl" (dict "item" $githubItem.item "vault" $githubItem.vault "field_id" $githubItem.fields.github_mcp_pat)))) -}}
+{{- end -}}
 {{- $_ := set $servers "github" $github -}}
 {{- if hasKey $servers "launchdarkly" -}}
 {{- $launchdarkly := merge (dict) (get $servers "launchdarkly") -}}
