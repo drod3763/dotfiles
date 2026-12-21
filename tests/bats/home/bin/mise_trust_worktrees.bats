@@ -8,8 +8,9 @@ setup() {
   mkdir -p "${HOME}" "${TEST_DIR}/bin"
 
   # A fake mise. Like paranoid mode, trust is tied to contents: $SHOW_FILE holds
-  # "<path> <sha256>" for each file trusted at that hash, or "<path> -" for an
-  # untrusted one. `trust --show -C DIR` lists every file, as mise lists DIR's
+  # "<path> <sha256>" for each file trusted at that hash, "<path> -" for an
+  # untrusted one, or "<path> ignored" for one ignored with `mise trust --ignore`.
+  # Configs in DIR that $SHOW_FILE doesn't mention are listed as untrusted. `trust --show -C DIR` lists every file, as mise lists DIR's
   # parents' configs too, each trusted only while it still has its hash, and
   # shows $HOME as ~ as mise does.
   # `trust PATH` logs PATH to $TRUST_LOG.
@@ -18,16 +19,19 @@ setup() {
   cat >"${TEST_DIR}/bin/mise" <<'FAKE_MISE'
 #!/bin/bash
 if [[ $1 == trust && $2 == --show ]]; then
-  while read -r path sum; do
+  for f in "$4"/mise.toml "$4"/package.json; do
+    [[ -f ${f} ]] && ! grep -qF "${f} " "${SHOW_FILE}" && printf '%s -\n' "${f}"
+  done | cat "${SHOW_FILE}" - | while read -r path sum; do
     state=untrusted
-    if [[ ${sum} != - && -f ${path} ]] \
+    [[ ${sum} == ignored ]] && state=ignored
+    if [[ ${sum} != - && ${sum} != ignored && -f ${path} ]] \
       && [[ "$(shasum -a 256 "${path}" | cut -d' ' -f1)" == "${sum}" ]]; then
       state=trusted
     fi
     shown="${path}"
     [[ ${shown} == "${HOME}/"* ]] && shown="~/${shown#"${HOME}/"}"
     printf '%s: %s\n' "${shown}" "${state}"
-  done <"${SHOW_FILE}"
+  done
   # Simulates main's config changing once, right after mise reported on it.
   if [[ -n ${CHANGE_AFTER_SHOW:-} && ! -e ${CHANGE_AFTER_SHOW}.done ]]; then
     cp "${CHANGE_AFTER_SHOW}" "$4/mise.toml"
@@ -168,7 +172,7 @@ hook_input() {
 @test "GIVEN a hook call after a command that creates no worktree EXPECT nothing is trusted" {
   trust_in_main mise.toml
 
-  for c in 'wt switch feature' 'git worktree list' 'wt list' 'wt remove -D feature'; do
+  for c in 'git worktree list' 'wt list' 'wt remove -D feature'; do
     run bash -c 'printf "%s" "$1" | bash "$0" --hook' "${SCRIPT}" "$(hook_input "${c}")"
     [[ "${status}" -eq 0 ]]
   done
@@ -198,4 +202,26 @@ hook_input() {
   [[ "${status}" -eq 0 ]]
   run cat "${TRUST_LOG}"
   [[ "${output}" == "${WORKTREE}/mise.toml" ]]
+}
+
+@test "GIVEN a hook call after wt switch to an existing branch EXPECT its new worktree is trusted" {
+  trust_in_main mise.toml
+
+  run bash -c 'printf "%s" "$1" | bash "$0" --hook' \
+    "${SCRIPT}" "$(hook_input 'wt switch feature --no-cd')"
+
+  [[ "${status}" -eq 0 ]]
+  run cat "${TRUST_LOG}"
+  [[ "${output}" == "${WORKTREE}/mise.toml" ]]
+}
+
+@test "GIVEN a worktree config ignored with mise trust --ignore EXPECT it stays ignored" {
+  trust_in_main mise.toml package.json
+  printf '%s/mise.toml ignored\n' "${WORKTREE}" >>"${SHOW_FILE}"
+
+  run bash "${SCRIPT}" "${MAIN}"
+
+  [[ "${status}" -eq 0 ]]
+  run cat "${TRUST_LOG}"
+  [[ "${output}" == "${WORKTREE}/package.json" ]]
 }

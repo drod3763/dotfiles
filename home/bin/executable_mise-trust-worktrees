@@ -5,13 +5,15 @@
 # between a repo's checkouts, so every new worktree asked for `mise trust` even
 # when its mise.toml was byte-identical to the main checkout's. For each config
 # that `mise trust --show` lists as trusted in the main checkout, this trusts the
-# same path in every linked worktree, but only if the two files are identical.
-# A config that differs (edited on the branch, say) still needs your approval.
+# same path in every linked worktree, but only if the two files are identical
+# and mise reports the worktree's copy as untrusted (not ignored). A config
+# that differs (edited on the branch, say) still needs your approval.
 #
 #   mise-trust-worktrees [DIR]   the repository containing DIR (default: .)
 #   mise-trust-worktrees --hook  Claude Code PostToolUse hook: reads the hook's
 #                                JSON on stdin and acts only after a Bash command
-#                                that created a worktree, in the command's cwd.
+#                                that can create a worktree (`wt switch`, `git
+#                                worktree add`), in the command's cwd.
 #
 # Agents can't run `mise trust` from the sandbox, and shouldn't. Claude Code runs
 # its hooks outside the sandbox, and only content already trusted in the main
@@ -24,8 +26,9 @@ if [[ ${1:-} == --hook ]]; then
   command -v jq >/dev/null 2>&1 || exit 0
   cmd="$(jq -r '.tool_input.command // empty' <<<"${input}")"
   dir="$(jq -r '.cwd // empty' <<<"${input}")"
-  # Only commands that create a worktree: `wt switch -c|--create` or `git worktree add`.
-  create_re='(^|[;&|[:space:]])(wt[[:space:]]([^;&|]*[[:space:]])?switch[[:space:]]([^;&|]*[[:space:]])?(-c|--create)([[:space:]=]|$)|git[[:space:]]([^;&|]*[[:space:]])?worktree[[:space:]]+add([[:space:]]|$))'
+  # Only commands that can create a worktree: `wt switch` (with --create, or to
+  # a branch that has no worktree yet) or `git worktree add`.
+  create_re='(^|[;&|[:space:]])(wt[[:space:]]([^;&|]*[[:space:]])?switch([[:space:]]|$)|git[[:space:]]([^;&|]*[[:space:]])?worktree[[:space:]]+add([[:space:]]|$))'
   [[ ${cmd} =~ ${create_re} ]] || exit 0
   [[ -n ${dir} && -d ${dir} ]] || exit 0
 elif [[ -n ${1:-} ]]; then
@@ -43,20 +46,24 @@ done <<<"${listing}"
 ((${#worktrees[@]} > 1)) || exit 0
 primary="${worktrees[0]}"
 
-# Prints, one per line, the configs in the main checkout that mise reports as
-# trusted, relative to the checkout. Global configs in its parents are left out.
-trusted_in_primary() {
-  local shown line path
-  shown="$(mise trust --show -C "${primary}" 2>/dev/null)" || return 1
+# Prints, one per line, the configs in checkout DIR that mise reports with trust
+# status STATE ("trusted", "untrusted"), relative to DIR. Global configs in its
+# parents are left out.
+configs_in() {
+  local dir="$1" state="$2" shown line path
+  shown="$(mise trust --show -C "${dir}" 2>/dev/null)" || return 1
   while IFS= read -r line; do
-    [[ ${line} == *": trusted" ]] || continue
-    path="${line%: trusted}"
+    [[ ${line} == *": ${state}" ]] || continue
+    path="${line%": ${state}"}"
     # mise shows paths under HOME as ~/...; the tilde is literal text here.
     # shellcheck disable=SC2088
     [[ ${path} == "~/"* ]] && path="${HOME}/${path#"~/"}"
-    [[ ${path} == "${primary}/"* ]] && printf '%s\n' "${path#"${primary}/"}"
+    [[ ${path} == "${dir}/"* ]] && printf '%s\n' "${path#"${dir}/"}"
   done <<<"${shown}"
   return 0
+}
+trusted_in_primary() {
+  configs_in "${primary}" trusted
 }
 
 # shellcheck disable=SC2310 # a failed mise call means there is nothing to trust
@@ -93,7 +100,12 @@ done
 status=0
 for worktree in "${worktrees[@]:1}"; do
   [[ -d ${worktree} ]] || continue
+  # Only configs mise calls untrusted: one you ignored with `mise trust
+  # --ignore`, or anything mise reports some other way, is left alone.
+  # shellcheck disable=SC2310 # a failed mise call means nothing to trust here
+  untrusted="$(configs_in "${worktree}" untrusted)" || continue
   for i in "${!trusted_rels[@]}"; do
+    grep -qxF -- "${trusted_rels[i]}" <<<"${untrusted}" || continue
     file="${worktree}/${trusted_rels[i]}"
     [[ -f ${file} ]] || continue
     sum="$(digest "${file}")"
