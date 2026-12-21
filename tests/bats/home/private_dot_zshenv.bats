@@ -23,31 +23,31 @@ teardown() {
 agent_zsh() {
   env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" "$@" \
     zsh -c 'printf "%s|%s|%s\n" "${GH_TOKEN:-}" "${GIT_CONFIG_COUNT:-}" \
-      "$(git config --get-regexp "^url\..*insteadof$" 2>/dev/null)"'
+      "$(git config --get-regexp "^url\..*insteadof$" 2>/dev/null | head -1)"'
 }
 
 @test "GIVEN Claude Code shell EXPECT agent token and HTTPS rewrite" {
   run agent_zsh AI_AGENT=claude-code_2-1-318_agent
   [ "${status}" -eq 0 ]
-  [ "${output}" = "agent_test_token|3|url.https://github.com/.insteadof git@github.com:" ]
+  [ "${output}" = "agent_test_token|5|url.https://github.com/.insteadof git@github.com:" ]
 }
 
 @test "GIVEN CLAUDECODE only EXPECT agent token" {
   run agent_zsh CLAUDECODE=1
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|3\|* ]]
+  [[ ${output} == agent_test_token\|5\|* ]]
 }
 
 @test "GIVEN Codex shell EXPECT agent token" {
   run agent_zsh CODEX_THREAD_ID=01a28cec-0732-7f21-8c7b-0d2394a2e2f6
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|3\|* ]]
+  [[ ${output} == agent_test_token\|5\|* ]]
 }
 
 @test "GIVEN Pi shell EXPECT agent token" {
   run agent_zsh AGENT=1
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|3\|* ]]
+  [[ ${output} == agent_test_token\|5\|* ]]
 }
 
 @test "GIVEN your own shell EXPECT no token and no rewrite" {
@@ -65,7 +65,7 @@ agent_zsh() {
 @test "GIVEN existing GIT_CONFIG settings EXPECT the rewrite is appended after them" {
   run agent_zsh AGENT=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat
   [ "${status}" -eq 0 ]
-  [[ ${output} == agent_test_token\|4\|* ]]
+  [[ ${output} == agent_test_token\|6\|* ]]
   run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" AGENT=1 GIT_CONFIG_COUNT=1 \
     GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat zsh -c 'git config --get core.pager'
   [ "${output}" = "cat" ]
@@ -75,14 +75,14 @@ agent_zsh() {
   run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" AGENT=1 \
     zsh -c 'zsh -c "printf %s \${GIT_CONFIG_COUNT}"'
   [ "${status}" -eq 0 ]
-  [ "${output}" = "3" ]
+  [ "${output}" = "5" ]
 }
 
 @test "GIVEN an agent shell with no token file EXPECT no token but git settings still applied" {
   rm "${TEST_HOME}/.config/gh-agent/token"
   run agent_zsh AGENT=1
   [ "${status}" -eq 0 ]
-  [ "${output}" = "|3|url.https://github.com/.insteadof git@github.com:" ]
+  [ "${output}" = "|5|url.https://github.com/.insteadof git@github.com:" ]
 }
 
 @test "GIVEN no agent token and inherited personal credentials EXPECT gh and git fail closed" {
@@ -115,5 +115,22 @@ agent_zsh() {
 @test "GIVEN an agent shell that inherits a personal GH_TOKEN EXPECT the agent token and git settings replace it" {
   run agent_zsh AGENT=1 GH_TOKEN=personal_token
   [ "${status}" -eq 0 ]
-  [ "${output}" = "agent_test_token|3|url.https://github.com/.insteadof git@github.com:" ]
+  [ "${output}" = "agent_test_token|5|url.https://github.com/.insteadof git@github.com:" ]
+}
+
+@test "GIVEN GitHub remotes in SSH URL form EXPECT agent shells rewrite them to HTTPS" {
+  run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
+    zsh -c 'for u in git@github.com:o/r.git ssh://git@github.com/o/r.git ssh://github.com/o/r.git; do git ls-remote --get-url "$u"; done'
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "$(printf 'https://github.com/o/r.git\nhttps://github.com/o/r.git\nhttps://github.com/o/r.git')" ]
+}
+
+@test "GIVEN an inherited askpass program EXPECT agent git never gets credentials from it" {
+  rm "${TEST_HOME}/.config/gh-agent/token"
+  printf '#!/bin/sh\necho personal-pass\n' >"${TEST_HOME}/askpass"
+  chmod +x "${TEST_HOME}/askpass"
+  run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
+    GIT_ASKPASS="${TEST_HOME}/askpass" SSH_ASKPASS="${TEST_HOME}/askpass" \
+    zsh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null'
+  [[ ${output} != *personal* ]]
 }
