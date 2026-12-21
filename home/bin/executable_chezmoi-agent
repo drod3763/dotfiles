@@ -24,17 +24,23 @@ tmp_base="${TMPDIR:-/tmp}"
 fake_op="${CHEZMOI_AGENT_FAKE_OP:-${HOME}/.local/libexec/chezmoi-agent/op}"
 
 if [[ $1 == reset ]]; then
-  # Each location is cleared even if the other can't be, as from a sandbox
-  # that can't write the cache; any failure fails the reset.
+  # Removes only run dirs this command made: real directories this user owns,
+  # holding the marker every run writes when it starts. Anything else at these
+  # paths is left alone. Each is tried even if another fails, as from a
+  # sandbox that can't write the cache; any failure fails the reset.
   rc=0
-  rm -rf "${base}" || rc=1
-  # Only run dirs this command made: a real directory this user owns, holding
-  # the marker every run writes when it starts.
-  for d in "${tmp_base%/}"/chezmoi-agent.??????; do
+  runs=("${tmp_base%/}"/chezmoi-agent.??????)
+  if [[ -d ${base} && ! -L ${base} ]]; then
+    runs+=("${base}"/run.??????)
+  fi
+  for d in "${runs[@]}"; do
     if [[ -d ${d} && ! -L ${d} && -O ${d} && -f ${d}/.chezmoi-agent-run ]]; then
       rm -rf "${d}" || rc=1
     fi
   done
+  if [[ -d ${base} && ! -L ${base} ]]; then
+    rmdir "${base}" 2>/dev/null || true
+  fi
   exit "${rc}"
 fi
 

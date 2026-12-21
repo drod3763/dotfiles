@@ -231,7 +231,8 @@ agent_home() {
 }
 
 @test "GIVEN a cache reset can't clear EXPECT reset still removes TMPDIR runs and fails" {
-  mkdir -p "${XDG_CACHE_HOME}/chezmoi-agent/run.keep"
+  mkdir -p "${XDG_CACHE_HOME}/chezmoi-agent/run.Ab12Cd/home"
+  : >"${XDG_CACHE_HOME}/chezmoi-agent/run.Ab12Cd/.chezmoi-agent-run"
   chmod 500 "${XDG_CACHE_HOME}/chezmoi-agent"
   bash "${PLUGIN}" apply 2>/dev/null
   run_dir="$(find "${TMPDIR}" -mindepth 1 -maxdepth 1 -name 'chezmoi-agent.*' -type d | head -1)"
@@ -240,4 +241,24 @@ agent_home() {
   chmod 700 "${XDG_CACHE_HOME}/chezmoi-agent"
   [ "${status}" -ne 0 ]
   [ ! -e "${run_dir}" ]
+}
+
+@test "GIVEN a file where the cache dir goes EXPECT reset leaves it alone" {
+  mkdir -p "${XDG_CACHE_HOME}"
+  printf 'keep\n' >"${XDG_CACHE_HOME}/chezmoi-agent"
+  bash "${PLUGIN}" apply 2>/dev/null
+  run bash "${PLUGIN}" reset
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${XDG_CACHE_HOME}/chezmoi-agent")" = keep ]
+}
+
+@test "GIVEN unmarked entries in the cache dir EXPECT reset keeps them and removes runs" {
+  bash "${PLUGIN}" apply 2>/dev/null
+  mkdir -p "${XDG_CACHE_HOME}/chezmoi-agent/run.backup"
+  printf 'keep\n' >"${XDG_CACHE_HOME}/chezmoi-agent/notes"
+  run bash "${PLUGIN}" reset
+  [ "${status}" -eq 0 ]
+  [ -f "${XDG_CACHE_HOME}/chezmoi-agent/notes" ]
+  [ -d "${XDG_CACHE_HOME}/chezmoi-agent/run.backup" ]
+  [ -z "$(find "${XDG_CACHE_HOME}/chezmoi-agent" -name .chezmoi-agent-run -print -quit)" ]
 }
