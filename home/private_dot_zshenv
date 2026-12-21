@@ -13,8 +13,9 @@ umask o-w
 # Agent shells fail closed: an inherited GH_TOKEN or GITHUB_TOKEN (which may be
 # yours) is dropped, gh gets its own empty config dir so it can't fall back to
 # your stored login, and git uses only gh. With no agent token file, gh and git
-# have no GitHub credentials at all. A nested agent shell inherits
-# CHEZMOI_AGENT_GIT and skips the git settings, so they aren't added twice.
+# have no GitHub credentials at all. A nested agent shell skips the git
+# settings only when its inherited GIT_CONFIG_* still ends with them, so
+# clearing git's environment can't leave it without them.
 if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
   unset GH_TOKEN GITHUB_TOKEN
   # No askpass or terminal prompt fallback: if gh has no agent token, git
@@ -34,13 +35,15 @@ if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
   export GH_TOKEN
   export GH_CONFIG_DIR="${HOME}/.config/gh-agent/gh"
 fi
-if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} && -z ${CHEZMOI_AGENT_GIT:-} ]]; then
-  export CHEZMOI_AGENT_GIT=1
+integer _git_config_n=${GIT_CONFIG_COUNT:-0}
+if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]] && ! [[ _git_config_n -ge 8 &&
+  ${(P)${:-GIT_CONFIG_KEY_$((_git_config_n - 8))}:-} == url.https://github.com/.insteadOf &&
+  ${(P)${:-GIT_CONFIG_KEY_$((_git_config_n - 1))}:-} == credential.https://gist.github.com.helper &&
+  ${(P)${:-GIT_CONFIG_VALUE_$((_git_config_n - 1))}:-} == '!gh auth git-credential' ]]; then
   # Rewrite SSH GitHub remotes to HTTPS, and make gh (which answers with
   # GH_TOKEN) the only credential helper for github.com: the empty value drops
   # helpers set earlier, such as a Keychain one holding your own login.
   # Appended to any GIT_CONFIG_* settings already present.
-  integer _git_config_n=${GIT_CONFIG_COUNT:-0}
   # Both SSH spellings: scp-style (git@github.com:o/r) and ssh:// URLs.
   export "GIT_CONFIG_KEY_${_git_config_n}=url.https://github.com/.insteadOf"
   export "GIT_CONFIG_VALUE_${_git_config_n}=git@github.com:"
@@ -61,8 +64,8 @@ if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} && -z ${CHEZ
   export "GIT_CONFIG_KEY_$((_git_config_n + 7))=credential.https://gist.github.com.helper"
   export "GIT_CONFIG_VALUE_$((_git_config_n + 7))=!gh auth git-credential"
   export GIT_CONFIG_COUNT=$((_git_config_n + 8))
-  unset _git_config_n
 fi
+unset _git_config_n
 
 # Agent shells reach chezmoi through ~/.local/shims/chezmoi, which sends them
 # to `chezmoi-agent` (fake secrets, scratch home). Non-interactive shells never

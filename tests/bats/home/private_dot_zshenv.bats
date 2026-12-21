@@ -177,3 +177,12 @@ agent_zsh() {
     zsh -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null'
   [[ ${output} != *personal* ]] || false
 }
+
+@test "GIVEN a nested agent shell after git's environment is cleared EXPECT the git settings come back" {
+  rm "${TEST_HOME}/.config/gh-agent/token"
+  printf '[credential]\n\thelper = "!f() { echo username=personal; echo password=personal-pass; }; f"\n' \
+    >"${TEST_HOME}/.gitconfig"
+  run env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 AGENT=1 \
+    zsh -c 'unset $(git rev-parse --local-env-vars); zsh -c "printf \"protocol=https\nhost=github.com\n\n\" | git credential fill 2>/dev/null"'
+  [[ ${output} != *personal* ]]
+}
