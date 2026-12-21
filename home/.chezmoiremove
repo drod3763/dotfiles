@@ -19,8 +19,12 @@ Library/LaunchAgents/homebrew.mxcl.herdr-mx.plist
 {{- /* Docker is work-only, and its config names the work AWS account's ECR
 registry. On a Mac where the package catalog leaves Docker out, .chezmoiignore
 stops managing the config, and this removes the copy an earlier apply left
-behind. A machine with Docker installed some other way keeps its own config. */ -}}
+behind: only a config that still uses the ECR credential helper, and only with
+no docker installed some other way. Any other Docker config is left alone. */ -}}
 {{- $packageCatalog := includeTemplate "package_catalog_resolver.tmpl" . | mustFromJson -}}
-{{- if and (eq .chezmoi.os "darwin") (has ".config/docker" ($packageCatalog.inactive_config_paths | default (list))) (not (lookPath "docker")) }}
+{{- $dockerConfig := joinPath .chezmoi.homeDir ".config/docker/config.json" -}}
+{{- if and (eq .chezmoi.os "darwin") (has ".config/docker" ($packageCatalog.inactive_config_paths | default (list))) (not (lookPath "docker")) (stat $dockerConfig) -}}
+{{-   if contains "\"ecr-login\"" (include $dockerConfig) }}
 .config/docker/config.json
+{{-   end -}}
 {{- end }}
