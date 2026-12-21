@@ -14,7 +14,16 @@ setup() {
   export PATH="${MOCK_BIN_DIR}:${PATH}"
 
   RENDERED_SCRIPT="${TEST_TMPDIR}/modify_dot_claude"
-  chezmoi_execute_template <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
+  render_script false
+}
+
+# The GitHub MCP token depends on the profile: personal Macs in account mode get
+# the agent PAT (the fake op's "credential" field, sk-mock), others the MCP PAT
+# (ghp_mock). These tests run in account mode, as on a personal Mac.
+render_script() {
+  local override_file="${TEST_TMPDIR}/override.json"
+  printf '{"personal":%s}\n' "${1}" >"${override_file}"
+  chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override_file}" <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
   chmod +x "${RENDERED_SCRIPT}"
 }
 
@@ -54,5 +63,17 @@ JSON
 
   [[ "${status}" -eq 0 ]]
   run jq -e '.mcpServers.github.headers.Authorization == "Bearer ghp_mock"' "${output_file}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN a personal Mac EXPECT the GitHub MCP server uses the agent PAT" {
+  render_script true
+
+  output_file="${TEST_TMPDIR}/output.json"
+
+  run bash -c 'printf "{}\n" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
+
+  [[ "${status}" -eq 0 ]]
+  run jq -e '.mcpServers.github.headers.Authorization == "Bearer sk-mock"' "${output_file}"
   [[ "${status}" -eq 0 ]]
 }

@@ -1,0 +1,11 @@
+{{- /* The token the GitHub MCP server sends. Agents read the MCP config, so on
+personal Macs in account mode it's the agent PAT agent shells already get as
+GH_TOKEN, and the connector can do no more than gh and git there. Elsewhere
+the Private vault isn't readable, so it stays the dedicated MCP PAT. */ -}}
+{{- if and (eq .chezmoi.os "darwin") .personal (eq .chezmoi.config.onepassword.mode "account") -}}
+{{-   $item := .onepassword.items.agent_github_token -}}
+{{-   includeTemplate "onepassword_field.tmpl" (dict "item" $item.item "vault" (index .onepassword.vaults $item.vault) "field_id" $item.fields.credential) -}}
+{{- else -}}
+{{-   $item := .onepassword.items.github -}}
+{{-   includeTemplate "onepassword_field.tmpl" (dict "item" $item.item "vault" $item.vault "field_id" $item.fields.github_mcp_pat) -}}
+{{- end -}}

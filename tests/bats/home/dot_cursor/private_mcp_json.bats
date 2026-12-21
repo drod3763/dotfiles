@@ -1,0 +1,39 @@
+#!/usr/bin/env bats
+
+bats_require_minimum_version 1.5.0
+
+load "${BATS_TEST_DIRNAME}/../../helpers/chezmoi"
+
+setup() {
+  REPO_ROOT="$(git rev-parse --show-toplevel)"
+  TEMPLATE_PATH="${REPO_ROOT}/home/dot_cursor/private_mcp.json.tmpl"
+  REAL_CHEZMOI_BIN="$(command -v chezmoi)"
+  TEST_TMPDIR="$(mktemp -d)"
+}
+
+teardown() {
+  rm -rf "${TEST_TMPDIR}"
+}
+
+# Renders in account mode, as on a personal Mac. The fake op returns sk-mock
+# for the agent PAT and ghp_mock for the MCP PAT.
+render() {
+  local override_file="${TEST_TMPDIR}/override.json"
+  printf '{"personal":%s}\n' "${1}" >"${override_file}"
+  chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override_file}" <"${TEMPLATE_PATH}"
+}
+
+@test "GIVEN a personal Mac EXPECT Cursor's GitHub MCP server uses the agent PAT" {
+  run --separate-stderr render true
+  [[ "${status}" -eq 0 ]]
+  run jq -e '.mcpServers.github.headers.Authorization == "Bearer sk-mock"' <<<"${output}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN a work machine EXPECT Cursor's GitHub MCP server keeps the MCP PAT" {
+  run --separate-stderr render false
+
+  [[ "${status}" -eq 0 ]]
+  run jq -e '.mcpServers.github.headers.Authorization == "Bearer ghp_mock"' <<<"${output}"
+  [[ "${status}" -eq 0 ]]
+}
