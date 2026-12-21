@@ -40,6 +40,16 @@ run_agent() {
   CHEZMOI_AGENT_REAL_CHEZMOI="${real}" exec "${agent_cmd}" "$@"
 }
 
+refuse() {
+  {
+    echo "chezmoi: '${1:-}' isn't available in agent shells, which have no 1Password access."
+    echo "Use: chezmoi diff|apply|status|cat|verify|execute-template|data (rendered with fake secrets into a scratch home),"
+    echo "or forget|git for source changes. Edit source files directly instead of chezmoi add or chattr, which read"
+    echo "live files and real age keys. Ask the user to run anything else, such as a real apply."
+  } >&2
+  exit 2
+}
+
 case "${1:-}" in
 apply | diff | status | managed | cat | verify | execute-template | data | ignored | source-path | target-path | reset)
   run_agent "$@"
@@ -48,16 +58,15 @@ agent)
   shift
   run_agent "$@"
   ;;
-forget | git | help | version | --version | -h | --help | completion)
+forget | git | help | version | completion)
   exec "${real}" "$@"
   ;;
+--version | -h | --help)
+  # Alone only: a later --help=false would let chezmoi run whatever follows.
+  [[ $# -eq 1 ]] || refuse "$*"
+  exec "${real}" "$1"
+  ;;
 *)
-  {
-    echo "chezmoi: '${1:-}' isn't available in agent shells, which have no 1Password access."
-    echo "Use: chezmoi diff|apply|status|cat|verify|execute-template|data (rendered with fake secrets into a scratch home),"
-    echo "or forget|git for source changes. Edit source files directly instead of chezmoi add or chattr, which read"
-    echo "live files and real age keys. Ask the user to run anything else, such as a real apply."
-  } >&2
-  exit 2
+  refuse "${1:-}"
   ;;
 esac

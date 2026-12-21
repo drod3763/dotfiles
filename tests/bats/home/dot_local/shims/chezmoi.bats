@@ -82,3 +82,19 @@ shim() {
     [[ ${output} != real* ]] || false
   done
 }
+
+@test "GIVEN an agent shell with a help or version flag followed by more arguments EXPECT a refusal" {
+  for flag in --help -h --version; do
+    run shim AGENT=1 "${TEST_DIR}/shims/chezmoi" "${flag}" --help=false execute-template '{{ .chezmoi.os }}'
+    [ "${status}" -eq 2 ]
+    [[ ${output} != real* ]] || false
+  done
+}
+
+@test "GIVEN an agent shell with a bare help or version flag EXPECT the real chezmoi" {
+  for flag in --help -h --version; do
+    run shim AGENT=1 "${TEST_DIR}/shims/chezmoi" "${flag}"
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "real ${flag}" ]
+  done
+}
