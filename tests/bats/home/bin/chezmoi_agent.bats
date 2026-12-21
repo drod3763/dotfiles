@@ -146,3 +146,10 @@ teardown() {
   [ "${status}" -eq 0 ]
   [[ ${output} == *FAKE-* ]] || false
 }
+
+@test "GIVEN execute-template --file EXPECT the named template renders" {
+  printf '{{ "rendered" }}\n' >"${TEST_TMPDIR}/t.tmpl"
+  run bash "${PLUGIN}" execute-template --file "${TEST_TMPDIR}/t.tmpl"
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "rendered" ]
+}

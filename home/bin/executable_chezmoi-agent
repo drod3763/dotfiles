@@ -125,7 +125,7 @@ for arg in "$@"; do
     case "${arg}" in
     --) positional=1 ;;
     --dry-run | --verbose | --force | --keep-going | --tree | --parent-dirs | --reverse | \
-      --nul-path-separator | --no-pager | --help | --recursive | --script-contents | \
+      --nul-path-separator | --no-pager | --file | --help | --recursive | --script-contents | \
       --include=* | --recursive=* | --format=* | --path-style=* | --script-contents=* | \
       --color=* | --left-delimiter=* | --right-delimiter=*) ;;
     -[nvrktP0h] | -[nvrktP0h][nvrktP0h] | -[nvrktP0h][nvrktP0h][nvrktP0h]) ;;
