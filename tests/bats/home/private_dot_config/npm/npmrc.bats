@@ -127,20 +127,38 @@ assert c["telemetry"] is False and s["other"] == "https://other.example/", c'
 
 # pnpm ignores npmrc's globalconfig (checked with pnpm 10.34.10), so on work
 # Macs it gets the feed login from its own global rc, which agents can't read.
-@test "GIVEN a work Mac EXPECT pnpm's rc carries the feed login" {
-  printf '{"personal": false}\n' >"${OVERRIDE}"
-  run --separate-stderr chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${OVERRIDE}" \
-    <"${REPO_ROOT}/home/private_dot_config/pnpm/private_rc.tmpl"
-  [ "${status}" -eq 0 ]
-  [[ ${output} == *':_password='* ]] || false
-  auth="$(render false private_auth.npmrc.tmpl)"
-  [ "${output}" = "${auth}" ]
+# chezmoi manages only the login block there; other pnpm settings stay.
+render_pnpm_rc() {
+  printf '{"personal": %s}\n' "$1" >"${OVERRIDE}"
+  chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${OVERRIDE}" \
+    --with-stdin "$(cat "${REPO_ROOT}/home/private_dot_config/pnpm/modify_private_rc")"
 }
 
-@test "GIVEN a personal Mac EXPECT chezmoi leaves pnpm's rc alone" {
-  printf '{"personal": true}\n' >"${OVERRIDE}"
-  run --separate-stderr chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${OVERRIDE}" \
-    <"${REPO_ROOT}/home/.chezmoiignore"
+@test "GIVEN a work Mac and pnpm settings of your own EXPECT the login is added and they're kept" {
+  run --separate-stderr render_pnpm_rc false <<<'store-dir=/Volumes/store'
   [ "${status}" -eq 0 ]
-  [[ ${output} == *'.config/pnpm/rc'* ]] || false
+  [[ ${output} == *'store-dir=/Volumes/store'* ]] || false
+  [[ ${output} == *':_password='* ]] || false
+}
+
+@test "GIVEN a work Mac and an older login EXPECT exactly one, current login" {
+  old=$'store-dir=/Volumes/store\n; begin auth token\n//old.example/:_password=c3RhbGU=\n; end auth token\n'
+  run --separate-stderr render_pnpm_rc false <<<"${old}"
+  [ "${status}" -eq 0 ]
+  [[ ${output} != *'c3RhbGU='* ]] || false
+  [ "$(grep -c '^; begin auth token' <<<"${output}")" = "1" ]
+}
+
+@test "GIVEN a Mac switched to personal EXPECT the work login is removed and other settings kept" {
+  old=$'store-dir=/Volumes/store\n; begin auth token\n//old.example/:_password=c3RhbGU=\n; end auth token\n'
+  run --separate-stderr render_pnpm_rc true <<<"${old}"
+  [ "${status}" -eq 0 ]
+  [[ ${output} != *'_password'* ]] || false
+  [[ ${output} == *'store-dir=/Volumes/store'* ]] || false
+}
+
+@test "GIVEN a personal Mac without a pnpm rc EXPECT none is written" {
+  run --separate-stderr render_pnpm_rc true </dev/null
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
 }

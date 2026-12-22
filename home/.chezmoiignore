@@ -26,11 +26,6 @@
     {{- $ignore = concat $ignore (get $ignoreData "windows" | default (list)) -}}
 {{- end -}}
 
-{{- /* pnpm's rc only carries the work feed's login. */ -}}
-{{- if .personal }}
-    {{- $ignore = concat $ignore (list ".config/pnpm/rc") -}}
-{{- end }}
-
 {{- range ($ignore | sortAlpha | uniq) -}}
 {{ . }}
 {{ end -}}
