@@ -18,6 +18,10 @@ deny_read = [
   ".kube/",
   # Codex's login.
   ".codex/auth.json",
+  # MCP client configs: on work Macs they embed the GitHub MCP PAT and the
+  # LaunchDarkly token. The apps read them as themselves, outside the sandbox.
+  ".cursor/mcp.json",
+  ".config/claude/.claude.json",
   # Paid license keys.
   ".wallaby/key.lic",
   "Library/Application Support/Hazel/license",

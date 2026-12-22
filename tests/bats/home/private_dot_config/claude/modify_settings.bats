@@ -239,3 +239,11 @@ write_moshi_live() {
   ' "${OUTPUT_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN managed settings EXPECT agents can't read the MCP configs that carry work tokens" {
+  run jq -e '
+    (.sandbox.filesystem.denyRead | index("~/.cursor/mcp.json") != null and index("~/.config/claude/.claude.json") != null)
+    and (.permissions.deny | index("Read(~/.cursor/mcp.json)") != null and index("Read(~/.config/claude/.claude.json)") != null)
+  ' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
