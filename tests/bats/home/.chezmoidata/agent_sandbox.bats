@@ -33,6 +33,7 @@ PY
     .aws/credentials \
     .saml2aws \
     .config/npm/auth.npmrc \
+    .config/pnpm/rc \
     .config/npm/npmrc \
     .config/.bunfig.toml \
     .config/dotnet/.nuget/NuGet/NuGet.Config \

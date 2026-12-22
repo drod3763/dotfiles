@@ -124,3 +124,23 @@ assert c["telemetry"] is False and s["other"] == "https://other.example/", c'
     zsh -c 'source "$1"; printf "%s\n" "${NPM_CONFIG_USERCONFIG}"' _ "${REPO_ROOT}/home/private_dot_zshenv"
   [ "${output}" = "/elsewhere" ]
 }
+
+# pnpm ignores npmrc's globalconfig (checked with pnpm 10.34.10), so on work
+# Macs it gets the feed login from its own global rc, which agents can't read.
+@test "GIVEN a work Mac EXPECT pnpm's rc carries the feed login" {
+  printf '{"personal": false}\n' >"${OVERRIDE}"
+  run --separate-stderr chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${OVERRIDE}" \
+    <"${REPO_ROOT}/home/private_dot_config/pnpm/private_rc.tmpl"
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *':_password='* ]] || false
+  auth="$(render false private_auth.npmrc.tmpl)"
+  [ "${output}" = "${auth}" ]
+}
+
+@test "GIVEN a personal Mac EXPECT chezmoi leaves pnpm's rc alone" {
+  printf '{"personal": true}\n' >"${OVERRIDE}"
+  run --separate-stderr chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${OVERRIDE}" \
+    <"${REPO_ROOT}/home/.chezmoiignore"
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *'.config/pnpm/rc'* ]] || false
+}
