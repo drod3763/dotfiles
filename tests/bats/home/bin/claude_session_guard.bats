@@ -17,11 +17,18 @@ setup() {
   render_guard "${FAKE_HOME}/.local/share/chezmoi"
 }
 
-# Renders the guard for a live source (chezmoi's working tree) at $1, with
-# the fake home as chezmoi's home.
+# Renders the guard as real chezmoi would for a live source whose working tree
+# is $1 and source dir $2 (default $1/home), with the fake home as chezmoi's
+# home. The source dir gets a copy of the templates and data the guard needs.
 render_guard() {
-  HOME="${FAKE_HOME}" chezmoi_execute_template --config "${CONFIG}" --source="${REPO_ROOT}/home" \
-    --working-tree="$1" <"${REPO_ROOT}/home/bin/executable_claude-session-guard.tmpl" >"${GUARD}" || return 1
+  local tree="$1" source_dir="${2:-$1/home}"
+  if [[ ! -d "${source_dir}/.chezmoitemplates" ]]; then
+    mkdir -p "${source_dir}"
+    cp -R "${REPO_ROOT}/home/.chezmoitemplates" "${REPO_ROOT}/home/.chezmoidata" "${source_dir}/"
+  fi
+  HOME="${FAKE_HOME}" CHEZMOI_SOURCE_CHECK=on chezmoi_execute_template --config "${CONFIG}" \
+    --source="${source_dir}" --working-tree="${tree}" \
+    <"${REPO_ROOT}/home/bin/executable_claude-session-guard.tmpl" >"${GUARD}" || return 1
   chmod +x "${GUARD}"
 }
 
@@ -129,4 +136,18 @@ decide() {
     [ "${status}" -ne 0 ] || { echo "rendered with ${link} a symlink"; false; }
     [[ ${stderr} == *symlink* ]] || false
   done
+}
+
+@test "GIVEN the source dir isn't a real folder inside the working tree EXPECT nothing renders" {
+  tree="${FAKE_HOME}/.local/share/chezmoi"
+  # The working tree's home/ linked into a project.
+  rm -rf "${tree}/home"
+  mkdir -p "${FAKE_HOME}/Projects/linked-home"
+  ln -s "${FAKE_HOME}/Projects/linked-home" "${tree}/home"
+  run --separate-stderr render_guard "${tree}"
+  [ "${status}" -ne 0 ] || { echo "rendered with home/ a symlink"; false; }
+  # A source dir configured apart from the working tree.
+  rm -f "${tree}/home"
+  run --separate-stderr render_guard "${tree}" "${FAKE_HOME}/Projects/src/home"
+  [ "${status}" -ne 0 ] || { echo "rendered with the source outside the working tree"; false; }
 }

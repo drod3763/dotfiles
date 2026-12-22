@@ -14,13 +14,21 @@ so it gets the default path instead of failing.
 {{- $home := replace "\\" "/" .chezmoi.homeDir -}}
 {{- $allowed := list (printf "%s/.local/share/chezmoi" $home) (printf "%s/Library/Application Support/chezmoi" $home) (printf "%s/AppData/Local/chezmoi" $home) -}}
 {{- $workingTree := replace "\\" "/" .chezmoi.workingTree -}}
-{{- if index . "chezmoiAgent" -}}
+{{- $sourceDir := replace "\\" "/" .chezmoi.sourceDir -}}
+{{- /* Tests render from a worktree; they switch the check off, which only
+       execute-template (it never writes files) honors. */ -}}
+{{- $skip := and (eq (env "CHEZMOI_SOURCE_CHECK") "off") (has "execute-template" .chezmoi.args) -}}
+{{- if or (index . "chezmoiAgent") $skip -}}
 {{-   first $allowed -}}
-{{- else if has $workingTree $allowed -}}
-{{- /* The path must be real folders all the way down from ~: a symlink could
-         put the source inside a folder agents write. */ -}}
+{{- else if not (has $workingTree $allowed) -}}
+{{-   fail (printf "The chezmoi source is at %s. Agent sandboxes keep it read-only only in one of %s, so move it there (or set sourceDir), then apply again." $workingTree (join ", " $allowed)) -}}
+{{- else if not (or (eq $sourceDir $workingTree) (hasPrefix (printf "%s/" $workingTree) $sourceDir)) -}}
+{{-   fail (printf "The chezmoi source dir %s isn't inside its working tree %s, so agents could edit it where it is. Keep the source inside the working tree, then apply again." $sourceDir $workingTree) -}}
+{{- else -}}
+{{- /* Real folders all the way down from ~ to the source dir: a symlink could
+       put the source inside a folder agents write. */ -}}
 {{-   $path := $home -}}
-{{-   range splitList "/" (trimPrefix (printf "%s/" $home) $workingTree) -}}
+{{-   range splitList "/" (trimPrefix (printf "%s/" $home) $sourceDir) -}}
 {{-     $path = printf "%s/%s" $path . -}}
 {{-     $info := lstat $path -}}
 {{-     if and $info (eq (toString $info.type) "symlink") -}}
@@ -28,6 +36,4 @@ so it gets the default path instead of failing.
 {{-     end -}}
 {{-   end -}}
 {{-   $workingTree -}}
-{{- else -}}
-{{-   fail (printf "The chezmoi source is at %s. Agent sandboxes keep it read-only only in one of %s, so move it there (or set sourceDir), then apply again." $workingTree (join ", " $allowed)) -}}
 {{- end -}}
