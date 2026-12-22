@@ -72,3 +72,17 @@ setup() {
   [ "${status}" -ne 0 ]
   [[ ${stderr} == *"chezmoi init"* ]] || false
 }
+
+@test "GIVEN the private folder or a parent is a symlink EXPECT nothing renders" {
+  for link in .local/state/chezmoi-private .local/state; do
+    home="${BATS_TEST_TMPDIR}/home-${link//\//-}"
+    mkdir -p "${home}/Projects/leak" "$(dirname "${home}/${link}")"
+    ln -s "${home}/Projects/leak" "${home}/${link}"
+    config="${BATS_TEST_TMPDIR}/config.json"
+    HOME="${home}" chezmoi_private_config "${config}"
+    run --separate-stderr env HOME="${home}" bash -c 'source "$1"; chezmoi_execute_template --config "$2" --config-format json --source "$3" "{{ template \"private_tmpdir.sh\" . }}"' \
+      _ "${REPO_ROOT}/tests/bats/helpers/chezmoi.bash" "${config}" "${REPO_ROOT}/home"
+    [ "${status}" -ne 0 ] || { echo "rendered with ${link} a symlink"; false; }
+    [[ ${stderr} == *symlink* ]] || false
+  done
+}
