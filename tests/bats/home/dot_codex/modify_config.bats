@@ -71,3 +71,27 @@ print(value)' "$@"
   run --separate-stderr render <<<'this is = = not toml'
   [ "${status}" -ne 0 ]
 }
+
+@test "GIVEN a read-only legacy sandbox EXPECT the read-only agent-review profile, not workspace access" {
+  run --separate-stderr render <<<'sandbox_mode = "read-only"'
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get default_permissions)" = "agent-review" ]
+}
+
+@test "GIVEN the built-in read-only profile selected EXPECT agent-review" {
+  run --separate-stderr render <<<'default_permissions = ":read-only"'
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get default_permissions)" = "agent-review" ]
+}
+
+@test "GIVEN agent-review already selected EXPECT it stays selected" {
+  run --separate-stderr render <<<'default_permissions = "agent-review"'
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get default_permissions)" = "agent-review" ]
+}
+
+@test "GIVEN a profile of your own selected EXPECT the render fails instead of replacing it" {
+  live=$'default_permissions = "mine"\n\n[permissions.mine]\nextends = ":read-only"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -ne 0 ]
+}

@@ -10,7 +10,8 @@
   of read-only access, for callers that review code and shouldn't write.
 
   A legacy sandbox setting (sandbox_mode or [sandbox_workspace_write]) can't
-  be combined with default_permissions, so both are dropped. Passing
+  be combined with default_permissions, so both are dropped; a read-only one
+  becomes agent-review. Passing
   --sandbox or a per-thread sandbox mode also replaces the profile, deny
   rules included; callers must select a profile by name instead.
 
@@ -31,7 +32,17 @@
 {{- $_ := set $profiles "agent" (dict "extends" ":workspace" "filesystem" $deny) -}}
 {{- $_ := set $profiles "agent-review" (dict "extends" ":read-only" "filesystem" $deny) -}}
 {{- $_ := set $config "permissions" $profiles -}}
-{{- $_ := set $config "default_permissions" "agent" -}}
+{{- /* Never widen access: a read-only setup gets agent-review. A profile
+       of your own can't be migrated safely, so the render stops. */ -}}
+{{- $selected := get $config "default_permissions" | default "" | toString -}}
+{{- $legacy := get $config "sandbox_mode" | default "" | toString -}}
+{{- $default := "agent" -}}
+{{- if or (eq $legacy "read-only") (has $selected (list ":read-only" "agent-review")) -}}
+{{-   $default = "agent-review" -}}
+{{- else if not (has $selected (list "" "agent" ":workspace" ":danger-full-access")) -}}
+{{-   fail (printf "~/.codex/config.toml selects permissions profile %q; add the deny_read paths to it, or select agent or agent-review, then apply again" $selected) -}}
+{{- end -}}
+{{- $_ := set $config "default_permissions" $default -}}
 {{- $_ := unset $config "sandbox_mode" -}}
 {{- $_ := unset $config "sandbox_workspace_write" -}}
 {{- if and .chezmoi.stdin (eq (toToml $config) $before) -}}
