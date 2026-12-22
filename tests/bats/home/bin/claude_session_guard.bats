@@ -119,13 +119,14 @@ decide() {
   [ "${output}" = "allow" ]
 }
 
-@test "GIVEN the live source is a symlink EXPECT every session's tools are refused" {
-  dev="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/Dev"
-  mkdir -p "${dev}/dotfiles/.git"
-  rm -rf "${FAKE_HOME}/.local/share/chezmoi"
-  ln -s "${dev}/dotfiles" "${FAKE_HOME}/.local/share/chezmoi"
-  for dir in "${dev}" "${dev}/dotfiles" "${FAKE_HOME}/Projects/app"; do
-    run decide "${dir}" Bash
-    [ "${output}" = "deny" ]
+@test "GIVEN the standard source path, or a folder above it, is a symlink EXPECT nothing renders" {
+  for link in .local/share/chezmoi .local/share; do
+    target="${FAKE_HOME}/Projects/linked-${link//\//-}"
+    rm -rf "${FAKE_HOME}/.local"
+    mkdir -p "${target}/chezmoi" "$(dirname "${FAKE_HOME}/${link}")"
+    ln -s "${target}" "${FAKE_HOME}/${link}"
+    run --separate-stderr render_guard "${FAKE_HOME}/.local/share/chezmoi"
+    [ "${status}" -ne 0 ] || { echo "rendered with ${link} a symlink"; false; }
+    [[ ${stderr} == *symlink* ]] || false
   done
 }

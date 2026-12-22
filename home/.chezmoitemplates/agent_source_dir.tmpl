@@ -17,6 +17,16 @@ so it gets the default path instead of failing.
 {{- if index . "chezmoiAgent" -}}
 {{-   first $allowed -}}
 {{- else if has $workingTree $allowed -}}
+{{- /* The path must be real folders all the way down from ~: a symlink could
+         put the source inside a folder agents write. */ -}}
+{{-   $path := $home -}}
+{{-   range splitList "/" (trimPrefix (printf "%s/" $home) $workingTree) -}}
+{{-     $path = printf "%s/%s" $path . -}}
+{{-     $info := lstat $path -}}
+{{-     if and $info (eq (toString $info.type) "symlink") -}}
+{{-       fail (printf "%s is a symlink. The chezmoi source and the folders above it must be real folders, so agents can't reach it through one. Replace it with a folder, then apply again." $path) -}}
+{{-     end -}}
+{{-   end -}}
 {{-   $workingTree -}}
 {{- else -}}
 {{-   fail (printf "The chezmoi source is at %s. Agent sandboxes keep it read-only only in one of %s, so move it there (or set sourceDir), then apply again." $workingTree (join ", " $allowed)) -}}
