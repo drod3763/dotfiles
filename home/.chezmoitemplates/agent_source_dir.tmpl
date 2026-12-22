@@ -35,23 +35,38 @@ so it gets the default path instead of failing.
 {{-       fail (printf "%s is a symlink. The chezmoi source and the folders above it must be real folders, so agents can't reach it through one. Replace it with a folder, then apply again." $path) -}}
 {{-     end -}}
 {{-   end -}}
-{{- /* chezmoi runs its hooks outside any sandbox. Any path a hook names must
-       sit inside the working tree and be reached through real folders. */ -}}
+{{- /* chezmoi runs its hooks outside any sandbox, so every full path a hook
+       names (its command, script or arguments) must be out of agents' reach:
+       no "..", nothing in ~ outside the live source, nothing in the temp
+       folders sandboxed commands write. System paths (/bin, /opt/homebrew)
+       are fine. Paths inside the source must be reached through real folders. */ -}}
 {{-   range $event, $hook := .chezmoi.config.hooks -}}
 {{-     range $phase := list "pre" "post" -}}
 {{-       $run := get $hook $phase | default dict -}}
-{{-       range concat (list (get $run "script")) ((get $run "args") | default list) -}}
+{{-       range concat (list (get $run "command") (get $run "script")) ((get $run "args") | default list) -}}
 {{-         $target := replace "\\" "/" (toString .) -}}
-{{-         if and (or (hasPrefix "/" $target) (regexMatch "^[A-Za-z]:/" $target)) (not (hasPrefix (printf "%s/" $workingTree) $target)) -}}
-{{-           fail (printf "The chezmoi %s %s hook runs %s, outside the live source %s, where agents may be able to edit it. Point it inside the source, then apply again." $event $phase $target $workingTree) -}}
-{{-         end -}}
-{{-         if hasPrefix (printf "%s/" $workingTree) $target -}}
-{{-           $path := $workingTree -}}
-{{-           range splitList "/" (trimPrefix (printf "%s/" $workingTree) $target) -}}
-{{-             $path = printf "%s/%s" $path . -}}
-{{-             $info := lstat $path -}}
-{{-             if and $info (eq (toString $info.type) "symlink") -}}
-{{-               fail (printf "%s is a symlink, on the path to a chezmoi hook that runs outside any sandbox. Replace it with a real folder or file, then apply again." $path) -}}
+{{-         if or (hasPrefix "/" $target) (regexMatch "^[A-Za-z]:/" $target) -}}
+{{-           $why := "" -}}
+{{-           if regexMatch "(^|/)\\.\\.(/|$)" $target -}}
+{{-             $why = "it contains .." -}}
+{{-           else if or (eq $target $home) (hasPrefix (printf "%s/" $home) $target) -}}
+{{-             if not (hasPrefix (printf "%s/" $workingTree) $target) -}}
+{{-               $why = printf "it's in ~ outside the live source %s" $workingTree -}}
+{{-             end -}}
+{{-           else if regexMatch "^(/private)?(/tmp|/var/folders)(/|$)" $target -}}
+{{-             $why = "it's in a temp folder agent sandboxes write" -}}
+{{-           end -}}
+{{-           if $why -}}
+{{-             fail (printf "The chezmoi %s %s hook names %s, and %s, so agents may be able to change what it runs. Point it inside the source (or at a system command), then apply again." $event $phase $target $why) -}}
+{{-           end -}}
+{{-           if hasPrefix (printf "%s/" $workingTree) $target -}}
+{{-             $path := $workingTree -}}
+{{-             range splitList "/" (trimPrefix (printf "%s/" $workingTree) $target) -}}
+{{-               $path = printf "%s/%s" $path . -}}
+{{-               $info := lstat $path -}}
+{{-               if and $info (eq (toString $info.type) "symlink") -}}
+{{-                 fail (printf "%s is a symlink, on the path to a chezmoi hook that runs outside any sandbox. Replace it with a real folder or file, then apply again." $path) -}}
+{{-               end -}}
 {{-             end -}}
 {{-           end -}}
 {{-         end -}}

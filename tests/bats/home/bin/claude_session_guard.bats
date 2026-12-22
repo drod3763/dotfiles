@@ -202,3 +202,21 @@ decide() {
   CONFIG="${hook_config}" run --separate-stderr render_guard "${tree}"
   [ "${status}" -ne 0 ] || { echo "rendered with a hook outside the source"; false; }
 }
+
+@test "GIVEN a hook command, or a .. path, reaching an agent-writable folder EXPECT nothing renders" {
+  tree="${FAKE_HOME}/.local/share/chezmoi"
+  mkdir -p "${FAKE_HOME}/Projects/hooks" "${tree}/scripts"
+  printf '#!/bin/sh\n' >"${FAKE_HOME}/Projects/hooks/pre.sh"
+  chmod +x "${FAKE_HOME}/Projects/hooks/pre.sh"
+  hook_config="${BATS_TEST_TMPDIR}/hook-config.toml"
+  for hook in \
+    "command = \"${FAKE_HOME}/Projects/hooks/pre.sh\"" \
+    "command = \"sh\"\nargs = [\"${tree}/scripts/../../../../Projects/hooks/pre.sh\"]"; do
+    printf "[data]\npersonal = true\n[hooks.read-source-state.pre]\n${hook}\n" >"${hook_config}"
+    CONFIG="${hook_config}" run --separate-stderr render_guard "${tree}"
+    [ "${status}" -ne 0 ] || { echo "rendered with: ${hook}"; false; }
+  done
+  # A system command is fine.
+  printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\ncommand = "/usr/bin/true"\n' >"${hook_config}"
+  CONFIG="${hook_config}" render_guard "${tree}"
+}
