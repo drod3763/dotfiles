@@ -35,6 +35,9 @@
        agent profile stays read-only. */ -}}
 {{- range $name, $extends := dict "agent" ":workspace" "agent-review" ":read-only" -}}
 {{-   $live := get $profiles $name | default dict -}}
+{{-   if and (eq $name "agent-review") (contains "\"write\"" (toJson (get $live "filesystem" | default dict))) -}}
+{{-     fail "~/.codex/config.toml: permissions.agent-review grants write access, but it must stay read-only; remove the write rules, then apply again" -}}
+{{-   end -}}
 {{-   $filesystem := deepCopy (get $live "filesystem" | default dict) -}}
 {{-   range $path, $access := $deny -}}
 {{-     $_ := set $filesystem $path $access -}}

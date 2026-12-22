@@ -125,3 +125,12 @@ print(value)' "$@"
   [ "${status}" -eq 0 ]
   [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem "${HOME}/.config/aws")" = "deny" ]
 }
+
+@test "GIVEN a write rule in the read-only review profile EXPECT the render fails instead of activating it" {
+  live=$'default_permissions = ":read-only"\n\n[permissions.agent-review.filesystem]\n"/work" = "write"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -ne 0 ]
+  live=$'[permissions.agent-review.filesystem.":workspace_roots"]\n"." = "write"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -ne 0 ]
+}
