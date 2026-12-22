@@ -111,3 +111,17 @@ print(value)' "$@"
   [ "$(printf '%s' "${output}" | toml_get permissions agent-review filesystem /extra/two)" = "deny" ]
   [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem "${HOME}/.config/aws")" = "deny" ]
 }
+
+@test "GIVEN a read-only subtree in the agent profile EXPECT it stays read-only" {
+  live=$'[permissions.agent]\nextends = ":workspace"\n\n[permissions.agent.filesystem]\n"/work/vendor" = "read"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem /work/vendor)" = "read" ]
+}
+
+@test "GIVEN a managed path the live profile allows EXPECT it's denied anyway" {
+  live=$'[permissions.agent.filesystem]\n"'"${HOME}"$'/.config/aws" = "read"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem "${HOME}/.config/aws")" = "deny" ]
+}
