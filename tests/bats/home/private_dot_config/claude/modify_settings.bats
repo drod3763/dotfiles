@@ -227,10 +227,15 @@ write_moshi_live() {
   [[ "${status}" -eq 0 ]]
 }
 
-@test "GIVEN live settings with an older deny list EXPECT the managed denyRead replaces it" {
+@test "GIVEN read denials added outside the template EXPECT they're kept alongside the managed ones" {
   input_file="${TEST_TMPDIR}/input.json"
-  jq '.sandbox.filesystem.denyRead = ["~/old"]' "${MANAGED_FILE}" >"${input_file}"
+  jq '.sandbox.filesystem.denyRead = ["~/mine", "~/.kube"] | .permissions.deny += ["Read(~/mine/**)"]' \
+    "${MANAGED_FILE}" >"${input_file}"
   run_modify "${input_file}"
-  run jq -e '.sandbox.filesystem.denyRead | index("~/old") == null and index("~/.kube") != null' "${OUTPUT_FILE}"
+  run jq -e '
+    (.sandbox.filesystem.denyRead | index("~/mine") != null and index("~/.config/aws") != null)
+    and (.sandbox.filesystem.denyRead | map(select(. == "~/.kube")) | length == 1)
+    and (.permissions.deny | index("Read(~/mine/**)") != null and index("Read(~/.codex/auth.json)") != null)
+  ' "${OUTPUT_FILE}"
   [[ "${status}" -eq 0 ]]
 }

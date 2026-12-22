@@ -79,6 +79,15 @@ jq -n \
           | .[$event.key] = $base + [$event.value[] as $group | select(any($base[]; . == $group) | not) | $group]
         )
     )
+  # Deny lists only ever grow: entries added outside the template (by hand or
+  # by /permissions) are kept after the managed ones. Dropping a path from the
+  # template therefore leaves it denied until it is removed from the live file.
+  | reduce (["permissions", "deny"], ["sandbox", "filesystem", "denyRead"]) as $p (.;
+      ($l | try getpath($p) catch null) as $extra
+      | if ($extra | type) == "array" then
+          (getpath($p) // []) as $base
+          | setpath($p; $base + [$extra[] | select(. as $e | $base | index([$e]) | not)])
+        else . end)
 ' >"${merged_file}"
 
 if jq -e -n --slurpfile a "${live_file}" --slurpfile b "${merged_file}" '$a[0] == $b[0]' >/dev/null; then
