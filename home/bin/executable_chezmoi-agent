@@ -109,6 +109,8 @@ if os.environ.get("CHEZMOI_AGENT_SOURCE"):
     c["sourceDir"] = os.environ["CHEZMOI_AGENT_SOURCE"]
 c["destDir"] = work + "/home"
 c["cacheDir"] = work + "/cache"
+# The user's scriptTempDir is a private folder agents can't write.
+c["scriptTempDir"] = work + "/scripts"
 c["onepassword"] = {"command": fake_op, "mode": "account", "prompt": False}
 c["hooks"] = {}
 # Templates check this to leave out what fake secrets would break.

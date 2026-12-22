@@ -290,3 +290,11 @@ agent_home() {
   [[ ${output} != *"rendered into"* ]] || false
   [ -z "$(find "${XDG_CACHE_HOME}/chezmoi-agent" "${TMPDIR}" -mindepth 1 -maxdepth 1 -name 'run.*' -o -mindepth 1 -maxdepth 1 -name 'chezmoi-agent.*' 2>/dev/null)" ]
 }
+
+@test "GIVEN a private scriptTempDir in the user config EXPECT chezmoi-agent writes scripts to its own scratch dir" {
+  run bash "${PLUGIN}" apply
+  [ "${status}" -eq 0 ]
+  work="$(dirname "$(agent_home)")"
+  run /usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("scriptTempDir", ""))' "${work}/config.json"
+  [ "${output}" = "${work}/scripts" ]
+}

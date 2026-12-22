@@ -73,6 +73,10 @@ encryption = "age"
 progress = true
 sourceDir = "~/.local/share/chezmoi"
 remove = true
+# chezmoi writes each modify_ and run_ script, secrets included, to a temp file
+# before running it. Keep those out of the shared $TMPDIR agents can read; this
+# folder is in .chezmoidata/agent_sandbox.toml.
+scriptTempDir = {{ joinPath .chezmoi.homeDir ".local/state/chezmoi-private" | quote }}
 [onepassword]
     mode = {{ $onepasswordMode | quote }}
 [age]

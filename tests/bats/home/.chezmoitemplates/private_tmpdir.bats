@@ -52,3 +52,10 @@ setup() {
   run git -C "${REPO_ROOT}" grep -q private_tmpdir -- home/.chezmoiscripts/macOS/run_once_before_90_bootstrap-age-identities.sh.tmpl
   [ "${status}" -ne 0 ]
 }
+
+# chezmoi writes each modify_ and run_ script, secrets included, to a temp file
+# before running it. scriptTempDir keeps those copies out of the shared $TMPDIR.
+@test "GIVEN the chezmoi config EXPECT scripts are written to the private folder" {
+  grep -qx 'scriptTempDir = {{ joinPath .chezmoi.homeDir ".local/state/chezmoi-private" | quote }}' \
+    "${REPO_ROOT}/home/.chezmoi.toml.tmpl"
+}
