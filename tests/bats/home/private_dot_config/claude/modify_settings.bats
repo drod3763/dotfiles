@@ -220,7 +220,9 @@ write_moshi_live() {
 @test "GIVEN managed settings EXPECT reads outside the working dirs are blocked, with the agent allow list" {
   run jq -e --arg home "${HOME}" '
     .permissions.blockReadsOutsideWorkingDirectories == true
-    and .permissions.additionalDirectories == [$home + "/Projects", $home + "/.local/share/chezmoi"]
+    and .permissions.additionalDirectories == [$home + "/Projects"]
+    and (.sandbox.filesystem.allowRead | index("~/.local/share/chezmoi") != null)
+    and (.sandbox.filesystem.allowWrite | index("~/.local/share/chezmoi") == null)
     and (.sandbox.filesystem.allowRead | index("~/.zshenv") != null)
     and (.sandbox.filesystem.allowRead | index("~/.config/gh-agent") != null)
     and .sandbox.filesystem.denyRead == ["~/.cargo/credentials", "~/.cargo/credentials.toml"]
