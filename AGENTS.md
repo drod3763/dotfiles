@@ -68,7 +68,7 @@ chezmoi execute-template < home/private_dot_config/zsh/dot_zshrc.tmpl
 chezmoi execute-template < home/.chezmoiscripts/macOS/run_onchange_before_install-packages.sh.tmpl | mise exec -- shellcheck -s bash -
 
 # Format specific file
-mise exec -- treefmt --config-file home/treefmt.toml home/private_dot_config/zsh/dot_zshrc.tmpl
+mise exec -- treefmt --config-file home/treefmt.toml AGENTS.md
 ```
 
 ### Development Workflow
