@@ -22,7 +22,10 @@ read = [
   ".config/chezmoi/chezmoi-agent.toml",
   # git identity and settings.
   ".gitconfig",
-  ".config/git",
+  # Not the whole folder: .config/git/credentials is git's plaintext store.
+  ".config/git/config",
+  ".config/git/ignore",
+  ".config/git/attributes",
   # Toolchains and their config.
   ".config/mise",
   ".local/state/mise",

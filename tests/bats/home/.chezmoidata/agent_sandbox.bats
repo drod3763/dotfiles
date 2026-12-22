@@ -42,6 +42,8 @@ PY
     .cursor/mcp.json \
     .config/claude/.claude.json \
     .config/gh/hosts.yml \
+    .config/git/credentials \
+    .git-credentials \
     .config/op/config \
     .omp/agent/agent.db \
     .cargo/credentials.toml \
