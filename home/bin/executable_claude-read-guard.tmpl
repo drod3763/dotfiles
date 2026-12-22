@@ -25,6 +25,10 @@ def resolve(path):
 
 
 def under(path, root):
+    # macOS volumes are case-insensitive by default, so ~/.CARGO and ~/.cargo
+    # name the same folder.
+    if sys.platform == "darwin":
+        path, root = path.casefold(), root.casefold()
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 

@@ -225,7 +225,7 @@ write_moshi_live() {
     and (.sandbox.filesystem.allowWrite | index("~/.local/share/chezmoi") == null)
     and (.sandbox.filesystem.allowRead | index("~/.zshenv") != null)
     and (.sandbox.filesystem.allowRead | index("~/.config/gh-agent") != null)
-    and .sandbox.filesystem.denyRead == ["~/", "~/.cargo/credentials", "~/.cargo/credentials.toml"]
+    and .sandbox.filesystem.denyRead == ["~/"]
   ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
@@ -240,7 +240,7 @@ write_moshi_live() {
 
 @test "GIVEN denyRead entries added by hand EXPECT they're kept after the managed ones" {
   live_file="${TEST_TMPDIR}/live.json"
-  jq '.sandbox.filesystem.denyRead = ["~/Projects/private", "~/.cargo/credentials"]' "${MANAGED_FILE}" >"${live_file}"
+  jq '.sandbox.filesystem.denyRead = ["~/Projects/private", "~/"]' "${MANAGED_FILE}" >"${live_file}"
   run_modify "${live_file}"
   run jq -e --slurpfile m "${MANAGED_FILE}" '
     .sandbox.filesystem.denyRead == ($m[0].sandbox.filesystem.denyRead + ["~/Projects/private"])

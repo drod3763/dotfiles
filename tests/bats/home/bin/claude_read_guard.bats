@@ -80,3 +80,23 @@ decide() {
   run decide "${FAKE_HOME}" Read '{"file_path": "/etc/hosts"}'
   [ "${output}" = "allow" ]
 }
+
+@test "GIVEN a session started in ~/.cargo EXPECT its credentials are denied" {
+  run decide "${FAKE_HOME}/.cargo" Read '{"file_path": "credentials.toml"}'
+  [ "${output}" = "deny" ]
+}
+
+@test "GIVEN a search rooted at a folder that holds credentials EXPECT it's denied" {
+  run decide "${FAKE_HOME}" Grep "{\"pattern\": \"token\", \"path\": \"${FAKE_HOME}/.cargo\"}"
+  [ "${output}" = "deny" ]
+}
+
+@test "GIVEN a differently capitalized path EXPECT the same decision as the real spelling" {
+  if [[ $(uname) != Darwin ]]; then
+    skip "case-insensitive filesystems only"
+  fi
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.CARGO/CREDENTIALS.TOML\"}"
+  [ "${output}" = "deny" ]
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.ZSHENV\"}"
+  [ "${output}" = "allow" ]
+}

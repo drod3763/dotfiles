@@ -56,8 +56,8 @@ PY
   [ -z "${output}" ]
 }
 
-@test "GIVEN a secret under a readable dir EXPECT the deny list covers it" {
-  run exposed .cargo/credentials .cargo/credentials.toml
+@test "GIVEN cargo registry tokens EXPECT they stay hidden" {
+  run exposed .cargo/credentials .cargo/credentials.toml .cargo/config.toml
   [ -z "${output}" ]
 }
 

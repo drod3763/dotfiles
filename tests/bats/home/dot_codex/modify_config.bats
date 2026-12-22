@@ -41,7 +41,7 @@ print(value)' "$@"
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~')" = "deny" ]
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/Projects')" = "read" ]
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/.zshenv')" = "read" ]
-    [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/.cargo/credentials.toml')" = "deny" ]
+    [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/.cargo/bin')" = "read" ]
   done
 }
 
