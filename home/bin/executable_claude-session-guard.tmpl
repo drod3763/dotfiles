@@ -16,7 +16,7 @@ import os
 import sys
 
 WORK_DIRS = {{ .agent_sandbox.work_dirs | toJson }}
-SOURCE = {{ .chezmoi.workingTree | toJson }}
+SOURCE = {{ includeTemplate "agent_source_dir.tmpl" . | toJson }}
 # Tools that can't change files. Anything else waits for EnterWorktree.
 SOURCE_TOOLS = {
     "Read", "Grep", "Glob", "LSP", "EnterWorktree", "AskUserQuestion", "TodoWrite",
@@ -70,26 +70,15 @@ def in_linked_worktree(path, top):
     return False
 
 
-# The live source must be a real folder, outside every folder agent sessions
-# can write, and no session may start above it (its working directory would
-# include the source). Anything else, refuse every tool rather than guess.
+# The live source sits in a standard location (agent_source_dir.tmpl checks
+# that when this renders). It must also be a real folder: a symlink there
+# could lead anywhere, so refuse every tool rather than guess.
 source = os.path.normpath(SOURCE)
 if resolve(source) != source:
     deny(
         f"The live chezmoi source {source} resolves to {resolve(source)}. Agents can only "
         "be kept out of it as a real folder, so tools are off until it is one. Then "
         "restart Claude."
-    )
-if any(under(source, os.path.join(home, d)) for d in WORK_DIRS):
-    deny(
-        f"The live chezmoi source {source} is inside a folder every agent session can "
-        "write, so real chezmoi could run what agents put there. Move it out, then "
-        "restart Claude."
-    )
-if under(source, session) and session != source:
-    deny(
-        f"This session started in {session}, which contains the live chezmoi source. "
-        "Start Claude in the source itself, a project, or a worktree instead."
     )
 if under(session, source):
     if in_linked_worktree(session, source) or data.get("tool_name") in SOURCE_TOOLS:

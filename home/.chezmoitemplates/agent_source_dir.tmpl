@@ -1,0 +1,23 @@
+{{- /*
+The live chezmoi source (chezmoi's git working tree), which agents may read
+but never write. Real chezmoi runs its scripts and templates outside any
+sandbox, so it must sit somewhere agent sandboxes don't open for writing and
+that holds no secrets. Only the standard locations qualify: $XDG_DATA_HOME/chezmoi
+with the XDG default (~/.local/share, also chezmoi's own default on every OS),
+the macOS one (~/Library/Application Support) or the Windows one
+(%LOCALAPPDATA%, ~/AppData/Local). Anywhere else, the render stops.
+
+chezmoi-agent renders from a worktree into a scratch home and never applies,
+so it gets the default path instead of failing.
+*/ -}}
+{{- /* chezmoi reports paths with forward slashes, even on Windows. */ -}}
+{{- $home := replace "\\" "/" .chezmoi.homeDir -}}
+{{- $allowed := list (printf "%s/.local/share/chezmoi" $home) (printf "%s/Library/Application Support/chezmoi" $home) (printf "%s/AppData/Local/chezmoi" $home) -}}
+{{- $workingTree := replace "\\" "/" .chezmoi.workingTree -}}
+{{- if index . "chezmoiAgent" -}}
+{{-   first $allowed -}}
+{{- else if has $workingTree $allowed -}}
+{{-   $workingTree -}}
+{{- else -}}
+{{-   fail (printf "The chezmoi source is at %s. Agent sandboxes keep it read-only only in one of %s, so move it there (or set sourceDir), then apply again." $workingTree (join ", " $allowed)) -}}
+{{- end -}}

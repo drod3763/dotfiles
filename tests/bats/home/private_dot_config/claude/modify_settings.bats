@@ -218,7 +218,7 @@ write_moshi_live() {
 }
 
 @test "GIVEN managed settings EXPECT reads outside the working dirs are blocked, with the agent allow list" {
-  run jq -e --arg home "${HOME}" --arg source "${REPO_ROOT}" '
+  run jq -e --arg home "${HOME}" --arg source "${HOME}/.local/share/chezmoi" '
     .permissions.blockReadsOutsideWorkingDirectories == true
     and .permissions.blockWritesOutsideWorkingDirectories == true
     and .permissions.additionalDirectories == [$home + "/Projects"]

@@ -91,7 +91,7 @@
 {{- range concat .agent_sandbox.work_dirs .agent_sandbox.read }}
         {{ printf "~/%s" . | toJson }},
 {{- end }}
-        {{ .chezmoi.workingTree | toJson }}
+        {{ includeTemplate "agent_source_dir.tmpl" . | toJson }}
       ],
       "denyRead": [
 {{- range $i, $path := .agent_sandbox.deny }}

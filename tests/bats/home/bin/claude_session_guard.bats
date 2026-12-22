@@ -13,13 +13,15 @@ setup() {
   GUARD="${BATS_TEST_TMPDIR}/claude-session-guard"
   FAKE_HOME="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/home"
   mkdir -p "${FAKE_HOME}/Projects/app" "${FAKE_HOME}/.local/share/chezmoi" "${FAKE_HOME}/Documents/notes" "${FAKE_HOME}/.config"
+  CONFIG="${HOME}/.config/chezmoi/chezmoi.toml"
   render_guard "${FAKE_HOME}/.local/share/chezmoi"
 }
 
-# Renders the guard for a live source (chezmoi's working tree) at $1.
+# Renders the guard for a live source (chezmoi's working tree) at $1, with
+# the fake home as chezmoi's home.
 render_guard() {
-  chezmoi_execute_template --source="${REPO_ROOT}/home" --working-tree="$1" \
-    <"${REPO_ROOT}/home/bin/executable_claude-session-guard.tmpl" >"${GUARD}"
+  HOME="${FAKE_HOME}" chezmoi_execute_template --config "${CONFIG}" --source="${REPO_ROOT}/home" \
+    --working-tree="$1" <"${REPO_ROOT}/home/bin/executable_claude-session-guard.tmpl" >"${GUARD}" || return 1
   chmod +x "${GUARD}"
 }
 
@@ -96,44 +98,34 @@ decide() {
   [ "${output}" = "allow" ]
 }
 
-# ~/Projects is writable from every project session, so a live source inside
-# it can't be kept read-only. The guard refuses that layout outright.
-@test "GIVEN the live source inside ~/Projects EXPECT every session's tools are refused" {
-  mkdir -p "${FAKE_HOME}/Projects/chezmoi/.git"
-  render_guard "${FAKE_HOME}/Projects/chezmoi"
-  for dir in "${FAKE_HOME}/Projects/chezmoi" "${FAKE_HOME}/Projects/app"; do
-    for tool in Bash Read; do
-      run decide "${dir}" "${tool}"
-      [ "${output}" = "deny" ]
-    done
+# Only the standard source locations render; anywhere else could sit inside a
+# folder agents can write, or hold secrets.
+@test "GIVEN a live source outside the standard locations EXPECT the guard doesn't render" {
+  dev="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/Dev"
+  for tree in "${FAKE_HOME}/Projects/chezmoi" "${dev}/dotfiles" "${FAKE_HOME}/.config/chezmoi"; do
+    mkdir -p "${tree}"
+    run --separate-stderr render_guard "${tree}"
+    [ "${status}" -ne 0 ] || { echo "rendered for ${tree}"; false; }
   done
+}
+
+@test "GIVEN the macOS location for the live source EXPECT it's read-only there" {
+  source_dir="${FAKE_HOME}/Library/Application Support/chezmoi"
+  mkdir -p "${source_dir}/.git"
+  render_guard "${source_dir}"
+  run decide "${source_dir}" Bash
+  [ "${output}" = "deny" ]
+  run decide "${source_dir}" Read
+  [ "${output}" = "allow" ]
 }
 
 @test "GIVEN the live source is a symlink EXPECT every session's tools are refused" {
   dev="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/Dev"
   mkdir -p "${dev}/dotfiles/.git"
-  ln -s "${dev}/dotfiles" "${dev}/link"
-  render_guard "${dev}/link"
-  for dir in "${dev}/link" "${FAKE_HOME}/Projects/app"; do
+  rm -rf "${FAKE_HOME}/.local/share/chezmoi"
+  ln -s "${dev}/dotfiles" "${FAKE_HOME}/.local/share/chezmoi"
+  for dir in "${dev}" "${dev}/dotfiles" "${FAKE_HOME}/Projects/app"; do
     run decide "${dir}" Bash
     [ "${output}" = "deny" ]
   done
-}
-
-@test "GIVEN the live source outside ~ EXPECT it's read-only, and its parent refused" {
-  dev="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/Dev"
-  mkdir -p "${dev}/dotfiles/.git" "${dev}/other"
-  render_guard "${dev}/dotfiles"
-  for tool in Edit Bash; do
-    run decide "${dev}" "${tool}"
-    [ "${output}" = "deny" ]
-    run decide "${dev}/dotfiles" "${tool}"
-    [ "${output}" = "deny" ]
-  done
-  run decide "${dev}/dotfiles" Read
-  [ "${output}" = "allow" ]
-  run decide "${dev}/other" Bash
-  [ "${output}" = "allow" ]
-  run decide "${FAKE_HOME}/Projects/app" Bash
-  [ "${output}" = "allow" ]
 }

@@ -30,7 +30,7 @@ When none of that changes anything, the file is passed through untouched.
 {{- range .agent_sandbox.read -}}
 {{-   $_ := set $filesystem (printf "~/%s" .) "read" -}}
 {{- end -}}
-{{- $_ := set $filesystem .chezmoi.workingTree "read" -}}
+{{- $_ := set $filesystem (includeTemplate "agent_source_dir.tmpl" .) "read" -}}
 {{- range .agent_sandbox.deny -}}
 {{-   $_ := set $filesystem (printf "~/%s" .) "deny" -}}
 {{- end -}}
