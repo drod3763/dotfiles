@@ -45,6 +45,15 @@
 {{-     range $path, $access := $deny -}}
 {{-       $_ := set $filesystem $path $access -}}
 {{-     end -}}
+{{- /* A more specific rule inside a denied folder would win over the
+           folder's deny, so it's denied too. */ -}}
+{{-     range $path, $_access := $filesystem -}}
+{{-       range $denied, $_d := $deny -}}
+{{-         if hasPrefix (printf "%s/" $denied) $path -}}
+{{-           $_ := set $filesystem $path "deny" -}}
+{{-         end -}}
+{{-       end -}}
+{{-     end -}}
 {{-     $profile := deepCopy $live -}}
 {{-     $_ := set $profile "filesystem" $filesystem -}}
 {{-     $_ := set $profiles $name $profile -}}

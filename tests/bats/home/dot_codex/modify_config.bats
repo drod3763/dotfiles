@@ -200,3 +200,11 @@ print(value)' "$@"
   run --separate-stderr env HOME="${home}" bash -c "$(declare -f render chezmoi_execute_template); TEMPLATE=\"\$1\" REPO_ROOT=\"\$2\" render </dev/null" _ "${TEMPLATE}" "${REPO_ROOT}"
   [ "${status}" -ne 0 ]
 }
+
+@test "GIVEN a rule for a file inside a denied folder EXPECT it's denied too" {
+  live=$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"'"${HOME}"$'/.config/aws/credentials" = "read"\n"/work" = "read"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem "${HOME}/.config/aws/credentials")" = "deny" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem /work)" = "read" ]
+}
