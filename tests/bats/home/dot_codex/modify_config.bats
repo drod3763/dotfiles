@@ -104,7 +104,7 @@ print(value)' "$@"
 }
 
 @test "GIVEN extra denials in the managed profiles EXPECT they're kept" {
-  live=$'[permissions.agent.filesystem]\n"/extra/one" = "deny"\n\n[permissions.agent-review.filesystem]\n"/extra/two" = "deny"\n'
+  live=$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"/extra/one" = "deny"\n\n[permissions.agent-review.filesystem]\n"/extra/two" = "deny"\n'
   run --separate-stderr render <<<"${live}"
   [ "${status}" -eq 0 ]
   [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem /extra/one)" = "deny" ]
@@ -120,7 +120,7 @@ print(value)' "$@"
 }
 
 @test "GIVEN a managed path the live profile allows EXPECT it's denied anyway" {
-  live=$'[permissions.agent.filesystem]\n"'"${HOME}"$'/.config/aws" = "read"\n'
+  live=$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"'"${HOME}"$'/.config/aws" = "read"\n'
   run --separate-stderr render <<<"${live}"
   [ "${status}" -eq 0 ]
   [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem "${HOME}/.config/aws")" = "deny" ]
@@ -146,4 +146,18 @@ print(value)' "$@"
   run --separate-stderr render <<<"${live}"
   [ "${status}" -eq 0 ]
   [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem /outside)" = "write" ]
+}
+
+@test "GIVEN a selected agent profile with no parent EXPECT it gets no parent added" {
+  live=$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"/work" = "read"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [[ $(printf '%s' "${output}" | toml_get permissions agent) != *extends* ]] || false
+  [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem /work)" = "read" ]
+}
+
+@test "GIVEN an unselected agent profile with its own parent EXPECT the render fails instead of selecting it" {
+  live=$'[permissions.agent]\nextends = ":danger-full-access"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -ne 0 ]
 }

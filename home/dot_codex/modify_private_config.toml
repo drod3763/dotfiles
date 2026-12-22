@@ -29,26 +29,28 @@
 {{-   $_ := set $deny (joinPath $.chezmoi.homeDir (trimSuffix "/" .)) "deny" -}}
 {{- end -}}
 {{- $profiles := get $config "permissions" | default dict -}}
-{{- /* Rebuild both managed profiles, never loosening a live one: every
-       filesystem entry and other setting added by hand is kept (the managed
-       paths are set to deny on top), and a hand-narrowed read-only
-       agent profile stays read-only. */ -}}
-{{- range $name, $extends := dict "agent" ":workspace" "agent-review" ":read-only" -}}
-{{-   $live := get $profiles $name | default dict -}}
-{{-   if and (eq $name "agent-review") (contains "\"write\"" (toJson (get $live "filesystem" | default dict))) -}}
-{{-     fail "~/.codex/config.toml: permissions.agent-review grants write access, but it must stay read-only; remove the write rules, then apply again" -}}
+{{- $managed := dict "agent" ":workspace" "agent-review" ":read-only" -}}
+{{- /* A profile that doesn't exist yet is created with its managed parent.
+       One that exists is never loosened: its parent and every rule in it are
+       kept, and only the managed paths are set to deny on top. */ -}}
+{{- $existing := dict -}}
+{{- range $name, $extends := $managed -}}
+{{-   if hasKey $profiles $name -}}
+{{-     $live := get $profiles $name | default dict -}}
+{{-     $_ := set $existing $name $live -}}
+{{-     if and (eq $name "agent-review") (contains "\"write\"" (toJson (get $live "filesystem" | default dict))) -}}
+{{-       fail "~/.codex/config.toml: permissions.agent-review grants write access, but it must stay read-only; remove the write rules, then apply again" -}}
+{{-     end -}}
+{{-     $filesystem := deepCopy (get $live "filesystem" | default dict) -}}
+{{-     range $path, $access := $deny -}}
+{{-       $_ := set $filesystem $path $access -}}
+{{-     end -}}
+{{-     $profile := deepCopy $live -}}
+{{-     $_ := set $profile "filesystem" $filesystem -}}
+{{-     $_ := set $profiles $name $profile -}}
+{{-   else -}}
+{{-     $_ := set $profiles $name (dict "extends" $extends "filesystem" (deepCopy $deny)) -}}
 {{-   end -}}
-{{-   $filesystem := deepCopy (get $live "filesystem" | default dict) -}}
-{{-   range $path, $access := $deny -}}
-{{-     $_ := set $filesystem $path $access -}}
-{{-   end -}}
-{{-   if eq (get $live "extends" | default "" | toString) ":read-only" -}}
-{{-     $extends = ":read-only" -}}
-{{-   end -}}
-{{-   $profile := deepCopy $live -}}
-{{-   $_ := set $profile "extends" $extends -}}
-{{-   $_ := set $profile "filesystem" $filesystem -}}
-{{-   $_ := set $profiles $name $profile -}}
 {{- end -}}
 {{- $_ := set $config "permissions" $profiles -}}
 {{- /* Never widen access: a read-only setup gets agent-review. A profile
@@ -61,10 +63,14 @@
 {{- else if not (has $selected (list "" "agent" ":workspace" ":danger-full-access")) -}}
 {{-   fail (printf "~/.codex/config.toml selects permissions profile %q; add the deny_read paths to it, or select agent or agent-review, then apply again" $selected) -}}
 {{- end -}}
-{{- /* Selecting a profile must not switch on write rules it was holding
-       while unused. */ -}}
-{{- if and (ne $selected $default) (contains "\"write\"" (toJson (get (get $profiles $default) "filesystem" | default dict))) -}}
-{{-   fail (printf "~/.codex/config.toml: permissions.%s grants write access and isn't selected yet; remove the write rules or select it yourself, then apply again" $default) -}}
+{{- /* Switching to a profile that already existed would put its unreviewed
+       parent and rules in force, so that only happens when it matches what
+       the template would create (managed parent, no write rules). */ -}}
+{{- if and (ne $selected $default) (hasKey $existing $default) -}}
+{{-   $live := get $existing $default -}}
+{{-   if or (ne (get $live "extends" | default "" | toString) (get $managed $default)) (contains "\"write\"" (toJson (get $live "filesystem" | default dict))) -}}
+{{-     fail (printf "~/.codex/config.toml: permissions.%s already exists with its own parent or write rules and isn't selected; select it yourself or remove it, then apply again" $default) -}}
+{{-   end -}}
 {{- end -}}
 {{- $_ := set $config "default_permissions" $default -}}
 {{- $_ := unset $config "sandbox_mode" -}}
