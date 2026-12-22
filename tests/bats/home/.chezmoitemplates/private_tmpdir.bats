@@ -30,8 +30,18 @@ setup() {
 @test "GIVEN the snippet runs EXPECT a folder only the owner can open, and TMPDIR pointing at it" {
   home="${BATS_TEST_TMPDIR}/home"
   mkdir -p "${home}"
-  run bash -c 'HOME="$1"; source "$2"; printf "%s\n" "${TMPDIR}"; stat -f %Lp "${TMPDIR}"' _ "${home}" "${REPO_ROOT}/home/.chezmoitemplates/private_tmpdir.sh"
+  snippet="${BATS_TEST_TMPDIR}/snippet.sh"
+  chezmoi_execute_template --source "${REPO_ROOT}/home" '{{ template "private_tmpdir.sh" . }}' >"${snippet}" 2>/dev/null
+  run bash -c 'HOME="$1"; source "$2"; printf "%s\n" "${TMPDIR}"; stat -f %Lp "${TMPDIR}"' _ "${home}" "${snippet}"
   [ "${status}" -eq 0 ]
   [ "${lines[0]}" = "${home}/.local/state/chezmoi-private" ]
   [ "${lines[1]}" = "700" ]
+}
+
+@test "GIVEN chezmoi-agent rendering fake secrets EXPECT the snippet is left out" {
+  override="${BATS_TEST_TMPDIR}/override.json"
+  printf '{"chezmoiAgent": true}\n' >"${override}"
+  run --separate-stderr chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override}" '{{ template "private_tmpdir.sh" . }}'
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
 }
