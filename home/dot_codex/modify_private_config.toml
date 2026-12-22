@@ -45,6 +45,15 @@
 {{-     range $path, $access := $deny -}}
 {{-       $_ := set $filesystem $path $access -}}
 {{-     end -}}
+{{- /* A nested table (such as :workspace_roots) or a glob can name a
+           denied path in a form that can't be matched here, so any grant
+           written that way stops the render. Denials are kept. */ -}}
+{{-     range $path, $access := $filesystem -}}
+{{-       $grants := or (and (kindIs "map" $access) (regexMatch `"(read|write)"` (toJson $access))) (and (regexMatch `[*?\[]` $path) (ne (toString $access) "deny")) -}}
+{{-       if $grants -}}
+{{-         fail (printf "~/.codex/config.toml: permissions.%s.filesystem rule %q grants access through a nested table or glob, which could reopen a path agents must not read; make it deny or remove it, then apply again" $name $path) -}}
+{{-       end -}}
+{{-     end -}}
 {{- /* A more specific rule inside a denied folder would win over the
            folder's deny, so it's denied too. */ -}}
 {{-     range $path, $_access := $filesystem -}}

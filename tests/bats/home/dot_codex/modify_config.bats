@@ -208,3 +208,17 @@ print(value)' "$@"
   [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem "${HOME}/.config/aws/credentials")" = "deny" ]
   [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem /work)" = "read" ]
 }
+
+@test "GIVEN a nested or glob rule that grants access EXPECT the render fails, since it could reopen a denied path" {
+  run --separate-stderr render <<<$'default_permissions = "agent"\n\n[permissions.agent.filesystem.":workspace_roots"]\n".config/aws/credentials" = "read"\n'
+  [ "${status}" -ne 0 ]
+  run --separate-stderr render <<<$'[permissions.agent-review]\nextends = ":read-only"\n\n[permissions.agent-review.filesystem.":workspace_roots"]\n"." = "read"\n'
+  [ "${status}" -ne 0 ]
+  run --separate-stderr render <<<$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"/Users/*/.config/**" = "read"\n'
+  [ "${status}" -ne 0 ]
+}
+
+@test "GIVEN nested and glob rules that only deny EXPECT they're kept" {
+  run --separate-stderr render <<<$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"/x/**/*.env" = "deny"\n\n[permissions.agent.filesystem.":workspace_roots"]\n"**/*.env" = "deny"\n'
+  [ "${status}" -eq 0 ]
+}
