@@ -1,0 +1,25 @@
+# Files and folders that agents must not read. Paths are relative to $HOME;
+# a trailing "/" marks a folder. Applied to Claude Code (its Bash sandbox and
+# its Read tool) and to Codex (a deny-read permissions profile).
+#
+# Paths that don't exist on a machine are harmless in both.
+[agent_sandbox]
+deny_read = [
+  # chezmoi's age key decrypts every encrypted file in the repo.
+  ".config/chezmoi/age-identities/identities.txt",
+  # AWS config, static keys, and the SSO and CLI credential caches.
+  ".config/aws/",
+  ".aws/",
+  ".saml2aws",
+  # Private package feed passwords (work Macs).
+  ".config/npm/auth.npmrc",
+  ".config/dotnet/.nuget/NuGet/NuGet.Config",
+  # Cluster credentials.
+  ".kube/",
+  # Codex's login.
+  ".codex/auth.json",
+  # Paid license keys.
+  ".wallaby/key.lic",
+  "Library/Application Support/Hazel/license",
+  "rarreg.key",
+]

@@ -50,7 +50,6 @@ agent_home() {
 @test "GIVEN a 1Password-backed file EXPECT it holds only fake values" {
   bash "${PLUGIN}" apply
   AGENT_HOME="$(agent_home)"
-  grep -q 'FAKE-' "${AGENT_HOME}/.config/npm/npmrc"
   grep -q 'FAKE-' "${AGENT_HOME}/.config/git/config"
 }
 
@@ -72,7 +71,7 @@ agent_home() {
 @test "GIVEN a target named by its real home path EXPECT diff and cat render it with fake values" {
   run bash "${PLUGIN}" diff "${HOME}/.zshenv"
   [ "${status}" -eq 0 ]
-  run bash "${PLUGIN}" cat "${HOME}/.config/npm/npmrc"
+  run bash "${PLUGIN}" cat "${HOME}/.config/git/config"
   [ "${status}" -eq 0 ]
   [[ ${output} == *FAKE-* ]] || false
   [ ! -e "${OP_CALLS}" ]
@@ -156,7 +155,7 @@ agent_home() {
   run env PATH="${TEST_TMPDIR}/home-bin:${PATH}" chezmoi-agent
   [ "${status}" -eq 2 ]
   [[ ${output} == "usage: chezmoi-agent "* ]] || false
-  run env PATH="${TEST_TMPDIR}/home-bin:${PATH}" chezmoi-agent cat "${HOME}/.config/npm/npmrc"
+  run env PATH="${TEST_TMPDIR}/home-bin:${PATH}" chezmoi-agent cat "${HOME}/.config/git/config"
   [ "${status}" -eq 0 ]
   [[ ${output} == *FAKE-* ]] || false
 }

@@ -216,3 +216,21 @@ write_moshi_live() {
     "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN managed settings EXPECT agents can't read the files in agent_sandbox.toml" {
+  run jq -e '
+    (.sandbox.filesystem.denyRead | index("~/.config/aws") != null)
+    and (.sandbox.filesystem.denyRead | index("~/.config/chezmoi/age-identities/identities.txt") != null)
+    and (.permissions.deny | index("Read(~/.config/aws/**)") != null)
+    and (.permissions.deny | index("Read(~/.codex/auth.json)") != null)
+  ' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN live settings with an older deny list EXPECT the managed denyRead replaces it" {
+  input_file="${TEST_TMPDIR}/input.json"
+  jq '.sandbox.filesystem.denyRead = ["~/old"]' "${MANAGED_FILE}" >"${input_file}"
+  run_modify "${input_file}"
+  run jq -e '.sandbox.filesystem.denyRead | index("~/old") == null and index("~/.kube") != null' "${OUTPUT_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
