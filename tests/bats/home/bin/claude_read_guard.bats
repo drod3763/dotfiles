@@ -130,3 +130,19 @@ decide() {
   run decide "${FAKE_HOME}" Grep "{\"pattern\": \"token\", \"path\": \"${projects}\"}"
   [ "${output}" = "deny" ]
 }
+
+@test "GIVEN the Data volume spelling of ~ EXPECT the same decision as the usual one" {
+  if [[ ! -d /System/Volumes/Data ]]; then
+    skip "macOS Data volume only"
+  fi
+  data_home="/System/Volumes/Data$(cd "${FAKE_HOME}" && pwd -P)"
+  [[ -d ${data_home} ]] || skip "no Data volume path to the test home"
+  run decide "${FAKE_HOME}/Projects/app" Read "{\"file_path\": \"${data_home}/.ssh/id_ed25519\"}"
+  [ "${output}" = "deny" ]
+  run decide "${data_home}" Grep '{"pattern": "token"}'
+  [ "${output}" = "deny" ]
+  run decide "${FAKE_HOME}/Projects/app" Grep '{"pattern": "token", "path": "/System/Volumes/Data"}'
+  [ "${output}" = "deny" ]
+  run decide "${FAKE_HOME}/Projects/app" Read "{\"file_path\": \"${data_home}/Projects/app/main.go\"}"
+  [ "${output}" = "allow" ]
+}

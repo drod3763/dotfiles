@@ -43,8 +43,21 @@ if isinstance(transcript, str) and transcript:
     if isinstance(session_id, str) and session_id and "/" not in session_id and session_id not in (".", ".."):
         allow.append(os.path.join(project_dir, session_id))
 
+DATA_VOLUME = "/System/Volumes/Data"
+
+
+def resolve(path):
+    path = os.path.realpath(path)
+    # macOS also reaches every user folder through the Data volume, a firmlink
+    # realpath doesn't collapse: /System/Volumes/Data/Users/you is ~.
+    if sys.platform == "darwin" and under(path, DATA_VOLUME):
+        path = path[len(DATA_VOLUME):] or "/"
+    return path
+
+
+cwd = resolve(cwd)
 target = next((tool_input[k] for k in PATH_KEYS if isinstance(tool_input.get(k), str) and tool_input[k]), cwd)
-target = os.path.realpath(os.path.join(cwd, os.path.expanduser(target)))
+target = resolve(os.path.join(cwd, os.path.expanduser(target)))
 
 # A search rooted at ~ or above it would cover all of ~.
 reaches_home = under(target, home) or under(home, target)
