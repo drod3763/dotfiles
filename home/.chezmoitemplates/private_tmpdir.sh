@@ -4,7 +4,8 @@
          until `chezmoi init`, so refuse to render until it points at the
          private folder. */ -}}
 {{-   $private := joinPath .chezmoi.homeDir ".local/state/chezmoi-private" -}}
-{{-   if ne (toString .chezmoi.config.scriptTempDir) $private -}}
+{{- /* chezmoi stores the setting with forward slashes, even on Windows. */ -}}
+{{-   if ne (replace "\\" "/" (toString .chezmoi.config.scriptTempDir)) (replace "\\" "/" $private) -}}
 {{-     fail (printf "chezmoi writes scripts that hold secrets to scriptTempDir, which must be %s so agents can't read them. Run `chezmoi init`, then apply again." $private) -}}
 {{-   end -}}
 # Secrets copied to temporary files go to a folder agents can't read (see
