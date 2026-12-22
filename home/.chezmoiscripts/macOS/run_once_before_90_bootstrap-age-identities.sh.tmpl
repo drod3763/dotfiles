@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-{{ template "private_tmpdir.sh" . }}
-
 log() {
   printf '%s\n' "[age-bootstrap] $*" >&2
 }

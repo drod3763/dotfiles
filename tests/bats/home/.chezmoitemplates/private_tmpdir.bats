@@ -15,8 +15,7 @@ setup() {
   for f in \
     home/private_dot_config/aws/modify_private_credentials.tmpl \
     home/dot_aws/saml2aws/modify_storageState.json.tmpl \
-    home/private_dot_config/claude/modify_private_dot_claude.json.tmpl \
-    home/.chezmoiscripts/macOS/run_once_before_90_bootstrap-age-identities.sh.tmpl; do
+    home/private_dot_config/claude/modify_private_dot_claude.json.tmpl; do
     run --separate-stderr chezmoi_execute_template --source "${REPO_ROOT}/home" <"${REPO_ROOT}/${f}"
     [ "${status}" -eq 0 ]
     [[ ${output} == *'TMPDIR="${HOME}/.local/state/chezmoi-private"'* ]] || { echo "missing in ${f}"; false; }
@@ -44,4 +43,12 @@ setup() {
   run --separate-stderr chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override}" '{{ template "private_tmpdir.sh" . }}'
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
+}
+
+# The age bootstrap is run_once: editing it reruns it on every existing Mac,
+# where a partial 1Password lookup could replace a complete keyring. It runs
+# on fresh machines only, so it stays as it is.
+@test "GIVEN the run_once age bootstrap EXPECT it's unchanged, so existing Macs don't rerun it" {
+  run git -C "${REPO_ROOT}" grep -q private_tmpdir -- home/.chezmoiscripts/macOS/run_once_before_90_bootstrap-age-identities.sh.tmpl
+  [ "${status}" -ne 0 ]
 }
