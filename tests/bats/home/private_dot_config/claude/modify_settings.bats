@@ -269,10 +269,15 @@ write_moshi_live() {
   [[ "${status}" -eq 0 ]]
 }
 
-@test "GIVEN hooks turned off in the live settings EXPECT they're turned back on, so the read guard runs" {
+@test "GIVEN hooks turned off in the live settings EXPECT the apply stops instead of turning them back on" {
   live_file="${TEST_TMPDIR}/live.json"
   jq '.disableAllHooks = true' "${MANAGED_FILE}" >"${live_file}"
-  run_modify "${live_file}"
-  run jq -e '.disableAllHooks == false' "${OUTPUT_FILE}"
+  run bash -c '"${0}" <"${1}"' "${RENDERED_SCRIPT}" "${live_file}"
+  [[ "${status}" -ne 0 ]]
+  [[ ${output} == *disableAllHooks* ]] || false
+}
+
+@test "GIVEN managed settings EXPECT hooks aren't switched on or off" {
+  run jq -e 'has("disableAllHooks") | not' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }

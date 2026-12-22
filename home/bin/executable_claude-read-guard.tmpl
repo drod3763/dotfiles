@@ -1,17 +1,17 @@
 #!/usr/bin/python3 -I
 # Claude Code PreToolUse hook for its file tools (Read, Grep, Glob, LSP).
 #
-# Claude lets those tools read anywhere in the session's working directory. A
-# session started in ~, or in another folder that isn't on the agent read
-# allow list (.chezmoidata/agent_sandbox.toml), would get all of it. In those
-# sessions this hook holds them to the allow list. Sessions started in a
-# project or another allow-listed folder are left to Claude's own rules.
+# In your home directory, file tools read only ~/Projects, the chezmoi source,
+# and the parts of Claude's own config it reads back (plugins, skills, memory,
+# plans), wherever the session started. Claude's own rules would let them read
+# all of the session's folder, which is all of ~ for a session started there.
+# Paths outside ~ are left to Claude's own rules. Shell commands are limited
+# separately, by the sandbox's allowRead list.
 import json
 import os
 import sys
 
-ALLOW = {{ concat .agent_sandbox.work_dirs .agent_sandbox.read .agent_sandbox.claude_read (list ".config/claude/projects" ".config/claude/plans") | toJson }}
-DENY = {{ .agent_sandbox.deny | toJson }}
+ALLOW = {{ concat .agent_sandbox.work_dirs (list ".local/share/chezmoi") .agent_sandbox.claude_read (list ".config/claude/projects" ".config/claude/plans") | toJson }}
 PATH_KEYS = ("file_path", "path", "filePath")
 
 home = os.path.realpath(os.path.expanduser("~"))
@@ -20,36 +20,24 @@ cwd = data.get("cwd") or os.getcwd()
 tool_input = data.get("tool_input") or {}
 
 
-def resolve(path):
-    return os.path.realpath(os.path.join(cwd, os.path.expanduser(path)))
-
-
 def under(path, root):
-    # macOS volumes are case-insensitive by default, so ~/.CARGO and ~/.cargo
-    # name the same folder.
+    # macOS volumes are case-insensitive by default, so ~/.SSH and ~/.ssh name
+    # the same folder.
     if sys.platform == "darwin":
         path, root = path.casefold(), root.casefold()
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
-# Entries stay where they're declared, never where a symlink there points: an
-# agent that can write one (chezmoi-agent.toml) mustn't be able to aim it at
-# ~/.ssh. Only the path being read is resolved.
+# Entries stay where they're declared, never where a symlink there points.
+# Only the path being read is resolved, so a link can't lead out of them.
 allow = [os.path.normpath(os.path.join(home, p)) for p in ALLOW]
-deny = [os.path.normpath(os.path.join(home, p)) for p in DENY]
-
-
-def allowed(path):
-    return any(under(path, a) for a in allow) and not any(under(path, d) for d in deny)
-
-
-session = resolve(cwd)
-if not (under(session, home) or under(home, session)) or allowed(session):
-    sys.exit(0)
 
 target = next((tool_input[k] for k in PATH_KEYS if isinstance(tool_input.get(k), str) and tool_input[k]), cwd)
-target = resolve(target)
-if not (under(target, home) or under(home, target)) or allowed(target):
+target = os.path.realpath(os.path.join(cwd, os.path.expanduser(target)))
+
+# A search rooted at ~ or above it would cover all of ~.
+reaches_home = under(target, home) or under(home, target)
+if not reaches_home or any(under(target, a) for a in allow):
     sys.exit(0)
 
 json.dump(
@@ -58,9 +46,8 @@ json.dump(
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": (
-                f"{target} is outside the agent read allow list. This session started in "
-                f"{session}, which isn't on the list, so file tools are held to it. "
-                "Start Claude in the project folder instead."
+                f"File tools read only ~/Projects, the chezmoi source and Claude's own files "
+                f"in your home directory; {target} isn't in them. Use a project folder."
             ),
         }
     },

@@ -4,9 +4,8 @@ bats_require_minimum_version 1.5.0
 
 load "../../helpers/chezmoi"
 
-# Claude's file tools may read anywhere in the session's working directory. A
-# session started in ~ (or another folder off the allow list) would have all of
-# it, so the guard holds those sessions to the allow list.
+# In ~, Claude's file tools may read only ~/Projects, the chezmoi source and
+# Claude's own files, wherever the session started.
 
 setup() {
   REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -45,8 +44,8 @@ decide() {
   [ "${output}" = "deny" ]
 }
 
-@test "GIVEN a session started in ~ EXPECT allow-listed files and projects are readable" {
-  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.zshenv\"}"
+@test "GIVEN a session started in ~ EXPECT projects and Claude's own files are readable" {
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.local/share/chezmoi/README.md\"}"
   [ "${output}" = "allow" ]
   run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/Projects/app/main.go\"}"
   [ "${output}" = "allow" ]
@@ -63,11 +62,18 @@ decide() {
   [ "${output}" = "allow" ]
 }
 
-@test "GIVEN a session started in a project EXPECT the guard stays out of the way" {
-  run decide "${FAKE_HOME}/Projects/app" Read "{\"file_path\": \"${FAKE_HOME}/.ssh/id_ed25519\"}"
-  [ "${output}" = "allow" ]
+@test "GIVEN a session started in a project EXPECT its files are readable and secrets aren't" {
   run decide "${FAKE_HOME}/Projects/app" Grep '{"pattern": "x"}'
   [ "${output}" = "allow" ]
+  run decide "${FAKE_HOME}/Projects/app" Read '{"file_path": "main.go"}'
+  [ "${output}" = "allow" ]
+  run decide "${FAKE_HOME}/Projects/app" Read "{\"file_path\": \"${FAKE_HOME}/.ssh/id_ed25519\"}"
+  [ "${output}" = "deny" ]
+}
+
+@test "GIVEN files off the list that shell commands may read EXPECT file tools can't" {
+  run decide "${FAKE_HOME}/Projects/app" Read "{\"file_path\": \"${FAKE_HOME}/.zshenv\"}"
+  [ "${output}" = "deny" ]
 }
 
 @test "GIVEN a symlink from an allowed path into a secret EXPECT it's denied" {
@@ -97,7 +103,7 @@ decide() {
   fi
   run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.CARGO/CREDENTIALS.TOML\"}"
   [ "${output}" = "deny" ]
-  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.ZSHENV\"}"
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/PROJECTS/app/main.go\"}"
   [ "${output}" = "allow" ]
 }
 
