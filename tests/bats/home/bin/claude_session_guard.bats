@@ -263,3 +263,19 @@ decide_write() {
   run decide_write "${app}" Write "${app}/keys/authorized_keys"
   [ "${output}" = "deny" ]
 }
+
+@test "GIVEN a linked worktree inside the source EXPECT file tools write in it, but not back into the source" {
+  source_dir="${FAKE_HOME}/.local/share/chezmoi"
+  worktree="${source_dir}/.claude/worktrees/fix"
+  mkdir -p "${source_dir}/.git" "${worktree}/home" "${FAKE_HOME}/.ssh"
+  printf 'gitdir: %s\n' "${source_dir}/.git/worktrees/fix" >"${worktree}/.git"
+  run decide_write "${worktree}" Edit "${worktree}/home/dot_zshrc"
+  [ "${output}" = "allow" ]
+  run decide_write "${worktree}/home" Write "${worktree}/README.md"
+  [ "${output}" = "allow" ]
+  run decide_write "${worktree}" Edit "${source_dir}/home/dot_zshrc"
+  [ "${output}" = "deny" ]
+  ln -s "${FAKE_HOME}/.ssh" "${worktree}/keys"
+  run decide_write "${worktree}" Write "${worktree}/keys/authorized_keys"
+  [ "${output}" = "deny" ]
+}

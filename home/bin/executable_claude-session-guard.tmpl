@@ -67,13 +67,17 @@ def deny(reason):
     sys.exit(0)
 
 
-def in_linked_worktree(path, top):
+def linked_worktree_root(path, top):
     # A linked worktree's .git is a file pointing at the main repository.
     while under(path, top) and path != top:
         if os.path.isfile(os.path.join(path, ".git")):
-            return True
+            return path
         path = os.path.dirname(path)
-    return False
+    return None
+
+
+def in_linked_worktree(path, top):
+    return linked_worktree_root(path, top) is not None
 
 
 # The live source sits in a standard location (agent_source_dir.tmpl checks
@@ -105,6 +109,11 @@ if data.get("tool_name") in WRITE_TOOLS:
     transcript = data.get("transcript_path")
     if isinstance(transcript, str) and transcript:
         roots.append(os.path.join(os.path.dirname(resolve(transcript)), "memory"))
+    # A session moved into a worktree under the live source may write that
+    # worktree; the resolved target still has to land inside it.
+    worktree = linked_worktree_root(session, os.path.normpath(SOURCE))
+    if worktree:
+        roots.append(worktree)
     if (under(target, home) or under(home, target)) and not any(under(target, r) for r in roots):
         deny(
             f"{target} is in your home folder outside ~/Projects, so agent file tools "
