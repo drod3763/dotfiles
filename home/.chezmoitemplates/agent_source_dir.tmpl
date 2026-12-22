@@ -1,0 +1,82 @@
+{{- /*
+The live chezmoi source (chezmoi's git working tree), which agents may read
+but never write. Real chezmoi runs its scripts and templates outside any
+sandbox, so it must sit somewhere agent sandboxes don't open for writing and
+that holds no secrets. Only the standard locations qualify: $XDG_DATA_HOME/chezmoi
+with the XDG default (~/.local/share, also chezmoi's own default on every OS),
+the macOS one (~/Library/Application Support) or the Windows one
+(%LOCALAPPDATA%, ~/AppData/Local). Anywhere else, the render stops.
+
+chezmoi-agent renders from a worktree into a scratch home and never applies,
+so it gets the default path instead of failing.
+*/ -}}
+{{- /* chezmoi reports paths with forward slashes, even on Windows. */ -}}
+{{- $home := replace "\\" "/" .chezmoi.homeDir -}}
+{{- $allowed := list (printf "%s/.local/share/chezmoi" $home) (printf "%s/Library/Application Support/chezmoi" $home) (printf "%s/AppData/Local/chezmoi" $home) -}}
+{{- $workingTree := replace "\\" "/" .chezmoi.workingTree -}}
+{{- $sourceDir := replace "\\" "/" .chezmoi.sourceDir -}}
+{{- /* Tests render from a worktree; they switch the check off, which only
+       execute-template (it never writes files) honors. */ -}}
+{{- $skip := and (eq (env "CHEZMOI_SOURCE_CHECK") "off") (has "execute-template" .chezmoi.args) -}}
+{{- if or (index . "chezmoiAgent") $skip -}}
+{{-   first $allowed -}}
+{{- else if not (has $workingTree $allowed) -}}
+{{-   fail (printf "The chezmoi source is at %s. Agent sandboxes keep it read-only only in one of %s, so move it there (or set sourceDir), then apply again." $workingTree (join ", " $allowed)) -}}
+{{- else if not (or (eq $sourceDir $workingTree) (hasPrefix (printf "%s/" $workingTree) $sourceDir)) -}}
+{{-   fail (printf "The chezmoi source dir %s isn't inside its working tree %s, so agents could edit it where it is. Keep the source inside the working tree, then apply again." $sourceDir $workingTree) -}}
+{{- else -}}
+{{- /* Real folders all the way down from ~ to the source dir: a symlink could
+       put the source inside a folder agents write. */ -}}
+{{-   $path := $home -}}
+{{-   range splitList "/" (trimPrefix (printf "%s/" $home) $sourceDir) -}}
+{{-     $path = printf "%s/%s" $path . -}}
+{{-     $info := lstat $path -}}
+{{-     if and $info (eq (toString $info.type) "symlink") -}}
+{{-       fail (printf "%s is a symlink. The chezmoi source and the folders above it must be real folders, so agents can't reach it through one. Replace it with a folder, then apply again." $path) -}}
+{{-     end -}}
+{{-   end -}}
+{{- /* chezmoi runs its hooks outside any sandbox, and a hook can run anything,
+       so no hook is checked piecemeal: the only one allowed is the hook
+       .chezmoi.toml.tmpl writes, bash running the source's own pre-read script
+       with the 1Password mode. Any other hook stops the render. The script
+       must be reached through real folders. */ -}}
+{{-   $hookScript := printf "%s/scripts/hooks/read-source-state-pre.sh" $workingTree -}}
+{{-   range $event, $hook := .chezmoi.config.hooks -}}
+{{-     range $phase := list "pre" "post" -}}
+{{-       $run := get $hook $phase | default dict -}}
+{{-       $command := toString (get $run "command") -}}
+{{-       $script := toString (get $run "script") -}}
+{{-       $args := (get $run "args") | default list -}}
+{{-       if or $command $script $args -}}
+{{-         $managed := and (eq $event "read-source-state") (eq $phase "pre") (eq $command "bash") (eq $script "") (eq (len $args) 2) -}}
+{{-         if $managed -}}
+{{-           $managed = and (eq (replace "\\" "/" (toString (index $args 0))) $hookScript) (has (toString (index $args 1)) (list "account" "service")) -}}
+{{-         end -}}
+{{-         if not $managed -}}
+{{-           fail (printf "chezmoi's %s %s hook (%s %s %v) isn't the one this repo manages. Hooks run outside any sandbox, so only bash %s <account|service> is allowed. Remove or change it, then apply again." $event $phase $command $script $args $hookScript) -}}
+{{-         end -}}
+{{-         $path := $workingTree -}}
+{{-         range splitList "/" (trimPrefix (printf "%s/" $workingTree) $hookScript) -}}
+{{-           $path = printf "%s/%s" $path . -}}
+{{-           $info := lstat $path -}}
+{{-           if and $info (eq (toString $info.type) "symlink") -}}
+{{-             fail (printf "%s is a symlink, on the path to a chezmoi hook that runs outside any sandbox. Replace it with a real folder or file, then apply again." $path) -}}
+{{-           end -}}
+{{-         end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{- /* The work folders every session gets (~/Projects) must be real folders
+       too: a symlink there could open ~ or the source to every session. */ -}}
+{{-   range .agent_sandbox.work_dirs -}}
+{{-     $path := $home -}}
+{{-     range splitList "/" . -}}
+{{-       $path = printf "%s/%s" $path . -}}
+{{-       $info := lstat $path -}}
+{{-       if and $info (eq (toString $info.type) "symlink") -}}
+{{-         fail (printf "%s is a symlink. Agent sessions get it as a working folder, so it must be a real folder. Replace it with a folder, then apply again." $path) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $workingTree -}}
+{{- end -}}

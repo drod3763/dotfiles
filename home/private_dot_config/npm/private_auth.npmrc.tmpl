@@ -1,0 +1,4 @@
+{{- /* Work Macs only: the private package feed's credentials (npmrc maps
+       the scopes to the feed). Renders empty, so chezmoi removes the file,
+       elsewhere. Agents can't read it; see .chezmoidata/agent_sandbox.toml. */ -}}
+{{- template "npm_feed_auth.tmpl" . -}}

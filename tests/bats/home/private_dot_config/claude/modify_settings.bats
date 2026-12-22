@@ -216,3 +216,61 @@ write_moshi_live() {
     "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN managed settings EXPECT reads outside the working dirs are blocked, with the agent allow list" {
+  run jq -e --arg home "${HOME}" --arg source "${HOME}/.local/share/chezmoi" '
+    .permissions.blockReadsOutsideWorkingDirectories == true
+    # The write block would remove EnterWorktree; the session guard limits
+    # file-tool writes instead.
+    and (.permissions | has("blockWritesOutsideWorkingDirectories") | not)
+    and .permissions.additionalDirectories == [$home + "/Projects"]
+    and (.sandbox.filesystem.allowRead | index($source) != null)
+    and (.sandbox.filesystem.allowWrite | index($source) == null)
+    and (.sandbox.filesystem.allowRead | index("~/.zshenv") != null)
+    and (.sandbox.filesystem.allowRead | index("~/.config/gh-agent") != null)
+    and .sandbox.filesystem.denyRead == []
+  ' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN a live allowRead entry the template doesn't list EXPECT it's replaced by the managed list" {
+  live_file="${TEST_TMPDIR}/live.json"
+  jq '.sandbox.filesystem.allowRead = ["~/.ssh"]' "${MANAGED_FILE}" >"${live_file}"
+  run_modify "${live_file}"
+  run jq -e '.sandbox.filesystem.allowRead | index("~/.ssh") == null' "${OUTPUT_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN denyRead entries added by hand EXPECT they're kept after the managed ones" {
+  live_file="${TEST_TMPDIR}/live.json"
+  jq '.sandbox.filesystem.denyRead = ["~/Projects/private"]' "${MANAGED_FILE}" >"${live_file}"
+  run_modify "${live_file}"
+  run jq -e --slurpfile m "${MANAGED_FILE}" '
+    .sandbox.filesystem.denyRead == ($m[0].sandbox.filesystem.denyRead + ["~/Projects/private"])
+  ' "${OUTPUT_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
+
+@test "GIVEN managed settings EXPECT every tool goes through the session guard" {
+  # Exit 2 blocks the call, so a missing or broken guard refuses tools instead
+  # of letting them through.
+  # Quoted, so a home path with spaces still names one program.
+  run jq -e --arg cmd "\"${HOME}/bin/claude-session-guard\" || exit 2" '
+    any(.hooks.PreToolUse[]; .matcher == "*" and any(.hooks[]; .command == $cmd))
+  ' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN hooks turned off in the live settings EXPECT the apply stops instead of turning them back on" {
+  live_file="${TEST_TMPDIR}/live.json"
+  jq '.disableAllHooks = true' "${MANAGED_FILE}" >"${live_file}"
+  run bash -c '"${0}" <"${1}"' "${RENDERED_SCRIPT}" "${live_file}"
+  [[ "${status}" -ne 0 ]]
+  [[ ${output} == *disableAllHooks* ]] || false
+}
+
+@test "GIVEN managed settings EXPECT hooks aren't switched on or off" {
+  run jq -e 'has("disableAllHooks") | not' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}

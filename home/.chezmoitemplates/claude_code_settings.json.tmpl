@@ -10,6 +10,13 @@
   "includeCoAuthoredBy": false,
   "permissions": {
     "defaultMode": "plan",
+    "blockReadsOutsideWorkingDirectories": true,
+    "additionalDirectories": [
+{{- range $i, $dir := .agent_sandbox.work_dirs }}
+      {{- if $i }},{{ end }}
+      {{ joinPath $.chezmoi.homeDir $dir | toJson }}
+{{- end }}
+    ],
     "allow": [],
     "deny": [
       "mcp__azure-devops__repo_create_branch",
@@ -79,6 +86,18 @@
       ]
     },
     "filesystem": {
+      "allowRead": [
+{{- range concat .agent_sandbox.work_dirs .agent_sandbox.read }}
+        {{ printf "~/%s" . | toJson }},
+{{- end }}
+        {{ includeTemplate "agent_source_dir.tmpl" . | toJson }}
+      ],
+      "denyRead": [
+{{- range $i, $path := .agent_sandbox.deny }}
+        {{- if $i }},{{ end }}
+        {{ printf "~/%s" $path | toJson }}
+{{- end }}
+      ],
       "allowWrite": [
         "~/.config/chezmoi/chezmoi-agent.toml",
         "~/Projects"
@@ -98,6 +117,17 @@
       {
         "matcher": "",
         "hooks": []
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": {{ printf "%s || exit 2" (joinPath .chezmoi.homeDir "bin/claude-session-guard" | quote) | toJson }}
+          }
+        ]
       }
     ],
     "PostToolUse": [

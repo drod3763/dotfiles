@@ -1,0 +1,73 @@
+# What Claude Code agents can read in your home directory (Codex: #127).
+# Their sandboxes hide all of ~ and re-open only the paths below, so a secret
+# file nobody thought to list stays hidden. Paths are relative to ~.
+
+[agent_sandbox]
+# Where agents work: readable everywhere, writable where each tool allows.
+work_dirs = ["Projects"]
+
+# Read-only paths agent shells and toolchains need. The templates add the live
+# chezmoi source (chezmoi's working tree, wherever its config puts it) too:
+# real chezmoi runs its hooks outside any sandbox, so agents only read it and
+# edit through worktrees under ~/Projects.
+read = [
+  # zsh reads this first in every shell. It holds the agent-shell setup
+  # (GitHub agent token, git rewrites, the chezmoi shim on PATH).
+  ".zshenv",
+  # macOS login shells reorder PATH after .zshenv; this puts the chezmoi shim
+  # back first.
+  ".config/zsh/.zprofile",
+  # The agent's own GitHub token and gh config.
+  ".config/gh-agent",
+  # The chezmoi shim and chezmoi-agent, plus the config they copy settings from.
+  ".local/shims",
+  ".local/bin",
+  ".local/libexec",
+  "bin",
+  ".config/chezmoi/chezmoi.toml",
+  ".config/chezmoi/chezmoi-agent.toml",
+  # git identity and settings.
+  ".gitconfig",
+  # Not the whole folder: .config/git/credentials is git's plaintext store.
+  ".config/git/config",
+  ".config/git/ignore",
+  ".config/git/attributes",
+  # Toolchains and their config.
+  ".config/mise",
+  ".local/state/mise",
+  "Library/Application Support/mise",
+  "Library/Logs/mise",
+  # Not all of ~/.cargo: its credentials files and config.toml can hold
+  # registry tokens.
+  ".cargo/bin",
+  ".cargo/env",
+  ".cargo/registry",
+  ".cargo/git",
+  ".rustup",
+  "Library/Application Support/go",
+  ".bun",
+  ".agents",
+  ".config/npm/agent.npmrc",
+  ".config/worktrunk",
+  ".config/ripgrep",
+  ".config/bat",
+  ".config/delta",
+  ".config/shellcheckrc",
+  ".config/curlrc",
+  # Build and package caches.
+  "Library/Caches/mise",
+  "Library/Caches/go-build",
+  "Library/Caches/Homebrew",
+  "Library/Caches/bun",
+  "Library/Caches/npm",
+  "Library/Caches/node-gyp",
+  "Library/Caches/pip",
+  "Library/Caches/uv",
+  "Library/Caches/python",
+  "Library/Caches/treefmt",
+  "Library/Caches/zizmor",
+]
+
+# Secrets inside the read paths above, which stay hidden. Keep this empty
+# where possible: open narrower paths instead, so no secret sits under one.
+deny = []

@@ -24,7 +24,8 @@ setup() {
 render_script() {
   local override_file="${TEST_TMPDIR}/override.json"
   printf '{"personal":%s}\n' "${1}" >"${override_file}"
-  chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override_file}" <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
+  chezmoi_private_config "${TEST_TMPDIR}/config.json"
+  chezmoi_execute_template --config "${TEST_TMPDIR}/config.json" --config-format json --source "${REPO_ROOT}/home" --override-data-file "${override_file}" <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
   chmod +x "${RENDERED_SCRIPT}"
 }
 
@@ -46,7 +47,7 @@ teardown() {
 }
 JSON
 
-  run bash -c '"${0}" <"${1}" >"${2}"' "${RENDERED_SCRIPT}" "${input_file}" "${output_file}"
+  run env HOME="${TEST_TMPDIR}" bash -c '"${0}" <"${1}" >"${2}"' "${RENDERED_SCRIPT}" "${input_file}" "${output_file}"
 
   [[ "${status}" -eq 0 ]]
   run jq -e '.keep == true' "${output_file}"
@@ -60,7 +61,7 @@ JSON
 @test "GIVEN invalid claude state EXPECT script creates json object with mcpServers" {
   output_file="${TEST_TMPDIR}/output.json"
 
-  run bash -c 'printf "%s\n" "not-json" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
+  run env HOME="${TEST_TMPDIR}" bash -c 'printf "%s\n" "not-json" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
 
   [[ "${status}" -eq 0 ]]
   run jq -e '.mcpServers.github.headers.Authorization == "Bearer ghp_mock"' "${output_file}"
@@ -72,7 +73,7 @@ JSON
 
   output_file="${TEST_TMPDIR}/output.json"
 
-  run bash -c 'printf "{}\n" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
+  run env HOME="${TEST_TMPDIR}" bash -c 'printf "{}\n" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
 
   [[ "${status}" -eq 0 ]]
   run jq -e --arg helper "${HOME}/bin/gh-agent-mcp-headers" \
@@ -91,7 +92,7 @@ JSON
 # can't read the agent PAT. It must not fall back to the broader MCP PAT.
 @test "GIVEN a personal Mac in service-account mode EXPECT no MCP PAT is rendered" {
   config="${TEST_TMPDIR}/chezmoi.toml"
-  printf '[onepassword]\nmode = "service"\n[data]\npersonal = true\n' >"${config}"
+  printf 'scriptTempDir = "%s/.local/state/chezmoi-private"\n[onepassword]\nmode = "service"\n[data]\npersonal = true\n' "${HOME}" >"${config}"
 
   OP_SERVICE_ACCOUNT_TOKEN=mock chezmoi_execute_template --config "${config}" \
     --source "${REPO_ROOT}/home" <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"

@@ -1,0 +1,20 @@
+{{- /* Work Macs only: the private package feed's login, rendered into
+       auth.npmrc. npm loads it through npmrc's globalconfig line and pnpm
+       through NPM_CONFIG_GLOBALCONFIG (it ignores the line). Agents can't read
+       it; see .chezmoidata/agent_sandbox.toml. */ -}}
+{{- if not .personal -}}
+{{- $packaging := .onepassword.items.packaging_token -}}
+{{- $workDomain := .onepassword.items.work_domain -}}
+{{- $registryURL := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.npm_registry_url) -}}
+{{- $username := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.username) -}}
+{{- $password := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.credential) -}}
+{{- $email := includeTemplate "onepassword_field.tmpl" (dict "item" $workDomain.item "vault" $workDomain.vault "field_id" $workDomain.fields.username) -}}
+; begin auth token
+{{ $registryURL -}}registry/:username={{- $username }}
+{{ $registryURL -}}registry/:_password={{- b64enc $password }}
+{{ $registryURL -}}registry/:email={{- $email }}
+{{ $registryURL -}}:username={{- $username }}
+{{ $registryURL -}}:_password={{- b64enc $password }}
+{{ $registryURL -}}:email={{- $email }}
+; end auth token
+{{ end -}}

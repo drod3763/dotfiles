@@ -1,0 +1,31 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  bun's user config. On work Macs only the private feed's scopes (with its
+  login) are managed here: bun doesn't follow npm's globalconfig, so it can't
+  use npm/auth.npmrc, and these scopes win over npmrc's. Every other setting
+  in the live file is kept, and elsewhere the file is left as it is.
+
+  Rendered in memory as a modify-template, so no script holding the login is
+  written to disk. Agents can't read the file (.chezmoidata/agent_sandbox.toml),
+  and bun skips it when it can't.
+*/ -}}
+{{- if .personal -}}
+{{-   .chezmoi.stdin -}}
+{{- else -}}
+{{-   $config := dict -}}
+{{-   if .chezmoi.stdin -}}
+{{-     $config = fromToml .chezmoi.stdin -}}
+{{-   end -}}
+{{-   $packaging := .onepassword.items.packaging_token -}}
+{{-   $registryURL := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.npm_registry_url) -}}
+{{-   $username := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.username) -}}
+{{-   $password := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.credential) -}}
+{{-   $feed := dict "url" (printf "https:%sregistry/" $registryURL) "username" $username "password" $password -}}
+{{-   $install := get $config "install" | default dict -}}
+{{-   $scopes := get $install "scopes" | default dict -}}
+{{-   $_ := set $scopes $username $feed -}}
+{{-   $_ := set $scopes "mbx" $feed -}}
+{{-   $_ := set $install "scopes" $scopes -}}
+{{-   $_ := set $config "install" $install -}}
+{{-   toToml $config -}}
+{{- end -}}

@@ -45,6 +45,12 @@ if ! jq -e -s 'length == 1 and (.[0] | type == "object")' "${live_file}" >/dev/n
   printf '%s\n' "claude settings.json: existing file is not a JSON object; fix or delete it, then re-apply." >&2
   exit 1
 fi
+# The session guard is a hook. With hooks off it never runs, and turning them back on
+# here would also wake every hook you turned off, so stop and let you decide.
+if jq -e '.disableAllHooks == true' "${live_file}" >/dev/null; then
+  printf '%s\n' "claude settings.json: disableAllHooks is true, so the agent session guard hook can't run. Review your hooks, set it to false (or remove it), then apply again." >&2
+  exit 1
+fi
 # An array index names whatever sits there now, so a retired index would delete a new entry on every apply.
 if ! jq -e 'all(.keys[]; type == "array" and length > 0 and all(.[]; type == "string"))' "${retired_file}" >/dev/null; then
   printf '%s\n' "claude settings.json: retired_settings.keys entries must be non-empty lists of object keys (no array indexes); leaving the existing file unchanged." >&2
@@ -72,6 +78,14 @@ jq -n \
             else . end)
         else . end) as $l
   | ($l * $m)
+  # Read exclusions only narrow access, so ones added by hand are kept after the managed ones.
+  | if ($m.sandbox.filesystem.denyRead | type) == "array" then
+      .sandbox.filesystem.denyRead = (
+        $m.sandbox.filesystem.denyRead as $base
+        | $base + [($l.sandbox.filesystem.denyRead // [] | if type == "array" then .[] else empty end)
+                   | select(type == "string") | select(. as $e | $base | index([$e]) | not)]
+        | reduce .[] as $e ([]; if index([$e]) then . else . + [$e] end))
+    else . end
   | .hooks = (
       reduce (($l.hooks // {}) | to_entries[] | select(.value | type == "array")) as $event
         (($m.hooks // {});
