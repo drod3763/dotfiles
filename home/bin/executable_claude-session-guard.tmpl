@@ -6,11 +6,22 @@
 # chezmoi source, that would put your secrets in reach, so this hook refuses
 # every tool call there. Sessions in a project, its worktrees, or anywhere
 # outside ~ run normally, limited by Claude's own working-directory blocks.
+#
+# The live chezmoi source is special: real chezmoi runs its scripts and
+# templates outside any sandbox, so a session there gets read-only tools and
+# EnterWorktree, which moves it into a worktree where everything works. You
+# can still start (and resume) sessions in the source.
 import json
 import os
 import sys
 
-WORK_DIRS = {{ concat .agent_sandbox.work_dirs (list ".local/share/chezmoi") | toJson }}
+WORK_DIRS = {{ .agent_sandbox.work_dirs | toJson }}
+SOURCE_DIR = ".local/share/chezmoi"
+# Tools that can't change files. Anything else waits for EnterWorktree.
+SOURCE_TOOLS = {
+    "Read", "Grep", "Glob", "LSP", "EnterWorktree", "AskUserQuestion", "TodoWrite",
+    "ToolSearch", "WebFetch", "WebSearch", "Skill", "Agent", "Task",
+}
 DATA_VOLUME = "/System/Volumes/Data"
 
 
@@ -35,21 +46,46 @@ home = resolve(os.path.expanduser("~"))
 data = json.load(sys.stdin)
 session = resolve(data.get("cwd") or os.getcwd())
 
+
+def deny(reason):
+    json.dump(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        },
+        sys.stdout,
+    )
+    sys.exit(0)
+
+
+def in_linked_worktree(path, top):
+    # A linked worktree's .git is a file pointing at the main repository.
+    while under(path, top) and path != top:
+        if os.path.isfile(os.path.join(path, ".git")):
+            return True
+        path = os.path.dirname(path)
+    return False
+
+
 reaches_home = under(session, home) or under(home, session)
 if not reaches_home or any(under(session, os.path.join(home, d)) for d in WORK_DIRS):
     sys.exit(0)
 
-json.dump(
-    {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": (
-                f"This session started in {session}, which would open your home folder to "
-                "agent tools. Tools run only in sessions started in ~/Projects (or a project "
-                "or worktree in it), the chezmoi source, or outside ~. Restart Claude there."
-            ),
-        }
-    },
-    sys.stdout,
+source = os.path.join(home, SOURCE_DIR)
+if under(session, source):
+    if in_linked_worktree(session, source) or data.get("tool_name") in SOURCE_TOOLS:
+        sys.exit(0)
+    deny(
+        "This session is in the live chezmoi source, which real chezmoi runs outside any "
+        "sandbox, so agents only read it here. Use EnterWorktree to move into a worktree, "
+        "then run this there."
+    )
+
+deny(
+    f"This session started in {session}, which would open your home folder to agent "
+    "tools. Tools run only in sessions started in ~/Projects (or a project or worktree "
+    "in it), the chezmoi source, or outside ~. Restart Claude there."
 )

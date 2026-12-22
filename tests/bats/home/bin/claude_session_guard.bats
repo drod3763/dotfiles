@@ -18,9 +18,9 @@ setup() {
   chmod +x "${GUARD}"
 }
 
-# Prints "deny" or "allow" for a tool call made from a session in $1.
+# Prints "deny" or "allow" for a call to tool $2 (default Bash) from a session in $1.
 decide() {
-  jq -n --arg cwd "$1" '{cwd: $cwd, tool_name: "Read", tool_input: {file_path: "x"}, hook_event_name: "PreToolUse"}' \
+  jq -n --arg cwd "$1" --arg tool "${2:-Bash}" '{cwd: $cwd, tool_name: $tool, tool_input: {}, hook_event_name: "PreToolUse"}' \
     | HOME="${FAKE_HOME}" "${GUARD}" >"${BATS_TEST_TMPDIR}/decision.json" || return 1
   # No output means the hook doesn't object.
   if [[ -s "${BATS_TEST_TMPDIR}/decision.json" ]]; then
@@ -30,8 +30,8 @@ decide() {
   fi
 }
 
-@test "GIVEN a session in a project, ~/Projects or the chezmoi source EXPECT tools run" {
-  for dir in "${FAKE_HOME}/Projects/app" "${FAKE_HOME}/Projects" "${FAKE_HOME}/.local/share/chezmoi"; do
+@test "GIVEN a session in a project or ~/Projects EXPECT tools run" {
+  for dir in "${FAKE_HOME}/Projects/app" "${FAKE_HOME}/Projects"; do
     run decide "${dir}"
     [ "${output}" = "allow" ]
   done
@@ -64,4 +64,29 @@ decide() {
   [ "${output}" = "allow" ]
   run decide "/System/Volumes/Data${FAKE_HOME}"
   [ "${output}" = "deny" ]
+}
+
+# Real chezmoi runs the live source's scripts and templates outside any
+# sandbox, so agents may read it but only change it through a worktree.
+@test "GIVEN a session in the live chezmoi source EXPECT read-only tools and EnterWorktree only" {
+  source_dir="${FAKE_HOME}/.local/share/chezmoi"
+  mkdir -p "${source_dir}/.git" "${source_dir}/home"
+  for tool in Read Grep Glob EnterWorktree AskUserQuestion; do
+    run decide "${source_dir}" "${tool}"
+    [ "${output}" = "allow" ]
+  done
+  for tool in Bash Edit Write NotebookEdit mcp__fs__write_file; do
+    run decide "${source_dir}" "${tool}"
+    [ "${output}" = "deny" ]
+    run decide "${source_dir}/home" "${tool}"
+    [ "${output}" = "deny" ]
+  done
+}
+
+@test "GIVEN a worktree inside the chezmoi source EXPECT tools run" {
+  worktree="${FAKE_HOME}/.local/share/chezmoi/.claude/worktrees/fix"
+  mkdir -p "${FAKE_HOME}/.local/share/chezmoi/.git" "${worktree}/home"
+  printf 'gitdir: %s\n' "${FAKE_HOME}/.local/share/chezmoi/.git/worktrees/fix" >"${worktree}/.git"
+  run decide "${worktree}/home" Bash
+  [ "${output}" = "allow" ]
 }
