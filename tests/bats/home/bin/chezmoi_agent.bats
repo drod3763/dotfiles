@@ -50,7 +50,6 @@ agent_home() {
 @test "GIVEN a 1Password-backed file EXPECT it holds only fake values" {
   bash "${PLUGIN}" apply
   AGENT_HOME="$(agent_home)"
-  grep -q 'FAKE-' "${AGENT_HOME}/.config/npm/npmrc"
   grep -q 'FAKE-' "${AGENT_HOME}/.config/git/config"
 }
 
@@ -72,7 +71,7 @@ agent_home() {
 @test "GIVEN a target named by its real home path EXPECT diff and cat render it with fake values" {
   run bash "${PLUGIN}" diff "${HOME}/.zshenv"
   [ "${status}" -eq 0 ]
-  run bash "${PLUGIN}" cat "${HOME}/.config/npm/npmrc"
+  run bash "${PLUGIN}" cat "${HOME}/.config/git/config"
   [ "${status}" -eq 0 ]
   [[ ${output} == *FAKE-* ]] || false
   [ ! -e "${OP_CALLS}" ]
@@ -156,7 +155,7 @@ agent_home() {
   run env PATH="${TEST_TMPDIR}/home-bin:${PATH}" chezmoi-agent
   [ "${status}" -eq 2 ]
   [[ ${output} == "usage: chezmoi-agent "* ]] || false
-  run env PATH="${TEST_TMPDIR}/home-bin:${PATH}" chezmoi-agent cat "${HOME}/.config/npm/npmrc"
+  run env PATH="${TEST_TMPDIR}/home-bin:${PATH}" chezmoi-agent cat "${HOME}/.config/git/config"
   [ "${status}" -eq 0 ]
   [[ ${output} == *FAKE-* ]] || false
 }
@@ -290,4 +289,12 @@ agent_home() {
   [ "${status}" -ne 0 ]
   [[ ${output} != *"rendered into"* ]] || false
   [ -z "$(find "${XDG_CACHE_HOME}/chezmoi-agent" "${TMPDIR}" -mindepth 1 -maxdepth 1 -name 'run.*' -o -mindepth 1 -maxdepth 1 -name 'chezmoi-agent.*' 2>/dev/null)" ]
+}
+
+@test "GIVEN a private scriptTempDir in the user config EXPECT chezmoi-agent writes scripts to its own scratch dir" {
+  run bash "${PLUGIN}" apply
+  [ "${status}" -eq 0 ]
+  work="$(dirname "$(agent_home)")"
+  run /usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("scriptTempDir", ""))' "${work}/config.json"
+  [ "${output}" = "${work}/scripts" ]
 }

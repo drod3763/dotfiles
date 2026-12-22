@@ -21,3 +21,16 @@ export PATH
 chezmoi_execute_template() {
   PATH="${CHEZMOI_HELPERS_DIR}/bin:${PATH}" "${REAL_CHEZMOI_BIN:-chezmoi}" execute-template "$@"
 }
+
+# A copy of the user's chezmoi config with scriptTempDir set to the private
+# folder, as `chezmoi init` writes it. Templates that embed secrets refuse to
+# render without it, and tests mustn't depend on when the user last ran init.
+chezmoi_private_config() {
+  local out="$1"
+  "${REAL_CHEZMOI_BIN:-chezmoi}" dump-config --format json 2>/dev/null |
+    /usr/bin/python3 -I -c '
+import json, os, sys
+c = json.load(sys.stdin)
+c["scriptTempDir"] = os.path.join(os.environ["HOME"], ".local/state/chezmoi-private")
+json.dump(c, open(sys.argv[1], "w"))' "${out}"
+}

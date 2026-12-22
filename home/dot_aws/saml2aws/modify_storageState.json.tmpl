@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+{{ template "private_tmpdir.sh" . }}
+
 current_file="$(mktemp)"
 trap 'rm -f "${current_file}"' EXIT
 
