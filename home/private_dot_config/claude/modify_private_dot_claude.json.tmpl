@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+{{ template "private_tmpdir.sh" . }}
+
 if ! command -v jq >/dev/null 2>&1; then
   cat
   exit 0

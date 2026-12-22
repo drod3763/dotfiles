@@ -1,0 +1,37 @@
+#!/usr/bin/env bats
+
+bats_require_minimum_version 1.5.0
+
+load "../../helpers/chezmoi"
+
+# Scripts that copy live secrets to temporary files stage them in a folder
+# agents can't read, never in the shared $TMPDIR.
+
+setup() {
+  REPO_ROOT="$(git rev-parse --show-toplevel)"
+}
+
+@test "GIVEN each script that stages secrets EXPECT it uses the private folder" {
+  for f in \
+    home/private_dot_config/aws/modify_private_credentials.tmpl \
+    home/dot_aws/saml2aws/modify_storageState.json.tmpl \
+    home/private_dot_config/claude/modify_private_dot_claude.json.tmpl \
+    home/.chezmoiscripts/macOS/run_once_before_90_bootstrap-age-identities.sh.tmpl; do
+    run --separate-stderr chezmoi_execute_template --source "${REPO_ROOT}/home" <"${REPO_ROOT}/${f}"
+    [ "${status}" -eq 0 ]
+    [[ ${output} == *'TMPDIR="${HOME}/.local/state/chezmoi-private"'* ]] || { echo "missing in ${f}"; false; }
+  done
+}
+
+@test "GIVEN the deny list EXPECT agents can't read the private staging folder" {
+  grep -qx '  ".local/state/chezmoi-private/",' "${REPO_ROOT}/home/.chezmoidata/agent_sandbox.toml"
+}
+
+@test "GIVEN the snippet runs EXPECT a folder only the owner can open, and TMPDIR pointing at it" {
+  home="${BATS_TEST_TMPDIR}/home"
+  mkdir -p "${home}"
+  run bash -c 'HOME="$1"; source "$2"; printf "%s\n" "${TMPDIR}"; stat -f %Lp "${TMPDIR}"' _ "${home}" "${REPO_ROOT}/home/.chezmoitemplates/private_tmpdir.sh"
+  [ "${status}" -eq 0 ]
+  [ "${lines[0]}" = "${home}/.local/state/chezmoi-private" ]
+  [ "${lines[1]}" = "700" ]
+}

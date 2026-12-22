@@ -46,7 +46,7 @@ teardown() {
 }
 JSON
 
-  run bash -c '"${0}" <"${1}" >"${2}"' "${RENDERED_SCRIPT}" "${input_file}" "${output_file}"
+  run env HOME="${TEST_TMPDIR}" bash -c '"${0}" <"${1}" >"${2}"' "${RENDERED_SCRIPT}" "${input_file}" "${output_file}"
 
   [[ "${status}" -eq 0 ]]
   run jq -e '.keep == true' "${output_file}"
@@ -60,7 +60,7 @@ JSON
 @test "GIVEN invalid claude state EXPECT script creates json object with mcpServers" {
   output_file="${TEST_TMPDIR}/output.json"
 
-  run bash -c 'printf "%s\n" "not-json" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
+  run env HOME="${TEST_TMPDIR}" bash -c 'printf "%s\n" "not-json" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
 
   [[ "${status}" -eq 0 ]]
   run jq -e '.mcpServers.github.headers.Authorization == "Bearer ghp_mock"' "${output_file}"
@@ -72,7 +72,7 @@ JSON
 
   output_file="${TEST_TMPDIR}/output.json"
 
-  run bash -c 'printf "{}\n" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
+  run env HOME="${TEST_TMPDIR}" bash -c 'printf "{}\n" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
 
   [[ "${status}" -eq 0 ]]
   run jq -e --arg helper "${HOME}/bin/gh-agent-mcp-headers" \
