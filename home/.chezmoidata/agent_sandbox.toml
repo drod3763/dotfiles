@@ -22,6 +22,9 @@ deny_read = [
   # LaunchDarkly token. The apps read them as themselves, outside the sandbox.
   ".cursor/mcp.json",
   ".config/claude/.claude.json",
+  # Claude Code's copies of .claude.json.
+  ".config/claude/.claude.json.backup",
+  ".config/claude/backups/",
   # Where chezmoi scripts stage secrets in temporary files
   # (.chezmoitemplates/private_tmpdir.sh).
   ".local/state/chezmoi-private/",

@@ -247,3 +247,11 @@ write_moshi_live() {
   ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN managed settings EXPECT agents can't read Claude's config backups" {
+  run jq -e '
+    (.sandbox.filesystem.denyRead | index("~/.config/claude/.claude.json.backup") != null and index("~/.config/claude/backups") != null)
+    and (.permissions.deny | index("Read(~/.config/claude/backups/**)") != null)
+  ' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
