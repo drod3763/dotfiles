@@ -95,3 +95,19 @@ print(value)' "$@"
   run --separate-stderr render <<<"${live}"
   [ "${status}" -ne 0 ]
 }
+
+@test "GIVEN an agent profile narrowed to read-only by hand EXPECT it stays read-only" {
+  live=$'default_permissions = "agent"\n\n[permissions.agent]\nextends = ":read-only"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get permissions agent extends)" = ":read-only" ]
+}
+
+@test "GIVEN extra denials in the managed profiles EXPECT they're kept" {
+  live=$'[permissions.agent.filesystem]\n"/extra/one" = "deny"\n\n[permissions.agent-review.filesystem]\n"/extra/two" = "deny"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem /extra/one)" = "deny" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions agent-review filesystem /extra/two)" = "deny" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem "${HOME}/.config/aws")" = "deny" ]
+}
