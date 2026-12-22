@@ -220,3 +220,22 @@ decide() {
   printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\ncommand = "/usr/bin/true"\n' >"${hook_config}"
   CONFIG="${hook_config}" render_guard "${tree}"
 }
+
+@test "GIVEN another spelling of an agent-writable path in a hook EXPECT nothing renders" {
+  tree="${FAKE_HOME}/.local/share/chezmoi"
+  hook_config="${BATS_TEST_TMPDIR}/hook-config.toml"
+  mkdir -p "${FAKE_HOME}/Projects/hooks"
+  printf '#!/bin/sh\n' >"${FAKE_HOME}/Projects/hooks/pre.sh"
+  chmod +x "${FAKE_HOME}/Projects/hooks/pre.sh"
+  # Each names that same executable: through the Data volume, in other case,
+  # and through the temp folder spelled in capitals.
+  temp_upper="$(printf '%s' "${FAKE_HOME}" | sed 's|^/private/tmp/|/PRIVATE/TMP/|')"
+  for path in "/System/Volumes/Data${FAKE_HOME}/Projects/hooks/pre.sh" \
+    "${FAKE_HOME}/PROJECTS/hooks/pre.sh" "${temp_upper}/Projects/hooks/pre.sh"; do
+    [[ -x ${path} ]] || { echo "test setup: ${path} isn't reachable"; false; }
+    printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\ncommand = "%s"\n' "${path}" >"${hook_config}"
+    CONFIG="${hook_config}" run --separate-stderr render_guard "${tree}"
+    [ "${status}" -ne 0 ] || { echo "rendered with ${path}"; false; }
+    [[ ${stderr} == *hook* ]] || { echo "failed for another reason: ${stderr}"; false; }
+  done
+}
