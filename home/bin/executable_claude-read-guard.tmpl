@@ -32,8 +32,11 @@ def under(path, root):
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
-allow = [os.path.realpath(os.path.join(home, p)) for p in ALLOW]
-deny = [os.path.realpath(os.path.join(home, p)) for p in DENY]
+# Entries stay where they're declared, never where a symlink there points: an
+# agent that can write one (chezmoi-agent.toml) mustn't be able to aim it at
+# ~/.ssh. Only the path being read is resolved.
+allow = [os.path.normpath(os.path.join(home, p)) for p in ALLOW]
+deny = [os.path.normpath(os.path.join(home, p)) for p in DENY]
 
 
 def allowed(path):

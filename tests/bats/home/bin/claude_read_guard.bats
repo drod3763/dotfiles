@@ -100,3 +100,12 @@ decide() {
   run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.ZSHENV\"}"
   [ "${output}" = "allow" ]
 }
+
+@test "GIVEN an allow-list entry replaced by a symlink to a secret folder EXPECT the secret is still denied" {
+  mkdir -p "${FAKE_HOME}/.config/chezmoi"
+  ln -s "${FAKE_HOME}/.ssh" "${FAKE_HOME}/.config/chezmoi/chezmoi-agent.toml"
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.ssh/id_ed25519\"}"
+  [ "${output}" = "deny" ]
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.config/chezmoi/chezmoi-agent.toml/id_ed25519\"}"
+  [ "${output}" = "deny" ]
+}
