@@ -13,7 +13,9 @@ setup() {
   GUARD="${BATS_TEST_TMPDIR}/claude-session-guard"
   FAKE_HOME="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/home"
   mkdir -p "${FAKE_HOME}/Projects/app" "${FAKE_HOME}/.local/share/chezmoi" "${FAKE_HOME}/Documents/notes" "${FAKE_HOME}/.config"
-  CONFIG="${HOME}/.config/chezmoi/chezmoi.toml"
+  # A minimal config: the real one names hooks in the real home.
+  CONFIG="${BATS_TEST_TMPDIR}/config.toml"
+  printf '[data]\npersonal = true\n' >"${CONFIG}"
   render_guard "${FAKE_HOME}/.local/share/chezmoi"
 }
 
@@ -189,4 +191,14 @@ decide() {
   mkdir -p "${tree}/scripts/hooks"
   : >"${tree}/scripts/hooks/read-source-state-pre.sh"
   CONFIG="${hook_config}" render_guard "${tree}"
+}
+
+@test "GIVEN a hook script outside the live source EXPECT nothing renders" {
+  tree="${FAKE_HOME}/.local/share/chezmoi"
+  mkdir -p "${FAKE_HOME}/Projects/checkout/scripts/hooks"
+  : >"${FAKE_HOME}/Projects/checkout/scripts/hooks/read-source-state-pre.sh"
+  hook_config="${BATS_TEST_TMPDIR}/hook-config.toml"
+  printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\ncommand = "bash"\nargs = ["%s/Projects/checkout/scripts/hooks/read-source-state-pre.sh", "account"]\n' "${FAKE_HOME}" >"${hook_config}"
+  CONFIG="${hook_config}" run --separate-stderr render_guard "${tree}"
+  [ "${status}" -ne 0 ] || { echo "rendered with a hook outside the source"; false; }
 }

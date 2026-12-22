@@ -71,6 +71,8 @@ account mode + token makes chezmoi's onepassword function error out. */ -}}
 
 encryption = "age"
 progress = true
+# The hook below runs from this same folder; agent_source_dir.tmpl refuses a
+# hook outside it.
 sourceDir = "~/.local/share/chezmoi"
 remove = true
 # chezmoi writes each modify_ and run_ script, secrets included, to a temp file
@@ -114,7 +116,7 @@ args = ["--wait"]
 autoAdd = true
 [hooks.read-source-state.pre]
     command = "bash"
-    args = [{{ joinPath .chezmoi.workingTree "scripts/hooks/read-source-state-pre.sh" | quote }}, "{{ $onepasswordMode }}"]
+    args = [{{ joinPath .chezmoi.homeDir ".local/share/chezmoi/scripts/hooks/read-source-state-pre.sh" | quote }}, "{{ $onepasswordMode }}"]
 [[textconv]]
 pattern = "**/*.plist"
 command = "plutil"

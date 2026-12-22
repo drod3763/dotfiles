@@ -35,13 +35,16 @@ so it gets the default path instead of failing.
 {{-       fail (printf "%s is a symlink. The chezmoi source and the folders above it must be real folders, so agents can't reach it through one. Replace it with a folder, then apply again." $path) -}}
 {{-     end -}}
 {{-   end -}}
-{{- /* chezmoi runs its hooks outside any sandbox. A hook script inside the
-       working tree must be reached through real folders too. */ -}}
+{{- /* chezmoi runs its hooks outside any sandbox. Any path a hook names must
+       sit inside the working tree and be reached through real folders. */ -}}
 {{-   range $event, $hook := .chezmoi.config.hooks -}}
 {{-     range $phase := list "pre" "post" -}}
 {{-       $run := get $hook $phase | default dict -}}
 {{-       range concat (list (get $run "script")) ((get $run "args") | default list) -}}
 {{-         $target := replace "\\" "/" (toString .) -}}
+{{-         if and (or (hasPrefix "/" $target) (regexMatch "^[A-Za-z]:/" $target)) (not (hasPrefix (printf "%s/" $workingTree) $target)) -}}
+{{-           fail (printf "The chezmoi %s %s hook runs %s, outside the live source %s, where agents may be able to edit it. Point it inside the source, then apply again." $event $phase $target $workingTree) -}}
+{{-         end -}}
 {{-         if hasPrefix (printf "%s/" $workingTree) $target -}}
 {{-           $path := $workingTree -}}
 {{-           range splitList "/" (trimPrefix (printf "%s/" $workingTree) $target) -}}
