@@ -216,3 +216,22 @@ write_moshi_live() {
     "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN managed settings EXPECT reads outside the working dirs are blocked, with the agent allow list" {
+  run jq -e --arg home "${HOME}" '
+    .permissions.blockReadsOutsideWorkingDirectories == true
+    and .permissions.additionalDirectories == [$home + "/Projects", $home + "/.local/share/chezmoi"]
+    and (.sandbox.filesystem.allowRead | index("~/.zshenv") != null)
+    and (.sandbox.filesystem.allowRead | index("~/.config/gh-agent") != null)
+    and .sandbox.filesystem.denyRead == ["~/.cargo/credentials", "~/.cargo/credentials.toml"]
+  ' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN a live allowRead entry the template doesn't list EXPECT it's replaced by the managed list" {
+  live_file="${TEST_TMPDIR}/live.json"
+  jq '.sandbox.filesystem.allowRead = ["~/.ssh"]' "${MANAGED_FILE}" >"${live_file}"
+  run_modify "${live_file}"
+  run jq -e '.sandbox.filesystem.allowRead | index("~/.ssh") == null' "${OUTPUT_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
