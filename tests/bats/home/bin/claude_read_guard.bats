@@ -1,0 +1,82 @@
+#!/usr/bin/env bats
+
+bats_require_minimum_version 1.5.0
+
+load "../../helpers/chezmoi"
+
+# Claude's file tools may read anywhere in the session's working directory. A
+# session started in ~ (or another folder off the allow list) would have all of
+# it, so the guard holds those sessions to the allow list.
+
+setup() {
+  REPO_ROOT="$(git rev-parse --show-toplevel)"
+  GUARD="${BATS_TEST_TMPDIR}/claude-read-guard"
+  FAKE_HOME="${BATS_TEST_TMPDIR}/home"
+  mkdir -p "${FAKE_HOME}/Projects/app" "${FAKE_HOME}/.ssh" "${FAKE_HOME}/.config/claude/projects" "${FAKE_HOME}/.cargo"
+  : >"${FAKE_HOME}/.ssh/id_ed25519"
+  : >"${FAKE_HOME}/.zshenv"
+  : >"${FAKE_HOME}/.cargo/credentials.toml"
+  : >"${FAKE_HOME}/Projects/app/main.go"
+  chezmoi_execute_template --source="${REPO_ROOT}/home" \
+    <"${REPO_ROOT}/home/bin/executable_claude-read-guard.tmpl" >"${GUARD}"
+  chmod +x "${GUARD}"
+}
+
+# Prints "deny" or "allow" for a tool call.
+decide() {
+  local cwd="$1" tool="$2" input="$3"
+  jq -n --arg cwd "${cwd}" --arg tool "${tool}" --argjson input "${input}" \
+    '{cwd: $cwd, tool_name: $tool, tool_input: $input, hook_event_name: "PreToolUse"}' \
+    | HOME="${FAKE_HOME}" "${GUARD}" >"${BATS_TEST_TMPDIR}/decision.json" || return 1
+  # No output means the hook doesn't object.
+  if [[ -s "${BATS_TEST_TMPDIR}/decision.json" ]]; then
+    jq -r '.hookSpecificOutput.permissionDecision' "${BATS_TEST_TMPDIR}/decision.json"
+  else
+    echo allow
+  fi
+}
+
+@test "GIVEN a session started in ~ EXPECT secret files are denied" {
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.ssh/id_ed25519\"}"
+  [ "${output}" = "deny" ]
+  run decide "${FAKE_HOME}" Read '{"file_path": ".ssh/id_ed25519"}'
+  [ "${output}" = "deny" ]
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.cargo/credentials.toml\"}"
+  [ "${output}" = "deny" ]
+}
+
+@test "GIVEN a session started in ~ EXPECT allow-listed files and projects are readable" {
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.zshenv\"}"
+  [ "${output}" = "allow" ]
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/Projects/app/main.go\"}"
+  [ "${output}" = "allow" ]
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.config/claude/projects/x.md\"}"
+  [ "${output}" = "allow" ]
+}
+
+@test "GIVEN a session started in ~ EXPECT a search of all of ~ is denied" {
+  run decide "${FAKE_HOME}" Grep '{"pattern": "token"}'
+  [ "${output}" = "deny" ]
+  run decide "${FAKE_HOME}" Glob "{\"pattern\": \"**/*.pem\", \"path\": \"${FAKE_HOME}\"}"
+  [ "${output}" = "deny" ]
+  run decide "${FAKE_HOME}" Grep "{\"pattern\": \"x\", \"path\": \"${FAKE_HOME}/Projects/app\"}"
+  [ "${output}" = "allow" ]
+}
+
+@test "GIVEN a session started in a project EXPECT the guard stays out of the way" {
+  run decide "${FAKE_HOME}/Projects/app" Read "{\"file_path\": \"${FAKE_HOME}/.ssh/id_ed25519\"}"
+  [ "${output}" = "allow" ]
+  run decide "${FAKE_HOME}/Projects/app" Grep '{"pattern": "x"}'
+  [ "${output}" = "allow" ]
+}
+
+@test "GIVEN a symlink from an allowed path into a secret EXPECT it's denied" {
+  ln -s "${FAKE_HOME}/.ssh/id_ed25519" "${FAKE_HOME}/Projects/app/key"
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/Projects/app/key\"}"
+  [ "${output}" = "deny" ]
+}
+
+@test "GIVEN files outside ~ EXPECT the guard leaves them to Claude's own rules" {
+  run decide "${FAKE_HOME}" Read '{"file_path": "/etc/hosts"}'
+  [ "${output}" = "allow" ]
+}

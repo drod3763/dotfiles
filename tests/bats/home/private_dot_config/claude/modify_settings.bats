@@ -261,3 +261,10 @@ write_moshi_live() {
   ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN managed settings EXPECT file tools go through the read guard" {
+  run jq -e --arg cmd "${HOME}/bin/claude-read-guard" '
+    any(.hooks.PreToolUse[]; .matcher == "Read|Grep|Glob|LSP" and any(.hooks[]; .command == $cmd))
+  ' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}

@@ -121,6 +121,17 @@ Claude starts in ~, which would make all of it a working directory. */}}
         "hooks": []
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "Read|Grep|Glob|LSP",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{ .chezmoi.homeDir }}/bin/claude-read-guard"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Bash",

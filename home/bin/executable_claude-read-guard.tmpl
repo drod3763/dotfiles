@@ -1,0 +1,61 @@
+#!/usr/bin/python3 -I
+# Claude Code PreToolUse hook for its file tools (Read, Grep, Glob, LSP).
+#
+# Claude lets those tools read anywhere in the session's working directory. A
+# session started in ~, or in another folder that isn't on the agent read
+# allow list (.chezmoidata/agent_sandbox.toml), would get all of it. In those
+# sessions this hook holds them to the allow list. Sessions started in a
+# project or another allow-listed folder are left to Claude's own rules.
+import json
+import os
+import sys
+
+ALLOW = {{ concat .agent_sandbox.work_dirs .agent_sandbox.read .agent_sandbox.claude_read (list ".config/claude/projects" ".config/claude/plans") | toJson }}
+DENY = {{ .agent_sandbox.deny | toJson }}
+PATH_KEYS = ("file_path", "path", "filePath")
+
+home = os.path.realpath(os.path.expanduser("~"))
+data = json.load(sys.stdin)
+cwd = data.get("cwd") or os.getcwd()
+tool_input = data.get("tool_input") or {}
+
+
+def resolve(path):
+    return os.path.realpath(os.path.join(cwd, os.path.expanduser(path)))
+
+
+def under(path, root):
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+allow = [os.path.realpath(os.path.join(home, p)) for p in ALLOW]
+deny = [os.path.realpath(os.path.join(home, p)) for p in DENY]
+
+
+def allowed(path):
+    return any(under(path, a) for a in allow) and not any(under(path, d) for d in deny)
+
+
+session = resolve(cwd)
+if not (under(session, home) or under(home, session)) or allowed(session):
+    sys.exit(0)
+
+target = next((tool_input[k] for k in PATH_KEYS if isinstance(tool_input.get(k), str) and tool_input[k]), cwd)
+target = resolve(target)
+if not (under(target, home) or under(home, target)) or allowed(target):
+    sys.exit(0)
+
+json.dump(
+    {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": (
+                f"{target} is outside the agent read allow list. This session started in "
+                f"{session}, which isn't on the list, so file tools are held to it. "
+                "Start Claude in the project folder instead."
+            ),
+        }
+    },
+    sys.stdout,
+)
