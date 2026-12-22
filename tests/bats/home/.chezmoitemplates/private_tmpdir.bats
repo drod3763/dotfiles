@@ -86,3 +86,13 @@ setup() {
     [[ ${stderr} == *symlink* ]] || false
   done
 }
+
+# The source-state hook runs outside any sandbox. Its path follows chezmoi's
+# working tree, so the symlink checks in agent_source_dir.tmpl cover it
+# wherever the source lives.
+@test "GIVEN the config template EXPECT the hook path follows chezmoi's working tree" {
+  run grep -c 'joinPath .chezmoi.workingTree "scripts/hooks/read-source-state-pre.sh"' "${REPO_ROOT}/home/.chezmoi.toml.tmpl"
+  [ "${output}" = "1" ]
+  run grep -c '\.local/share/chezmoi/scripts/hooks' "${REPO_ROOT}/home/.chezmoi.toml.tmpl"
+  [ "${output}" = "0" ]
+}

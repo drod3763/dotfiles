@@ -171,3 +171,22 @@ decide() {
   [ "${status}" -ne 0 ] || { echo "rendered with ~/Projects a symlink"; false; }
   [[ ${stderr} == *symlink* ]] || false
 }
+
+# chezmoi runs its hooks outside any sandbox; a hook script reached through a
+# symlink into ~/Projects would be agent-writable.
+@test "GIVEN a hook script under the source reached through a symlink EXPECT nothing renders" {
+  tree="${FAKE_HOME}/.local/share/chezmoi"
+  mkdir -p "${FAKE_HOME}/Projects/hooks"
+  : >"${FAKE_HOME}/Projects/hooks/read-source-state-pre.sh"
+  mkdir -p "${tree}/scripts"
+  ln -s "${FAKE_HOME}/Projects/hooks" "${tree}/scripts/hooks"
+  hook_config="${BATS_TEST_TMPDIR}/hook-config.toml"
+  printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\ncommand = "bash"\nargs = ["%s/scripts/hooks/read-source-state-pre.sh"]\n' "${tree}" >"${hook_config}"
+  CONFIG="${hook_config}" run --separate-stderr render_guard "${tree}"
+  [ "${status}" -ne 0 ] || { echo "rendered with scripts/hooks a symlink"; false; }
+  [[ ${stderr} == *symlink* ]] || false
+  rm "${tree}/scripts/hooks"
+  mkdir -p "${tree}/scripts/hooks"
+  : >"${tree}/scripts/hooks/read-source-state-pre.sh"
+  CONFIG="${hook_config}" render_guard "${tree}"
+}
