@@ -1,4 +1,4 @@
-# What AI agents (Claude Code and Codex) can read in your home directory.
+# What Claude Code agents can read in your home directory (Codex: #127).
 # Their sandboxes hide all of ~ and re-open only the paths below, so a secret
 # file nobody thought to list stays hidden. Paths are relative to ~.
 
