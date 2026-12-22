@@ -175,3 +175,28 @@ print(value)' "$@"
   run --separate-stderr render <<<$'[permissions.agent]\nextends = ":workspace"\n\n[permissions.agent.network]\nenabled = true\n'
   [ "${status}" -ne 0 ]
 }
+
+@test "GIVEN a named profile with its own sandbox mode EXPECT the render fails, since it would bypass the denials" {
+  run --separate-stderr render <<<$'profile = "work"\n\n[profiles.work]\nsandbox_mode = "workspace-write"\n'
+  [ "${status}" -ne 0 ]
+  run --separate-stderr render <<<$'[profiles.work.sandbox_workspace_write]\nnetwork_access = true\n'
+  [ "${status}" -ne 0 ]
+  run --separate-stderr render <<<$'[profiles.work]\ndefault_permissions = ":workspace"\n'
+  [ "${status}" -ne 0 ]
+}
+
+@test "GIVEN a named profile that only selects a managed profile EXPECT it's kept" {
+  run --separate-stderr render <<<$'[profiles.review]\ndefault_permissions = "agent-review"\nmodel = "x"\n'
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get profiles review model)" = "x" ]
+}
+
+@test "GIVEN a profile file with its own sandbox mode EXPECT the render fails" {
+  home="${BATS_TEST_TMPDIR}/home"
+  mkdir -p "${home}/.codex"
+  run --separate-stderr env HOME="${home}" bash -c "$(declare -f render chezmoi_execute_template); TEMPLATE=\"\$1\" REPO_ROOT=\"\$2\" render </dev/null" _ "${TEMPLATE}" "${REPO_ROOT}"
+  [ "${status}" -eq 0 ]
+  printf 'sandbox_mode = "workspace-write"\n' >"${home}/.codex/work.config.toml"
+  run --separate-stderr env HOME="${home}" bash -c "$(declare -f render chezmoi_execute_template); TEMPLATE=\"\$1\" REPO_ROOT=\"\$2\" render </dev/null" _ "${TEMPLATE}" "${REPO_ROOT}"
+  [ "${status}" -ne 0 ]
+}

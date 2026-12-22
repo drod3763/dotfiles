@@ -74,6 +74,21 @@
 {{-     fail (printf "~/.codex/config.toml: permissions.%s already exists with its own parent, write rules or other settings and isn't selected; select it yourself or remove it, then apply again" $default) -}}
 {{-   end -}}
 {{- end -}}
+{{- /* A named config profile, in this file or in ~/.codex/<name>.config.toml,
+       can set its own sandbox mode or permissions profile, which replaces
+       the denials whenever it's in use. Those can't be migrated safely. */ -}}
+{{- $named := dict -}}
+{{- range $name, $profile := get $config "profiles" | default dict -}}
+{{-   $_ := set $named (printf "[profiles.%s] in ~/.codex/config.toml" $name) $profile -}}
+{{- end -}}
+{{- range glob (joinPath .chezmoi.homeDir ".codex/*.config.toml") -}}
+{{-   $_ := set $named . (include . | fromToml) -}}
+{{- end -}}
+{{- range $where, $profile := $named -}}
+{{-   if or (hasKey $profile "sandbox_mode") (hasKey $profile "sandbox_workspace_write") (and (hasKey $profile "default_permissions") (not (has (toString (get $profile "default_permissions")) (list "agent" "agent-review")))) -}}
+{{-     fail (printf "%s sets its own sandbox mode or permissions profile, which would bypass the agent deny rules; remove it or select agent or agent-review, then apply again" $where) -}}
+{{-   end -}}
+{{- end -}}
 {{- $_ := set $config "default_permissions" $default -}}
 {{- $_ := unset $config "sandbox_mode" -}}
 {{- $_ := unset $config "sandbox_workspace_write" -}}
