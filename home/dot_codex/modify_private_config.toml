@@ -54,11 +54,23 @@
 {{-         fail (printf "~/.codex/config.toml: permissions.%s.filesystem rule %q grants access through a nested table or glob, which could reopen a path agents must not read; make it deny or remove it, then apply again" $name $path) -}}
 {{-       end -}}
 {{-     end -}}
-{{- /* A more specific rule inside a denied folder would win over the
-           folder's deny, so it's denied too. */ -}}
-{{-     range $path, $_access := $filesystem -}}
+{{- /* A rule for a denied path, or a more specific one inside a denied
+       folder, would win over the managed deny, so it's denied too. Paths
+       are compared cleaned (., .., doubled slashes), with ~/ expanded and
+       ignoring case, as macOS does. A granting rule that isn't an absolute
+       path or a :token can't be compared, so it stops the render. */ -}}
+{{-     range $path, $access := $filesystem -}}
+{{-       $norm := $path -}}
+{{-       if hasPrefix "~/" $norm -}}
+{{-         $norm = joinPath $.chezmoi.homeDir (trimPrefix "~/" $norm) -}}
+{{-       end -}}
+{{-       if and (not (hasPrefix "/" $norm)) (not (hasPrefix ":" $norm)) (ne (toString $access) "deny") -}}
+{{-         fail (printf "~/.codex/config.toml: permissions.%s.filesystem rule %q isn't an absolute path, so it can't be checked against the denied paths; make it absolute or remove it, then apply again" $name $path) -}}
+{{-       end -}}
+{{-       $norm = lower (clean $norm) -}}
 {{-       range $denied, $_d := $deny -}}
-{{-         if hasPrefix (printf "%s/" $denied) $path -}}
+{{-         $d := lower (clean $denied) -}}
+{{-         if or (eq $norm $d) (hasPrefix (printf "%s/" $d) $norm) -}}
 {{-           $_ := set $filesystem $path "deny" -}}
 {{-         end -}}
 {{-       end -}}

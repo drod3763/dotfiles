@@ -222,3 +222,17 @@ print(value)' "$@"
   run --separate-stderr render <<<$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"/x/**/*.env" = "deny"\n\n[permissions.agent.filesystem.":workspace_roots"]\n"**/*.env" = "deny"\n'
   [ "${status}" -eq 0 ]
 }
+
+@test "GIVEN a rule for a denied file spelled another way EXPECT it's denied too" {
+  for spelling in "${HOME}/.config/./aws/credentials" "${HOME}//.config/aws/credentials" "${HOME}/x/../.config/aws/credentials" "${HOME}/.Config/AWS/credentials" "~/.config/aws/credentials"; do
+    live=$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"'"${spelling}"$'" = "read"\n'
+    run --separate-stderr render <<<"${live}"
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem "${spelling}")" = "deny" ] || { echo "not denied: ${spelling}"; false; }
+  done
+}
+
+@test "GIVEN a granting rule that isn't an absolute path or a token EXPECT the render fails" {
+  run --separate-stderr render <<<$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n".config/aws/credentials" = "read"\n'
+  [ "${status}" -ne 0 ]
+}
