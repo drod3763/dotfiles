@@ -65,11 +65,13 @@
 {{- end -}}
 {{- /* Switching to a profile that already existed would put its unreviewed
        parent and rules in force, so that only happens when it matches what
-       the template would create (managed parent, no write rules). */ -}}
+       the template would create (managed parent, deny and read rules
+       only, nothing else). */ -}}
 {{- if and (ne $selected $default) (hasKey $existing $default) -}}
 {{-   $live := get $existing $default -}}
-{{-   if or (ne (get $live "extends" | default "" | toString) (get $managed $default)) (contains "\"write\"" (toJson (get $live "filesystem" | default dict))) -}}
-{{-     fail (printf "~/.codex/config.toml: permissions.%s already exists with its own parent or write rules and isn't selected; select it yourself or remove it, then apply again" $default) -}}
+{{-   $extra := without (keys $live) "extends" "filesystem" -}}
+{{-   if or $extra (ne (get $live "extends" | default "" | toString) (get $managed $default)) (contains "\"write\"" (toJson (get $live "filesystem" | default dict))) -}}
+{{-     fail (printf "~/.codex/config.toml: permissions.%s already exists with its own parent, write rules or other settings and isn't selected; select it yourself or remove it, then apply again" $default) -}}
 {{-   end -}}
 {{- end -}}
 {{- $_ := set $config "default_permissions" $default -}}

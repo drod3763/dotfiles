@@ -168,3 +168,10 @@ print(value)' "$@"
   run --separate-stderr render <<<$'[permissions.agent-review]\nextends = ":workspace"\n'
   [ "${status}" -ne 0 ]
 }
+
+@test "GIVEN an unselected profile with other settings such as network EXPECT the render fails instead of selecting it" {
+  run --separate-stderr render <<<$'default_permissions = ":read-only"\n\n[permissions.agent-review]\nextends = ":read-only"\n\n[permissions.agent-review.network]\nenabled = true\n'
+  [ "${status}" -ne 0 ]
+  run --separate-stderr render <<<$'[permissions.agent]\nextends = ":workspace"\n\n[permissions.agent.network]\nenabled = true\n'
+  [ "${status}" -ne 0 ]
+}
