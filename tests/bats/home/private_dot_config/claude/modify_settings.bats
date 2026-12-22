@@ -264,3 +264,16 @@ write_moshi_live() {
   run jq -c '.sandbox.filesystem.allowRead' "${OUTPUT_FILE}"
   [[ "${output}" == '["~/Projects/notes"]' ]] || { echo "${output}"; false; }
 }
+
+@test "GIVEN allowRead exceptions spelled with .., ./, doubled slashes or as an absolute ancestor EXPECT they're dropped" {
+  input_file="${TEST_TMPDIR}/input.json"
+  parent="$(dirname "${HOME}")"
+  jq --arg home "${HOME}" --arg parent "${parent}" '.sandbox.filesystem.allowRead = [
+      "~/.config/claude/../aws/credentials", "~/.config/././aws/credentials",
+      ($parent + "//" + ($home | split("/") | last) + "/.config/aws/credentials"),
+      $parent, "relative/path", "~/Projects/notes"]' \
+    "${MANAGED_FILE}" >"${input_file}"
+  run_modify "${input_file}"
+  run jq -c '.sandbox.filesystem.allowRead' "${OUTPUT_FILE}"
+  [[ "${output}" == '["~/Projects/notes"]' ]] || { echo "${output}"; false; }
+}

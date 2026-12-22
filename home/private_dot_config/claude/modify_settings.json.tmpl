@@ -89,17 +89,20 @@ jq -n \
           | setpath($p; $base + [$extra[] | select(. as $e | $base | index([$e]) | not)])
         else . end)
   # An allowRead exception re-allows reads inside denyRead, so one that
-  # overlaps a denied path (inside it, or containing it) is dropped. Paths are
-  # compared with $HOME as ~, doubled slashes and ./ removed, ignoring case.
-  | def norm: ascii_downcase
-      | (env.HOME | ascii_downcase) as $h
-      | if startswith($h) then "~" + .[($h | length):] else . end
-      | gsub("/\\./"; "/") | gsub("/+"; "/") | sub("/\\.?$"; "");
-    (.sandbox.filesystem.denyRead // [] | map(norm)) as $denied
+  # overlaps a denied path (inside it, or containing it) is dropped, as is one
+  # that is not an absolute or ~/ path. Paths are compared as resolved parts:
+  # ~ expanded, . and empty parts skipped, .. applied, case ignored.
+  | def parts:
+      (if . == "~" or startswith("~/") then env.HOME + .[1:] else . end) as $p
+      | if ($p | startswith("/")) | not then null
+        else reduce ($p | ascii_downcase | split("/")[]) as $c ([];
+          if $c == "" or $c == "." then . elif $c == ".." then .[:-1] else . + [$c] end)
+        end;
+    def within($a; $b): ($a | length) <= ($b | length) and $b[:($a | length)] == $a;
+    ([.sandbox.filesystem.denyRead // [] | .[] | parts | select(. != null)]) as $denied
   | if (.sandbox.filesystem.allowRead | type) == "array" then
       .sandbox.filesystem.allowRead |= map(select(
-        norm as $a | all($denied[]; . as $d
-          | ($a != $d) and ($a | startswith($d + "/") | not) and ($d | startswith($a + "/") | not))))
+        parts as $a | $a != null and all($denied[]; . as $d | (within($d; $a) or within($a; $d)) | not)))
     else . end
 ' >"${merged_file}"
 
