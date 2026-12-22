@@ -220,12 +220,13 @@ write_moshi_live() {
 @test "GIVEN managed settings EXPECT reads outside the working dirs are blocked, with the agent allow list" {
   run jq -e --arg home "${HOME}" '
     .permissions.blockReadsOutsideWorkingDirectories == true
+    and .permissions.blockWritesOutsideWorkingDirectories == true
     and .permissions.additionalDirectories == [$home + "/Projects"]
     and (.sandbox.filesystem.allowRead | index("~/.local/share/chezmoi") != null)
     and (.sandbox.filesystem.allowWrite | index("~/.local/share/chezmoi") == null)
     and (.sandbox.filesystem.allowRead | index("~/.zshenv") != null)
     and (.sandbox.filesystem.allowRead | index("~/.config/gh-agent") != null)
-    and .sandbox.filesystem.denyRead == ["~/"]
+    and .sandbox.filesystem.denyRead == []
   ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
@@ -240,7 +241,7 @@ write_moshi_live() {
 
 @test "GIVEN denyRead entries added by hand EXPECT they're kept after the managed ones" {
   live_file="${TEST_TMPDIR}/live.json"
-  jq '.sandbox.filesystem.denyRead = ["~/Projects/private", "~/"]' "${MANAGED_FILE}" >"${live_file}"
+  jq '.sandbox.filesystem.denyRead = ["~/Projects/private"]' "${MANAGED_FILE}" >"${live_file}"
   run_modify "${live_file}"
   run jq -e --slurpfile m "${MANAGED_FILE}" '
     .sandbox.filesystem.denyRead == ($m[0].sandbox.filesystem.denyRead + ["~/Projects/private"])
@@ -248,23 +249,10 @@ write_moshi_live() {
   [[ "${status}" -eq 0 ]]
 }
 
-# Starting Claude in ~ makes all of ~ a working directory. denyRead on ~ keeps
-# sandboxed commands to the allow list anyway, so the list has to re-open the
-# work dirs and the parts of Claude's own config its plugins and skills need.
-@test "GIVEN managed settings EXPECT home is hidden from sandboxed commands wherever Claude starts" {
-  run jq -e '
-    .sandbox.filesystem.denyRead[0] == "~/"
-    and (.sandbox.filesystem.allowRead | index("~/Projects") != null)
-    and (.sandbox.filesystem.allowRead | index("~/.config/claude/plugins") != null)
-    and (.sandbox.filesystem.allowRead | index("~/.config/claude/skills") != null)
-    and (.sandbox.filesystem.allowRead | map(select(test("claude/(settings|\\.claude|\\.credentials)"))) == [])
-  ' "${MANAGED_FILE}"
-  [[ "${status}" -eq 0 ]]
-}
 
-@test "GIVEN managed settings EXPECT file tools go through the read guard" {
-  run jq -e --arg cmd "${HOME}/bin/claude-read-guard" '
-    any(.hooks.PreToolUse[]; .matcher == "Read|Grep|Glob|LSP" and any(.hooks[]; .command == $cmd))
+@test "GIVEN managed settings EXPECT every tool goes through the session guard" {
+  run jq -e --arg cmd "${HOME}/bin/claude-session-guard" '
+    any(.hooks.PreToolUse[]; .matcher == "*" and any(.hooks[]; .command == $cmd))
   ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }

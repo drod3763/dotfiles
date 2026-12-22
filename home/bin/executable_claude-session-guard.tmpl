@@ -1,0 +1,55 @@
+#!/usr/bin/python3 -I
+# Claude Code PreToolUse hook for every tool.
+#
+# Claude's file tools and its Bash sandbox open the folder a session starts in.
+# Started in ~, above it, or in a folder in ~ that isn't ~/Projects or the
+# chezmoi source, that would put your secrets in reach, so this hook refuses
+# every tool call there. Sessions in a project, its worktrees, or anywhere
+# outside ~ run normally, limited by Claude's own working-directory blocks.
+import json
+import os
+import sys
+
+WORK_DIRS = {{ concat .agent_sandbox.work_dirs (list ".local/share/chezmoi") | toJson }}
+DATA_VOLUME = "/System/Volumes/Data"
+
+
+def under(path, root):
+    # macOS volumes are case-insensitive by default, so ~/PROJECTS and
+    # ~/Projects name the same folder.
+    if sys.platform == "darwin":
+        path, root = path.casefold(), root.casefold()
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def resolve(path):
+    path = os.path.realpath(path)
+    # macOS also reaches every user folder through the Data volume, a firmlink
+    # realpath doesn't collapse: /System/Volumes/Data/Users/you is ~.
+    if sys.platform == "darwin" and under(path, DATA_VOLUME):
+        path = path[len(DATA_VOLUME):] or "/"
+    return path
+
+
+home = resolve(os.path.expanduser("~"))
+data = json.load(sys.stdin)
+session = resolve(data.get("cwd") or os.getcwd())
+
+reaches_home = under(session, home) or under(home, session)
+if not reaches_home or any(under(session, os.path.join(home, d)) for d in WORK_DIRS):
+    sys.exit(0)
+
+json.dump(
+    {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": (
+                f"This session started in {session}, which would open your home folder to "
+                "agent tools. Tools run only in sessions started in ~/Projects (or a project "
+                "or worktree in it), the chezmoi source, or outside ~. Restart Claude there."
+            ),
+        }
+    },
+    sys.stdout,
+)

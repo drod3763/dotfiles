@@ -12,7 +12,7 @@ exposed() {
   python3 - "${REPO_ROOT}/home/.chezmoidata/agent_sandbox.toml" "$@" <<'PY'
 import sys, tomllib
 data = tomllib.load(open(sys.argv[1], "rb"))["agent_sandbox"]
-readable = data["work_dirs"] + data["read"] + data.get("claude_read", [])
+readable = data["work_dirs"] + data["read"]
 denied = data.get("deny", [])
 
 def under(path, root):
@@ -66,7 +66,7 @@ hidden() {
   python3 - "${REPO_ROOT}/home/.chezmoidata/agent_sandbox.toml" "$@" <<'PY'
 import sys, tomllib
 data = tomllib.load(open(sys.argv[1], "rb"))["agent_sandbox"]
-readable = data["work_dirs"] + data["read"] + data.get("claude_read", [])
+readable = data["work_dirs"] + data["read"]
 for path in sys.argv[2:]:
     if not any(path == r or path.startswith(r.rstrip("/") + "/") for r in readable):
         print(path)

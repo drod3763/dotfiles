@@ -11,6 +11,7 @@
   "permissions": {
     "defaultMode": "plan",
     "blockReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true,
     "additionalDirectories": [
 {{- range $i, $dir := .agent_sandbox.work_dirs }}
       {{- if $i }},{{ end }}
@@ -86,18 +87,16 @@
       ]
     },
     "filesystem": {
-{{- /* Hiding ~ outright keeps sandboxed commands to the allow list even when
-Claude starts in ~, which would make all of it a working directory. */}}
       "allowRead": [
-{{- range $i, $path := concat .agent_sandbox.work_dirs .agent_sandbox.read .agent_sandbox.claude_read }}
+{{- range $i, $path := concat .agent_sandbox.work_dirs .agent_sandbox.read }}
         {{- if $i }},{{ end }}
         {{ printf "~/%s" $path | toJson }}
 {{- end }}
       ],
       "denyRead": [
-        "~/"
-{{- range .agent_sandbox.deny }},
-        {{ printf "~/%s" . | toJson }}
+{{- range $i, $path := .agent_sandbox.deny }}
+        {{- if $i }},{{ end }}
+        {{ printf "~/%s" $path | toJson }}
 {{- end }}
       ],
       "allowWrite": [
@@ -123,11 +122,11 @@ Claude starts in ~, which would make all of it a working directory. */}}
     ],
     "PreToolUse": [
       {
-        "matcher": "Read|Grep|Glob|LSP",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
-            "command": "{{ .chezmoi.homeDir }}/bin/claude-read-guard"
+            "command": "{{ .chezmoi.homeDir }}/bin/claude-session-guard"
           }
         ]
       }
