@@ -88,6 +88,19 @@ jq -n \
           (getpath($p) // []) as $base
           | setpath($p; $base + [$extra[] | select(. as $e | $base | index([$e]) | not)])
         else . end)
+  # An allowRead exception re-allows reads inside denyRead, so one that
+  # overlaps a denied path (inside it, or containing it) is dropped. Paths are
+  # compared with $HOME as ~, doubled slashes and ./ removed, ignoring case.
+  | def norm: ascii_downcase
+      | (env.HOME | ascii_downcase) as $h
+      | if startswith($h) then "~" + .[($h | length):] else . end
+      | gsub("/\\./"; "/") | gsub("/+"; "/") | sub("/\\.?$"; "");
+    (.sandbox.filesystem.denyRead // [] | map(norm)) as $denied
+  | if (.sandbox.filesystem.allowRead | type) == "array" then
+      .sandbox.filesystem.allowRead |= map(select(
+        norm as $a | all($denied[]; . as $d
+          | ($a != $d) and ($a | startswith($d + "/") | not) and ($d | startswith($a + "/") | not))))
+    else . end
 ' >"${merged_file}"
 
 if jq -e -n --slurpfile a "${live_file}" --slurpfile b "${merged_file}" '$a[0] == $b[0]' >/dev/null; then

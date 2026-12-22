@@ -255,3 +255,12 @@ write_moshi_live() {
   ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN live allowRead exceptions inside denied paths EXPECT they're dropped and others kept" {
+  input_file="${TEST_TMPDIR}/input.json"
+  jq --arg home "${HOME}" '.sandbox.filesystem.allowRead = ["~/.config/aws/credentials", ($home + "/.Config//aws"), "~/.kube/./config", "~", "~/Projects/notes"]' \
+    "${MANAGED_FILE}" >"${input_file}"
+  run_modify "${input_file}"
+  run jq -c '.sandbox.filesystem.allowRead' "${OUTPUT_FILE}"
+  [[ "${output}" == '["~/Projects/notes"]' ]] || { echo "${output}"; false; }
+}
