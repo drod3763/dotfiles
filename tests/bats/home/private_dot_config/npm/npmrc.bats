@@ -57,3 +57,25 @@ render() {
   run --separate-stderr render false private_auth.npmrc.tmpl
   [[ ${output} != *:registry=* ]] || false
 }
+
+# bun doesn't follow npm's globalconfig, but it reads
+# $XDG_CONFIG_HOME/.bunfig.toml, and its scopes win over npmrc's.
+@test "GIVEN a work Mac EXPECT bun gets the feed's scopes and login from a private bunfig" {
+  run --separate-stderr render false ../private_dot_bunfig.toml.tmpl
+  [ "${status}" -eq 0 ]
+  printf '%s' "${output}" | python3 -I -c '
+import sys, tomllib
+s = tomllib.loads(sys.stdin.read())["install"]["scopes"]
+m = s["mbx"]
+assert m["url"].startswith("https:") and m["url"].endswith("registry/") and m["username"] and m["password"], m'
+}
+
+@test "GIVEN a personal Mac EXPECT no bunfig is written" {
+  run --separate-stderr render true ../private_dot_bunfig.toml.tmpl
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "GIVEN the deny list EXPECT agents can't read the bunfig" {
+  grep -qx '  ".config/.bunfig.toml",' "${REPO_ROOT}/home/.chezmoidata/agent_sandbox.toml"
+}

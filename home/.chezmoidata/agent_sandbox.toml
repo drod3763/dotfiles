@@ -13,6 +13,7 @@ deny_read = [
   ".saml2aws",
   # Private package feed passwords (work Macs).
   ".config/npm/auth.npmrc",
+  ".config/.bunfig.toml",
   ".config/dotnet/.nuget/NuGet/NuGet.Config",
   # Cluster credentials.
   ".kube/",

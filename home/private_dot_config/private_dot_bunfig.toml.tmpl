@@ -1,0 +1,15 @@
+{{- /* Work Macs only: bun's login for the private package feed. bun doesn't
+       follow npm's globalconfig, so it can't use npm/auth.npmrc; it reads
+       this file, whose scopes win over npmrc's. Renders empty, so chezmoi
+       removes the file, elsewhere. Agents can't read it (see
+       .chezmoidata/agent_sandbox.toml), and bun skips it when it can't. */ -}}
+{{- if not .personal -}}
+{{- $packaging := .onepassword.items.packaging_token -}}
+{{- $registryURL := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.npm_registry_url) -}}
+{{- $username := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.username) -}}
+{{- $password := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.credential) -}}
+{{- $feed := printf "{ url = %s, username = %s, password = %s }" (printf "https:%sregistry/" $registryURL | toJson) ($username | toJson) ($password | toJson) }}
+[install.scopes]
+{{ $username | toJson }} = {{ $feed }}
+"mbx" = {{ $feed }}
+{{ end -}}
