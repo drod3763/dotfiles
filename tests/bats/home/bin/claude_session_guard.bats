@@ -90,3 +90,15 @@ decide() {
   run decide "${worktree}/home" Bash
   [ "${output}" = "allow" ]
 }
+
+@test "GIVEN the live source is a symlink into ~/Projects EXPECT it's still read-only" {
+  rm -rf "${FAKE_HOME}/.local/share/chezmoi"
+  mkdir -p "${FAKE_HOME}/Projects/chezmoi/.git"
+  ln -s "${FAKE_HOME}/Projects/chezmoi" "${FAKE_HOME}/.local/share/chezmoi"
+  for dir in "${FAKE_HOME}/.local/share/chezmoi" "${FAKE_HOME}/Projects/chezmoi"; do
+    run decide "${dir}" Bash
+    [ "${output}" = "deny" ]
+    run decide "${dir}" Read
+    [ "${output}" = "allow" ]
+  done
+}

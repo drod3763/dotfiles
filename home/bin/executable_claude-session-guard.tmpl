@@ -70,11 +70,9 @@ def in_linked_worktree(path, top):
     return False
 
 
-reaches_home = under(session, home) or under(home, session)
-if not reaches_home or any(under(session, os.path.join(home, d)) for d in WORK_DIRS):
-    sys.exit(0)
-
-source = os.path.join(home, SOURCE_DIR)
+# The live source comes first, resolved, so a symlink can't pass it off as a
+# project folder.
+source = resolve(os.path.join(home, SOURCE_DIR))
 if under(session, source):
     if in_linked_worktree(session, source) or data.get("tool_name") in SOURCE_TOOLS:
         sys.exit(0)
@@ -83,6 +81,10 @@ if under(session, source):
         "sandbox, so agents only read it here. Use EnterWorktree to move into a worktree, "
         "then run this there."
     )
+
+reaches_home = under(session, home) or under(home, session)
+if not reaches_home or any(under(session, os.path.join(home, d)) for d in WORK_DIRS):
+    sys.exit(0)
 
 deny(
     f"This session started in {session}, which would open your home folder to agent "
