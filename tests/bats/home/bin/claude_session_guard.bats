@@ -91,14 +91,16 @@ decide() {
   [ "${output}" = "allow" ]
 }
 
-@test "GIVEN the live source is a symlink into ~/Projects EXPECT it's still read-only" {
+# ~/Projects is writable from every project session, so a live source inside
+# it can't be kept read-only. The guard refuses that layout outright.
+@test "GIVEN the live source resolves inside ~/Projects EXPECT every session's tools are refused" {
   rm -rf "${FAKE_HOME}/.local/share/chezmoi"
   mkdir -p "${FAKE_HOME}/Projects/chezmoi/.git"
   ln -s "${FAKE_HOME}/Projects/chezmoi" "${FAKE_HOME}/.local/share/chezmoi"
-  for dir in "${FAKE_HOME}/.local/share/chezmoi" "${FAKE_HOME}/Projects/chezmoi"; do
-    run decide "${dir}" Bash
-    [ "${output}" = "deny" ]
-    run decide "${dir}" Read
-    [ "${output}" = "allow" ]
+  for dir in "${FAKE_HOME}/.local/share/chezmoi" "${FAKE_HOME}/Projects/chezmoi" "${FAKE_HOME}/Projects/app"; do
+    for tool in Bash Read; do
+      run decide "${dir}" "${tool}"
+      [ "${output}" = "deny" ]
+    done
   done
 }
