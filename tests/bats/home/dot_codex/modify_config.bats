@@ -99,3 +99,10 @@ print(value)' "$@"
   [ "${status}" -eq 0 ]
   [ "${output}" = "${live}" ]
 }
+
+@test "GIVEN the built-in read-only profile selected EXPECT the read-only agent profile" {
+  live=$'default_permissions = ":read-only"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get default_permissions)" = "agent-review" ]
+}

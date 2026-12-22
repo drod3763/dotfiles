@@ -6,9 +6,10 @@ chezmoi only sets the keys below and keeps the rest:
 - permissions.agent and permissions.agent-review, owned outright: whatever
   is there is replaced. They hide your home directory and re-open only the
   paths in .chezmoidata/agent_sandbox.toml.
-- default_permissions: "agent", unless agent-review is selected.
+- default_permissions: "agent", or "agent-review" when Codex was set to
+  read-only (default_permissions ":read-only", or a read-only sandbox_mode).
 - sandbox_mode and sandbox_workspace_write are dropped: Codex can't combine
-  them with default_permissions. A read-only sandbox_mode becomes agent-review.
+  them with default_permissions.
 
 When none of that changes anything, the file is passed through untouched.
 */ -}}
@@ -35,11 +36,10 @@ When none of that changes anything, the file is passed through untouched.
 {{- $_ := set $config "permissions" $permissions -}}
 
 {{- $selected := get $config "default_permissions" | default "" -}}
-{{- if not (has $selected (list "agent" "agent-review")) -}}
+{{- if or (eq $selected ":read-only") (and (eq $selected "") (eq (get $config "sandbox_mode" | default "") "read-only")) -}}
+{{-   $selected = "agent-review" -}}
+{{- else if not (has $selected (list "agent" "agent-review")) -}}
 {{-   $selected = "agent" -}}
-{{-   if eq (get $config "sandbox_mode" | default "") "read-only" -}}
-{{-     $selected = "agent-review" -}}
-{{-   end -}}
 {{- end -}}
 {{- $_ := set $config "default_permissions" $selected -}}
 {{- $config = omit $config "sandbox_mode" "sandbox_workspace_write" -}}
