@@ -12,7 +12,7 @@ exposed() {
   python3 - "${REPO_ROOT}/home/.chezmoidata/agent_sandbox.toml" "$@" <<'PY'
 import sys, tomllib
 data = tomllib.load(open(sys.argv[1], "rb"))["agent_sandbox"]
-readable = data["work_dirs"] + data["read"]
+readable = data["work_dirs"] + data["read"] + data.get("claude_read", [])
 denied = data.get("deny", [])
 
 def under(path, root):
@@ -41,6 +41,8 @@ PY
     .codex/auth.json \
     .cursor/mcp.json \
     .config/claude/.claude.json \
+    .config/claude/.credentials.json \
+    .config/claude/settings.json \
     .config/gh/hosts.yml \
     .config/git/credentials \
     .git-credentials \
@@ -64,7 +66,7 @@ hidden() {
   python3 - "${REPO_ROOT}/home/.chezmoidata/agent_sandbox.toml" "$@" <<'PY'
 import sys, tomllib
 data = tomllib.load(open(sys.argv[1], "rb"))["agent_sandbox"]
-readable = data["work_dirs"] + data["read"]
+readable = data["work_dirs"] + data["read"] + data.get("claude_read", [])
 for path in sys.argv[2:]:
     if not any(path == r or path.startswith(r.rstrip("/") + "/") for r in readable):
         print(path)

@@ -63,5 +63,15 @@ read = [
   "Library/Caches/zizmor",
 ]
 
+# Claude Code only: parts of its own config that plugins, skills and hooks
+# run from. Its settings and logins (settings.json, .claude.json,
+# .credentials.json) stay hidden.
+claude_read = [
+  ".config/claude/plugins",
+  ".config/claude/skills",
+  ".config/claude/hooks",
+  ".config/claude/moshi-plugin",
+]
+
 # Secrets inside the read paths above. These stay hidden.
 deny = [".cargo/credentials", ".cargo/credentials.toml"]

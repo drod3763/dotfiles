@@ -225,7 +225,7 @@ write_moshi_live() {
     and (.sandbox.filesystem.allowWrite | index("~/.local/share/chezmoi") == null)
     and (.sandbox.filesystem.allowRead | index("~/.zshenv") != null)
     and (.sandbox.filesystem.allowRead | index("~/.config/gh-agent") != null)
-    and .sandbox.filesystem.denyRead == ["~/.cargo/credentials", "~/.cargo/credentials.toml"]
+    and .sandbox.filesystem.denyRead == ["~/", "~/.cargo/credentials", "~/.cargo/credentials.toml"]
   ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
@@ -245,5 +245,19 @@ write_moshi_live() {
   run jq -e --slurpfile m "${MANAGED_FILE}" '
     .sandbox.filesystem.denyRead == ($m[0].sandbox.filesystem.denyRead + ["~/Projects/private"])
   ' "${OUTPUT_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
+# Starting Claude in ~ makes all of ~ a working directory. denyRead on ~ keeps
+# sandboxed commands to the allow list anyway, so the list has to re-open the
+# work dirs and the parts of Claude's own config its plugins and skills need.
+@test "GIVEN managed settings EXPECT home is hidden from sandboxed commands wherever Claude starts" {
+  run jq -e '
+    .sandbox.filesystem.denyRead[0] == "~/"
+    and (.sandbox.filesystem.allowRead | index("~/Projects") != null)
+    and (.sandbox.filesystem.allowRead | index("~/.config/claude/plugins") != null)
+    and (.sandbox.filesystem.allowRead | index("~/.config/claude/skills") != null)
+    and (.sandbox.filesystem.allowRead | map(select(test("claude/(settings|\\.claude|\\.credentials)"))) == [])
+  ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
 }
