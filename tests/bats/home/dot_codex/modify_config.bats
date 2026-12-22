@@ -134,3 +134,16 @@ print(value)' "$@"
   run --separate-stderr render <<<"${live}"
   [ "${status}" -ne 0 ]
 }
+
+@test "GIVEN a dormant write rule in the agent profile EXPECT the render fails instead of selecting it" {
+  live=$'default_permissions = ":workspace"\n\n[permissions.agent.filesystem]\n"/outside" = "write"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -ne 0 ]
+}
+
+@test "GIVEN write rules in an agent profile already selected EXPECT they're kept" {
+  live=$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"/outside" = "write"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem /outside)" = "write" ]
+}

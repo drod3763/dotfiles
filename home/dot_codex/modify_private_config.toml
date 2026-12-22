@@ -61,6 +61,11 @@
 {{- else if not (has $selected (list "" "agent" ":workspace" ":danger-full-access")) -}}
 {{-   fail (printf "~/.codex/config.toml selects permissions profile %q; add the deny_read paths to it, or select agent or agent-review, then apply again" $selected) -}}
 {{- end -}}
+{{- /* Selecting a profile must not switch on write rules it was holding
+       while unused. */ -}}
+{{- if and (ne $selected $default) (contains "\"write\"" (toJson (get (get $profiles $default) "filesystem" | default dict))) -}}
+{{-   fail (printf "~/.codex/config.toml: permissions.%s grants write access and isn't selected yet; remove the write rules or select it yourself, then apply again" $default) -}}
+{{- end -}}
 {{- $_ := set $config "default_permissions" $default -}}
 {{- $_ := unset $config "sandbox_mode" -}}
 {{- $_ := unset $config "sandbox_workspace_write" -}}
