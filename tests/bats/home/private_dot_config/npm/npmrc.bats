@@ -45,5 +45,15 @@ render() {
   run --separate-stderr render false private_auth.npmrc.tmpl
   [ "${status}" -eq 0 ]
   [[ ${output} == *:_password=* ]] || false
-  [[ ${output} == *@mbx:registry=* ]] || false
+}
+
+# Scope mappings aren't secret. Kept in npmrc, they still route private scopes
+# to the private feed when an agent can't read auth.npmrc, so a lookup fails
+# there instead of falling back to the public registry.
+@test "GIVEN a work Mac EXPECT private scopes map to the private feed in npmrc itself" {
+  run --separate-stderr render false executable_npmrc.tmpl
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *$'\n@mbx:registry=https:'* ]] || false
+  run --separate-stderr render false private_auth.npmrc.tmpl
+  [[ ${output} != *:registry=* ]] || false
 }

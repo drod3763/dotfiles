@@ -1,6 +1,6 @@
-{{- /* Work Macs only: the private package feed. Renders empty (so chezmoi
-       removes the file) elsewhere. Agents can't read it; see
-       .chezmoidata/agent_sandbox.toml. */ -}}
+{{- /* Work Macs only: the private package feed's credentials (npmrc maps
+       the scopes to the feed). Renders empty, so chezmoi removes the file,
+       elsewhere. Agents can't read it; see .chezmoidata/agent_sandbox.toml. */ -}}
 {{- if not .personal -}}
 {{- $packaging := .onepassword.items.packaging_token -}}
 {{- $workDomain := .onepassword.items.work_domain -}}
@@ -8,8 +8,6 @@
 {{- $username := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.username) -}}
 {{- $password := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.credential) -}}
 {{- $email := includeTemplate "onepassword_field.tmpl" (dict "item" $workDomain.item "vault" $workDomain.vault "field_id" $workDomain.fields.username) -}}
-@{{ $username -}}:registry=https:{{ $registryURL -}}registry/
-@mbx:registry=https:{{ $registryURL -}}registry/
 ; begin auth token
 {{ $registryURL -}}registry/:username={{- $username }}
 {{ $registryURL -}}registry/:_password={{- b64enc $password }}
