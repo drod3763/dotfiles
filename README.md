@@ -123,7 +123,7 @@ Schema reference and onboarding guide:
 
 Chezmoi source files in this repo are rendered and copied into your home directory.
 
-- `home/dot_zshrc.tmpl` becomes `~/.zshrc`
+- `home/private_dot_config/zsh/dot_zshrc.tmpl` becomes `~/.config/zsh/.zshrc` (`home/private_dot_zshenv` sets `ZDOTDIR`)
 - `home/dot_bashrc.tmpl` becomes `~/.bashrc`
 - `home/private_dot_config/...` becomes `~/.config/...`
 - `home/private_Library/...` becomes `~/Library/...`

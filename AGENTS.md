@@ -22,8 +22,8 @@ The shell manifest under `home/.chezmoidata/shell_manifest/` is central to this 
 # Format all files (primary linting command)
 mise exec -- treefmt --config-file home/treefmt.toml
 
-# Check shell scripts for issues
-mise exec -- shellcheck
+# Lint staged shell script templates after rendering them (also runs in the pre-commit hook)
+scripts/check_rendered_shell_templates.sh
 
 # Validate chezmoi templates
 chezmoi execute-template < file.tmpl
@@ -62,13 +62,13 @@ chezmoi data
 
 ```bash
 # Validate specific template
-chezmoi execute-template < home/dot_zshrc.tmpl
+chezmoi execute-template < home/private_dot_config/zsh/dot_zshrc.tmpl
 
-# Check specific shell script
-mise exec -- shellcheck home/.chezmoiscripts/macOS/run_onchange_before_install-packages.sh.tmpl
+# Check a specific shell script template (render first; shellcheck can't parse template syntax)
+chezmoi execute-template < home/.chezmoiscripts/macOS/run_onchange_before_install-packages.sh.tmpl | mise exec -- shellcheck -s bash -
 
 # Format specific file
-mise exec -- treefmt --config-file home/treefmt.toml home/dot_zshrc.tmpl
+mise exec -- treefmt --config-file home/treefmt.toml home/private_dot_config/zsh/dot_zshrc.tmpl
 ```
 
 ### Development Workflow
@@ -204,7 +204,7 @@ fi
 ## Destination Mapping
 
 - Files under `home/` render into `$HOME`
-- `home/dot_zshrc.tmpl` maps to `~/.zshrc`
+- `home/private_dot_config/zsh/dot_zshrc.tmpl` maps to `~/.config/zsh/.zshrc` (`home/private_dot_zshenv` sets `ZDOTDIR`)
 - `home/dot_bashrc.tmpl` maps to `~/.bashrc`
 - `home/private_dot_config/...` maps to `~/.config/...`
 - `home/private_Library/...` maps to `~/Library/...`
@@ -246,14 +246,14 @@ fi
 ## Quality Tools
 
 - **treefmt**: Multi-language formatter (primary formatting tool)
-- **shellcheck**: Static shell analysis with custom rules
+- **shellcheck**: Static shell analysis (run by treefmt on `*.sh`/`*.bash`, and on rendered templates by `scripts/check_rendered_shell_templates.sh`)
 - **chezmoi**: Template validation and diff capabilities
-- **nix flake**: Reproducible development environment
+- **nix flake**: nix-darwin system configuration for the personal MacBook (dev tools come from `mise.toml`)
 
 ## Testing Approach
 
-- Manual testing on target machines
+- Bats suite: `scripts/run_bats_tests.sh` (runs `bats -r tests/bats`; see the `testing` skill)
+- Rendered shell-template lint: `scripts/check_rendered_shell_templates.sh` (also in `.githooks/pre-commit`)
 - Template validation via `chezmoi execute-template`
-- Static analysis via shellcheck
 - Dry-run with `chezmoi apply --dry-run`
-- Platform-specific testing on macOS/Linux/Windows
+- Manual testing on target machines for platform-specific behavior (macOS/Linux/Windows)
