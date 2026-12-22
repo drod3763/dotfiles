@@ -1,0 +1,58 @@
+# What AI agents (Claude Code and Codex) can read in your home directory.
+# Their sandboxes hide all of ~ and re-open only the paths below, so a secret
+# file nobody thought to list stays hidden. Paths are relative to ~.
+
+[agent_sandbox]
+# Where agents work: readable everywhere, writable where each tool allows.
+work_dirs = ["Projects", ".local/share/chezmoi"]
+
+# Read-only paths agent shells and toolchains need.
+read = [
+  # zsh reads this first in every shell. It holds the agent-shell setup
+  # (GitHub agent token, git rewrites, the chezmoi shim on PATH).
+  ".zshenv",
+  # The agent's own GitHub token and gh config.
+  ".config/gh-agent",
+  # The chezmoi shim and chezmoi-agent, plus the config they copy settings from.
+  ".local/shims",
+  ".local/bin",
+  ".local/libexec",
+  "bin",
+  ".config/chezmoi/chezmoi.toml",
+  ".config/chezmoi/chezmoi-agent.toml",
+  # git identity and settings.
+  ".gitconfig",
+  ".config/git",
+  # Toolchains and their config.
+  ".config/mise",
+  ".local/state/mise",
+  "Library/Application Support/mise",
+  "Library/Logs/mise",
+  ".cargo",
+  ".rustup",
+  "Library/Application Support/go",
+  ".bun",
+  ".agents",
+  ".config/npm/npmrc",
+  ".config/worktrunk",
+  ".config/ripgrep",
+  ".config/bat",
+  ".config/delta",
+  ".config/shellcheckrc",
+  ".config/curlrc",
+  # Build and package caches.
+  "Library/Caches/mise",
+  "Library/Caches/go-build",
+  "Library/Caches/Homebrew",
+  "Library/Caches/bun",
+  "Library/Caches/npm",
+  "Library/Caches/node-gyp",
+  "Library/Caches/pip",
+  "Library/Caches/uv",
+  "Library/Caches/python",
+  "Library/Caches/treefmt",
+  "Library/Caches/zizmor",
+]
+
+# Secrets inside the read paths above. These stay hidden.
+deny = [".cargo/credentials", ".cargo/credentials.toml"]
