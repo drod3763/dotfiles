@@ -24,7 +24,8 @@ setup() {
 render_script() {
   local override_file="${TEST_TMPDIR}/override.json"
   printf '{"personal":%s}\n' "${1}" >"${override_file}"
-  chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override_file}" <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
+  chezmoi_private_config "${TEST_TMPDIR}/config.json"
+  chezmoi_execute_template --config "${TEST_TMPDIR}/config.json" --config-format json --source "${REPO_ROOT}/home" --override-data-file "${override_file}" <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
   chmod +x "${RENDERED_SCRIPT}"
 }
 
@@ -91,7 +92,7 @@ JSON
 # can't read the agent PAT. It must not fall back to the broader MCP PAT.
 @test "GIVEN a personal Mac in service-account mode EXPECT no MCP PAT is rendered" {
   config="${TEST_TMPDIR}/chezmoi.toml"
-  printf '[onepassword]\nmode = "service"\n[data]\npersonal = true\n' >"${config}"
+  printf 'scriptTempDir = "%s/.local/state/chezmoi-private"\n[onepassword]\nmode = "service"\n[data]\npersonal = true\n' "${HOME}" >"${config}"
 
   OP_SERVICE_ACCOUNT_TOKEN=mock chezmoi_execute_template --config "${config}" \
     --source "${REPO_ROOT}/home" <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
