@@ -236,3 +236,8 @@ print(value)' "$@"
   run --separate-stderr render <<<$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n".config/aws/credentials" = "read"\n'
   [ "${status}" -ne 0 ]
 }
+
+@test "GIVEN deny rules for folders named read or write EXPECT they're kept, not mistaken for grants" {
+  run --separate-stderr render <<<$'default_permissions = "agent"\n\n[permissions.agent.filesystem.":workspace_roots"]\n"read" = "deny"\n"write" = "deny"\n\n[permissions.agent-review]\nextends = ":read-only"\n\n[permissions.agent-review.filesystem]\n"/x/write" = "deny"\n\n[permissions.agent-review.filesystem.":workspace_roots"]\n"write" = "deny"\n'
+  [ "${status}" -eq 0 ]
+}

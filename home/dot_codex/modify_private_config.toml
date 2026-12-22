@@ -38,7 +38,7 @@
 {{-   if hasKey $profiles $name -}}
 {{-     $live := get $profiles $name | default dict -}}
 {{-     $_ := set $existing $name $live -}}
-{{-     if and (eq $name "agent-review") (or (ne (get $live "extends" | default "" | toString) ":read-only") (contains "\"write\"" (toJson (get $live "filesystem" | default dict)))) -}}
+{{-     if and (eq $name "agent-review") (or (ne (get $live "extends" | default "" | toString) ":read-only") (regexMatch `:"write"` (toJson (get $live "filesystem" | default dict)))) -}}
 {{-       fail "~/.codex/config.toml: permissions.agent-review must stay read-only (extends = \":read-only\", no write rules); fix it, then apply again" -}}
 {{-     end -}}
 {{-     $filesystem := deepCopy (get $live "filesystem" | default dict) -}}
@@ -49,7 +49,7 @@
            denied path in a form that can't be matched here, so any grant
            written that way stops the render. Denials are kept. */ -}}
 {{-     range $path, $access := $filesystem -}}
-{{-       $grants := or (and (kindIs "map" $access) (regexMatch `"(read|write)"` (toJson $access))) (and (regexMatch `[*?\[]` $path) (ne (toString $access) "deny")) -}}
+{{-       $grants := or (and (kindIs "map" $access) (regexMatch `:"(read|write)"` (toJson $access))) (and (regexMatch `[*?\[]` $path) (ne (toString $access) "deny")) -}}
 {{-       if $grants -}}
 {{-         fail (printf "~/.codex/config.toml: permissions.%s.filesystem rule %q grants access through a nested table or glob, which could reopen a path agents must not read; make it deny or remove it, then apply again" $name $path) -}}
 {{-       end -}}
@@ -100,7 +100,7 @@
 {{- if and (ne $selected $default) (hasKey $existing $default) -}}
 {{-   $live := get $existing $default -}}
 {{-   $extra := without (keys $live) "extends" "filesystem" -}}
-{{-   if or $extra (ne (get $live "extends" | default "" | toString) (get $managed $default)) (contains "\"write\"" (toJson (get $live "filesystem" | default dict))) -}}
+{{-   if or $extra (ne (get $live "extends" | default "" | toString) (get $managed $default)) (regexMatch `:"write"` (toJson (get $live "filesystem" | default dict))) -}}
 {{-     fail (printf "~/.codex/config.toml: permissions.%s already exists with its own parent, write rules or other settings and isn't selected; select it yourself or remove it, then apply again" $default) -}}
 {{-   end -}}
 {{- end -}}
