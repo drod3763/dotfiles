@@ -58,3 +58,23 @@ PY
   run exposed .cargo/credentials .cargo/credentials.toml
   [ -z "${output}" ]
 }
+
+# Prints each required path (relative to ~) the allow list doesn't cover.
+hidden() {
+  python3 - "${REPO_ROOT}/home/.chezmoidata/agent_sandbox.toml" "$@" <<'PY'
+import sys, tomllib
+data = tomllib.load(open(sys.argv[1], "rb"))["agent_sandbox"]
+readable = data["work_dirs"] + data["read"]
+for path in sys.argv[2:]:
+    if not any(path == r or path.startswith(r.rstrip("/") + "/") for r in readable):
+        print(path)
+PY
+}
+
+# Agent shells rely on these to load the agent token and put the chezmoi shim
+# first on PATH (.zprofile redoes that after macOS login shells reorder PATH).
+@test "GIVEN the allow list EXPECT the agent shell setup files are readable" {
+  run hidden .zshenv .config/zsh/.zprofile .config/gh-agent/token .local/shims/chezmoi
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}

@@ -11,6 +11,9 @@ read = [
   # zsh reads this first in every shell. It holds the agent-shell setup
   # (GitHub agent token, git rewrites, the chezmoi shim on PATH).
   ".zshenv",
+  # macOS login shells reorder PATH after .zshenv; this puts the chezmoi shim
+  # back first.
+  ".config/zsh/.zprofile",
   # The agent's own GitHub token and gh config.
   ".config/gh-agent",
   # The live chezmoi source, read-only: real chezmoi runs its hooks outside
