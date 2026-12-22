@@ -1,6 +1,7 @@
-{{- /* Work Macs only: the private package feed's login, for npm (auth.npmrc,
-       loaded as its globalconfig) and pnpm (a managed block in its global rc; pnpm ignores
-       globalconfig). Agents can read neither; see .chezmoidata/agent_sandbox.toml. */ -}}
+{{- /* Work Macs only: the private package feed's login, rendered into
+       auth.npmrc. npm loads it through npmrc's globalconfig line and pnpm
+       through NPM_CONFIG_GLOBALCONFIG (it ignores the line). Agents can't read
+       it; see .chezmoidata/agent_sandbox.toml. */ -}}
 {{- if not .personal -}}
 {{- $packaging := .onepassword.items.packaging_token -}}
 {{- $workDomain := .onepassword.items.work_domain -}}

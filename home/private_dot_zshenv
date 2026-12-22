@@ -42,6 +42,8 @@ if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
   # npm and bun read an npmrc without the feed login. Your own npmrc, where
   # `npm login` saves tokens, is outside what agents can read.
   export NPM_CONFIG_USERCONFIG="${HOME}/.config/npm/agent.npmrc"
+  # The work feed's login, which agents can't read anyway.
+  unset NPM_CONFIG_GLOBALCONFIG
 fi
 integer _git_config_n=${GIT_CONFIG_COUNT:-0}
 if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]] && ! [[ _git_config_n -ge 8 &&

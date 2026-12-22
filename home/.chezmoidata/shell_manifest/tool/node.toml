@@ -20,3 +20,18 @@ when_tool = "mise"
 [shell_manifest.entries.node-tooling.exports.NPM_CONFIG_USERCONFIG]
 kind = "literal"
 value = "${XDG_CONFIG_HOME}/npm/npmrc"
+
+# Work Macs: the private feed's login is in auth.npmrc. npm also finds it
+# through npmrc's globalconfig line, but pnpm only reads the global config from
+# this variable, so both get it here and pnpm's own rc is never touched.
+# Agent shells drop it (~/.zshenv): they can't read the file.
+[shell_manifest.entries.node-tooling-work]
+priority = 246
+
+[shell_manifest.entries.node-tooling-work.rules]
+when_tool = "mise"
+when_personal = "false"
+
+[shell_manifest.entries.node-tooling-work.exports.NPM_CONFIG_GLOBALCONFIG]
+kind = "literal"
+value = "${XDG_CONFIG_HOME}/npm/auth.npmrc"

@@ -125,40 +125,33 @@ assert c["telemetry"] is False and s["other"] == "https://other.example/", c'
   [ "${output}" = "/elsewhere" ]
 }
 
-# pnpm ignores npmrc's globalconfig (checked with pnpm 10.34.10), so on work
-# Macs it gets the feed login from its own global rc, which agents can't read.
-# chezmoi manages only the login block there; other pnpm settings stay.
-render_pnpm_rc() {
+# pnpm ignores the globalconfig line in npmrc but reads NPM_CONFIG_GLOBALCONFIG
+# from the environment (checked with pnpm 10.34.10), so work Macs export it:
+# npm and pnpm then share auth.npmrc, and pnpm's own rc stays yours.
+render_exports() {
   printf '{"personal": %s}\n' "$1" >"${OVERRIDE}"
   chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${OVERRIDE}" \
-    --with-stdin "$(cat "${REPO_ROOT}/home/private_dot_config/pnpm/modify_private_rc")"
+    <"${REPO_ROOT}/home/private_dot_config/zsh/private_sections/private_exports.zsh.tmpl"
 }
 
-@test "GIVEN a work Mac and pnpm settings of your own EXPECT the login is added and they're kept" {
-  run --separate-stderr render_pnpm_rc false <<<'store-dir=/Volumes/store'
+@test "GIVEN a work Mac EXPECT shells point npm and pnpm at auth.npmrc" {
+  run --separate-stderr render_exports false
   [ "${status}" -eq 0 ]
-  [[ ${output} == *'store-dir=/Volumes/store'* ]] || false
-  [[ ${output} == *':_password='* ]] || false
+  [[ ${output} == *'NPM_CONFIG_GLOBALCONFIG="${XDG_CONFIG_HOME}/npm/auth.npmrc"'* ]] || false
 }
 
-@test "GIVEN a work Mac and an older login EXPECT exactly one, current login" {
-  old=$'store-dir=/Volumes/store\n; begin auth token\n//old.example/:_password=c3RhbGU=\n; end auth token\n'
-  run --separate-stderr render_pnpm_rc false <<<"${old}"
+@test "GIVEN a personal Mac EXPECT no global npm config is set" {
+  run --separate-stderr render_exports true
   [ "${status}" -eq 0 ]
-  [[ ${output} != *'c3RhbGU='* ]] || false
-  [ "$(grep -c '^; begin auth token' <<<"${output}")" = "1" ]
+  [[ ${output} != *NPM_CONFIG_GLOBALCONFIG* ]] || false
 }
 
-@test "GIVEN a Mac switched to personal EXPECT the work login is removed and other settings kept" {
-  old=$'store-dir=/Volumes/store\n; begin auth token\n//old.example/:_password=c3RhbGU=\n; end auth token\n'
-  run --separate-stderr render_pnpm_rc true <<<"${old}"
-  [ "${status}" -eq 0 ]
-  [[ ${output} != *'_password'* ]] || false
-  [[ ${output} == *'store-dir=/Volumes/store'* ]] || false
+@test "GIVEN an agent shell EXPECT the global npm config is dropped, since agents can't read it" {
+  run env -i HOME="${BATS_TEST_TMPDIR}" CLAUDECODE=1 NPM_CONFIG_GLOBALCONFIG=/somewhere \
+    zsh -c 'source "$1"; printf "%s\n" "${NPM_CONFIG_GLOBALCONFIG-unset}"' _ "${REPO_ROOT}/home/private_dot_zshenv"
+  [ "${output}" = "unset" ]
 }
 
-@test "GIVEN a personal Mac without a pnpm rc EXPECT none is written" {
-  run --separate-stderr render_pnpm_rc true </dev/null
-  [ "${status}" -eq 0 ]
-  [ -z "${output}" ]
+@test "GIVEN the source EXPECT chezmoi doesn't manage pnpm's rc" {
+  [[ ! -e "${REPO_ROOT}/home/private_dot_config/pnpm" ]] || false
 }
