@@ -88,10 +88,10 @@
     },
     "filesystem": {
       "allowRead": [
-{{- range $i, $path := concat .agent_sandbox.work_dirs .agent_sandbox.read }}
-        {{- if $i }},{{ end }}
-        {{ printf "~/%s" $path | toJson }}
+{{- range concat .agent_sandbox.work_dirs .agent_sandbox.read }}
+        {{ printf "~/%s" . | toJson }},
 {{- end }}
+        {{ .chezmoi.workingTree | toJson }}
       ],
       "denyRead": [
 {{- range $i, $path := .agent_sandbox.deny }}
@@ -126,7 +126,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "{{ .chezmoi.homeDir }}/bin/claude-session-guard"
+            "command": "{{ .chezmoi.homeDir }}/bin/claude-session-guard || exit 2"
           }
         ]
       }

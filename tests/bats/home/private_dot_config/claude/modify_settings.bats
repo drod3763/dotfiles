@@ -218,12 +218,12 @@ write_moshi_live() {
 }
 
 @test "GIVEN managed settings EXPECT reads outside the working dirs are blocked, with the agent allow list" {
-  run jq -e --arg home "${HOME}" '
+  run jq -e --arg home "${HOME}" --arg source "${REPO_ROOT}" '
     .permissions.blockReadsOutsideWorkingDirectories == true
     and .permissions.blockWritesOutsideWorkingDirectories == true
     and .permissions.additionalDirectories == [$home + "/Projects"]
-    and (.sandbox.filesystem.allowRead | index("~/.local/share/chezmoi") != null)
-    and (.sandbox.filesystem.allowWrite | index("~/.local/share/chezmoi") == null)
+    and (.sandbox.filesystem.allowRead | index($source) != null)
+    and (.sandbox.filesystem.allowWrite | index($source) == null)
     and (.sandbox.filesystem.allowRead | index("~/.zshenv") != null)
     and (.sandbox.filesystem.allowRead | index("~/.config/gh-agent") != null)
     and .sandbox.filesystem.denyRead == []
@@ -251,7 +251,9 @@ write_moshi_live() {
 
 
 @test "GIVEN managed settings EXPECT every tool goes through the session guard" {
-  run jq -e --arg cmd "${HOME}/bin/claude-session-guard" '
+  # Exit 2 blocks the call, so a missing or broken guard refuses tools instead
+  # of letting them through.
+  run jq -e --arg cmd "${HOME}/bin/claude-session-guard || exit 2" '
     any(.hooks.PreToolUse[]; .matcher == "*" and any(.hooks[]; .command == $cmd))
   ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]

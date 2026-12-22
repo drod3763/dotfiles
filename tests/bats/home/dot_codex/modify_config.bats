@@ -42,6 +42,7 @@ print(value)' "$@"
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/Projects')" = "read" ]
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/.zshenv')" = "read" ]
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/.cargo/bin')" = "read" ]
+    [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem "${REPO_ROOT}")" = "read" ]
   done
 }
 

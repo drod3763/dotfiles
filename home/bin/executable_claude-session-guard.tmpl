@@ -3,7 +3,7 @@
 #
 # Claude's file tools and its Bash sandbox open the folder a session starts in.
 # Started in ~, above it, or in a folder in ~ that isn't ~/Projects or the
-# chezmoi source, that would put your secrets in reach, so this hook refuses
+# chezmoi source (chezmoi's working tree), that would put your secrets in reach, so this hook refuses
 # every tool call there. Sessions in a project, its worktrees, or anywhere
 # outside ~ run normally, limited by Claude's own working-directory blocks.
 #
@@ -16,7 +16,7 @@ import os
 import sys
 
 WORK_DIRS = {{ .agent_sandbox.work_dirs | toJson }}
-SOURCE_DIR = ".local/share/chezmoi"
+SOURCE = {{ .chezmoi.workingTree | toJson }}
 # Tools that can't change files. Anything else waits for EnterWorktree.
 SOURCE_TOOLS = {
     "Read", "Grep", "Glob", "LSP", "EnterWorktree", "AskUserQuestion", "TodoWrite",
@@ -70,16 +70,26 @@ def in_linked_worktree(path, top):
     return False
 
 
-# The live source must be a real folder at its usual path. A symlink to
-# anywhere else could put it inside a folder agent sessions can write (a
-# project, or the parent of a session started outside ~), so refuse that
-# layout everywhere rather than guess where it's safe.
-source = os.path.join(home, SOURCE_DIR)
+# The live source must be a real folder, outside every folder agent sessions
+# can write, and no session may start above it (its working directory would
+# include the source). Anything else, refuse every tool rather than guess.
+source = os.path.normpath(SOURCE)
 if resolve(source) != source:
     deny(
-        f"The live chezmoi source {source} resolves to {resolve(source)}. Agents can "
-        "only be kept out of it as a real folder at its usual path, so tools are off "
-        "until it's moved back there. Then restart Claude."
+        f"The live chezmoi source {source} resolves to {resolve(source)}. Agents can only "
+        "be kept out of it as a real folder, so tools are off until it is one. Then "
+        "restart Claude."
+    )
+if any(under(source, os.path.join(home, d)) for d in WORK_DIRS):
+    deny(
+        f"The live chezmoi source {source} is inside a folder every agent session can "
+        "write, so real chezmoi could run what agents put there. Move it out, then "
+        "restart Claude."
+    )
+if under(source, session) and session != source:
+    deny(
+        f"This session started in {session}, which contains the live chezmoi source. "
+        "Start Claude in the source itself, a project, or a worktree instead."
     )
 if under(session, source):
     if in_linked_worktree(session, source) or data.get("tool_name") in SOURCE_TOOLS:
