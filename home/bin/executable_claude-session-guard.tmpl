@@ -70,16 +70,16 @@ def in_linked_worktree(path, top):
     return False
 
 
-# The live source comes first, resolved, so a symlink can't pass it off as a
-# project folder.
-source = resolve(os.path.join(home, SOURCE_DIR))
-# Every project session can write ~/Projects, so a live source inside it can't
-# be kept read-only. Refuse that layout everywhere rather than guess.
-if any(under(source, os.path.join(home, d)) for d in WORK_DIRS):
+# The live source must be a real folder at its usual path. A symlink to
+# anywhere else could put it inside a folder agent sessions can write (a
+# project, or the parent of a session started outside ~), so refuse that
+# layout everywhere rather than guess where it's safe.
+source = os.path.join(home, SOURCE_DIR)
+if resolve(source) != source:
     deny(
-        f"The live chezmoi source resolves to {source}, inside a folder every agent "
-        "session can write, so real chezmoi could run what agents put there. Move it "
-        "out (back to ~/.local/share/chezmoi as a real folder), then restart Claude."
+        f"The live chezmoi source {source} resolves to {resolve(source)}. Agents can "
+        "only be kept out of it as a real folder at its usual path, so tools are off "
+        "until it's moved back there. Then restart Claude."
     )
 if under(session, source):
     if in_linked_worktree(session, source) or data.get("tool_name") in SOURCE_TOOLS:

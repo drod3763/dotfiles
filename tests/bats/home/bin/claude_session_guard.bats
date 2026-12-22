@@ -104,3 +104,16 @@ decide() {
     done
   done
 }
+
+@test "GIVEN the live source moved outside ~ EXPECT every session's tools are refused, its parent included" {
+  rm -rf "${FAKE_HOME}/.local/share/chezmoi"
+  dev="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/Dev"
+  mkdir -p "${dev}/dotfiles/.git" "${dev}/other"
+  ln -s "${dev}/dotfiles" "${FAKE_HOME}/.local/share/chezmoi"
+  for dir in "${dev}" "${dev}/dotfiles" "${dev}/other" "${FAKE_HOME}/Projects/app"; do
+    for tool in Edit Bash; do
+      run decide "${dir}" "${tool}"
+      [ "${output}" = "deny" ]
+    done
+  done
+}
