@@ -35,38 +35,32 @@ so it gets the default path instead of failing.
 {{-       fail (printf "%s is a symlink. The chezmoi source and the folders above it must be real folders, so agents can't reach it through one. Replace it with a folder, then apply again." $path) -}}
 {{-     end -}}
 {{-   end -}}
-{{- /* chezmoi runs its hooks outside any sandbox, so every full path a hook
-       names (its command, script or arguments) must be one agents can't
-       change: exactly inside the live source, or in a system bin folder.
-       Anything else is refused, other spellings of those included (the macOS
-       Data volume, other case), as is any "..". Paths inside the source must
-       be reached through real folders. */ -}}
-{{-   $systemBins := list "/bin/" "/sbin/" "/usr/bin/" "/usr/sbin/" "/usr/local/bin/" "/opt/homebrew/bin/" -}}
+{{- /* chezmoi runs its hooks outside any sandbox, and a hook can run anything,
+       so no hook is checked piecemeal: the only one allowed is the hook
+       .chezmoi.toml.tmpl writes, bash running the source's own pre-read script
+       with the 1Password mode. Any other hook stops the render. The script
+       must be reached through real folders. */ -}}
+{{-   $hookScript := printf "%s/scripts/hooks/read-source-state-pre.sh" $workingTree -}}
 {{-   range $event, $hook := .chezmoi.config.hooks -}}
 {{-     range $phase := list "pre" "post" -}}
 {{-       $run := get $hook $phase | default dict -}}
-{{-       range concat (list (get $run "command") (get $run "script")) ((get $run "args") | default list) -}}
-{{-         $target := replace "\\" "/" (toString .) -}}
-{{-         if or (hasPrefix "/" $target) (regexMatch "^[A-Za-z]:/" $target) -}}
-{{-           $inSource := hasPrefix (printf "%s/" $workingTree) $target -}}
-{{-           $inSystem := false -}}
-{{-           range $systemBins -}}
-{{-             if hasPrefix . $target -}}
-{{-               $inSystem = true -}}
-{{-             end -}}
-{{-           end -}}
-{{-           if or (regexMatch "(^|/)\\.\\.(/|$)" $target) (not (or $inSource $inSystem)) -}}
-{{-             fail (printf "The chezmoi %s %s hook names %s. Hooks run outside any sandbox, so their paths must be inside the live source %s or a system bin folder (%s), spelled exactly, with no \"..\". Change it, then apply again." $event $phase $target $workingTree (join ", " $systemBins)) -}}
-{{-           end -}}
-{{-           if hasPrefix (printf "%s/" $workingTree) $target -}}
-{{-             $path := $workingTree -}}
-{{-             range splitList "/" (trimPrefix (printf "%s/" $workingTree) $target) -}}
-{{-               $path = printf "%s/%s" $path . -}}
-{{-               $info := lstat $path -}}
-{{-               if and $info (eq (toString $info.type) "symlink") -}}
-{{-                 fail (printf "%s is a symlink, on the path to a chezmoi hook that runs outside any sandbox. Replace it with a real folder or file, then apply again." $path) -}}
-{{-               end -}}
-{{-             end -}}
+{{-       $command := toString (get $run "command") -}}
+{{-       $script := toString (get $run "script") -}}
+{{-       $args := (get $run "args") | default list -}}
+{{-       if or $command $script $args -}}
+{{-         $managed := and (eq $event "read-source-state") (eq $phase "pre") (eq $command "bash") (eq $script "") (eq (len $args) 2) -}}
+{{-         if $managed -}}
+{{-           $managed = and (eq (replace "\\" "/" (toString (index $args 0))) $hookScript) (has (toString (index $args 1)) (list "account" "service")) -}}
+{{-         end -}}
+{{-         if not $managed -}}
+{{-           fail (printf "chezmoi's %s %s hook (%s %s %v) isn't the one this repo manages. Hooks run outside any sandbox, so only bash %s <account|service> is allowed. Remove or change it, then apply again." $event $phase $command $script $args $hookScript) -}}
+{{-         end -}}
+{{-         $path := $workingTree -}}
+{{-         range splitList "/" (trimPrefix (printf "%s/" $workingTree) $hookScript) -}}
+{{-           $path = printf "%s/%s" $path . -}}
+{{-           $info := lstat $path -}}
+{{-           if and $info (eq (toString $info.type) "symlink") -}}
+{{-             fail (printf "%s is a symlink, on the path to a chezmoi hook that runs outside any sandbox. Replace it with a real folder or file, then apply again." $path) -}}
 {{-           end -}}
 {{-         end -}}
 {{-       end -}}

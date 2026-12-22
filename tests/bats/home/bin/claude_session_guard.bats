@@ -174,68 +174,50 @@ decide() {
   [[ ${stderr} == *symlink* ]] || false
 }
 
-# chezmoi runs its hooks outside any sandbox; a hook script reached through a
-# symlink into ~/Projects would be agent-writable.
-@test "GIVEN a hook script under the source reached through a symlink EXPECT nothing renders" {
+# chezmoi runs its hooks outside any sandbox. The only hook allowed is the one
+# .chezmoi.toml.tmpl writes: bash running the source's own pre-read script.
+hook_config() {
+  printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\n%b\n' "$1" >"${BATS_TEST_TMPDIR}/hook-config.toml"
+  printf '%s' "${BATS_TEST_TMPDIR}/hook-config.toml"
+}
+
+@test "GIVEN the managed hook EXPECT it renders" {
   tree="${FAKE_HOME}/.local/share/chezmoi"
-  mkdir -p "${FAKE_HOME}/Projects/hooks"
-  : >"${FAKE_HOME}/Projects/hooks/read-source-state-pre.sh"
-  mkdir -p "${tree}/scripts"
-  ln -s "${FAKE_HOME}/Projects/hooks" "${tree}/scripts/hooks"
-  hook_config="${BATS_TEST_TMPDIR}/hook-config.toml"
-  printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\ncommand = "bash"\nargs = ["%s/scripts/hooks/read-source-state-pre.sh"]\n' "${tree}" >"${hook_config}"
-  CONFIG="${hook_config}" run --separate-stderr render_guard "${tree}"
-  [ "${status}" -ne 0 ] || { echo "rendered with scripts/hooks a symlink"; false; }
-  [[ ${stderr} == *symlink* ]] || false
-  rm "${tree}/scripts/hooks"
   mkdir -p "${tree}/scripts/hooks"
   : >"${tree}/scripts/hooks/read-source-state-pre.sh"
-  CONFIG="${hook_config}" render_guard "${tree}"
-}
-
-@test "GIVEN a hook script outside the live source EXPECT nothing renders" {
-  tree="${FAKE_HOME}/.local/share/chezmoi"
-  mkdir -p "${FAKE_HOME}/Projects/checkout/scripts/hooks"
-  : >"${FAKE_HOME}/Projects/checkout/scripts/hooks/read-source-state-pre.sh"
-  hook_config="${BATS_TEST_TMPDIR}/hook-config.toml"
-  printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\ncommand = "bash"\nargs = ["%s/Projects/checkout/scripts/hooks/read-source-state-pre.sh", "account"]\n' "${FAKE_HOME}" >"${hook_config}"
-  CONFIG="${hook_config}" run --separate-stderr render_guard "${tree}"
-  [ "${status}" -ne 0 ] || { echo "rendered with a hook outside the source"; false; }
-}
-
-@test "GIVEN a hook command, or a .. path, reaching an agent-writable folder EXPECT nothing renders" {
-  tree="${FAKE_HOME}/.local/share/chezmoi"
-  mkdir -p "${FAKE_HOME}/Projects/hooks" "${tree}/scripts"
-  printf '#!/bin/sh\n' >"${FAKE_HOME}/Projects/hooks/pre.sh"
-  chmod +x "${FAKE_HOME}/Projects/hooks/pre.sh"
-  hook_config="${BATS_TEST_TMPDIR}/hook-config.toml"
-  for hook in \
-    "command = \"${FAKE_HOME}/Projects/hooks/pre.sh\"" \
-    "command = \"sh\"\nargs = [\"${tree}/scripts/../../../../Projects/hooks/pre.sh\"]"; do
-    printf "[data]\npersonal = true\n[hooks.read-source-state.pre]\n${hook}\n" >"${hook_config}"
-    CONFIG="${hook_config}" run --separate-stderr render_guard "${tree}"
-    [ "${status}" -ne 0 ] || { echo "rendered with: ${hook}"; false; }
+  for mode in account service; do
+    CONFIG="$(hook_config "command = \"bash\"\nargs = [\"${tree}/scripts/hooks/read-source-state-pre.sh\", \"${mode}\"]")" render_guard "${tree}"
   done
-  # A system command is fine.
-  printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\ncommand = "/usr/bin/true"\n' >"${hook_config}"
-  CONFIG="${hook_config}" render_guard "${tree}"
 }
 
-@test "GIVEN another spelling of an agent-writable path in a hook EXPECT nothing renders" {
+@test "GIVEN any other hook EXPECT nothing renders" {
   tree="${FAKE_HOME}/.local/share/chezmoi"
-  hook_config="${BATS_TEST_TMPDIR}/hook-config.toml"
-  mkdir -p "${FAKE_HOME}/Projects/hooks"
+  script="${tree}/scripts/hooks/read-source-state-pre.sh"
+  mkdir -p "${tree}/scripts/hooks" "${FAKE_HOME}/Projects/hooks"
+  : >"${script}"
   printf '#!/bin/sh\n' >"${FAKE_HOME}/Projects/hooks/pre.sh"
   chmod +x "${FAKE_HOME}/Projects/hooks/pre.sh"
-  # Each names that same executable: through the Data volume, in other case,
-  # and through the temp folder spelled in capitals.
-  temp_upper="$(printf '%s' "${FAKE_HOME}" | sed 's|^/private/tmp/|/PRIVATE/TMP/|')"
-  for path in "/System/Volumes/Data${FAKE_HOME}/Projects/hooks/pre.sh" \
-    "${FAKE_HOME}/PROJECTS/hooks/pre.sh" "${temp_upper}/Projects/hooks/pre.sh"; do
-    [[ -x ${path} ]] || { echo "test setup: ${path} isn't reachable"; false; }
-    printf '[data]\npersonal = true\n[hooks.read-source-state.pre]\ncommand = "%s"\n' "${path}" >"${hook_config}"
-    CONFIG="${hook_config}" run --separate-stderr render_guard "${tree}"
-    [ "${status}" -ne 0 ] || { echo "rendered with ${path}"; false; }
+  for hook in \
+    "command = \"bash\"\nargs = [\"-c\", \"true ${FAKE_HOME}/Projects/hooks/pre.sh\"]" \
+    "command = \"/usr/bin/true\"" \
+    "command = \"${FAKE_HOME}/Projects/hooks/pre.sh\"" \
+    "command = \"bash\"\nargs = [\"${FAKE_HOME}/Projects/hooks/pre.sh\", \"account\"]" \
+    "command = \"bash\"\nargs = [\"${tree}/scripts/hooks/../../../../../Projects/hooks/pre.sh\", \"account\"]" \
+    "command = \"bash\"\nargs = [\"${script}\", \"account\", \"extra\"]" \
+    "command = \"bash\"\nargs = [\"${script}\", \"/tmp\"]" \
+    "command = \"sh\"\nargs = [\"${script}\", \"account\"]"; do
+    CONFIG="$(hook_config "${hook}")" run --separate-stderr render_guard "${tree}"
+    [ "${status}" -ne 0 ] || { echo "rendered with: ${hook}"; false; }
     [[ ${stderr} == *hook* ]] || { echo "failed for another reason: ${stderr}"; false; }
   done
+}
+
+@test "GIVEN the managed hook's script reached through a symlink EXPECT nothing renders" {
+  tree="${FAKE_HOME}/.local/share/chezmoi"
+  mkdir -p "${FAKE_HOME}/Projects/hooks" "${tree}/scripts"
+  : >"${FAKE_HOME}/Projects/hooks/read-source-state-pre.sh"
+  ln -s "${FAKE_HOME}/Projects/hooks" "${tree}/scripts/hooks"
+  CONFIG="$(hook_config "command = \"bash\"\nargs = [\"${tree}/scripts/hooks/read-source-state-pre.sh\", \"account\"]")" run --separate-stderr render_guard "${tree}"
+  [ "${status}" -ne 0 ] || { echo "rendered with scripts/hooks a symlink"; false; }
+  [[ ${stderr} == *symlink* ]] || false
 }
