@@ -2,16 +2,18 @@
 # Claude Code PreToolUse hook for its file tools (Read, Grep, Glob, LSP).
 #
 # In your home directory, file tools read only ~/Projects, the chezmoi source,
-# and the parts of Claude's own config it reads back (plugins, skills, memory,
-# plans), wherever the session started. Claude's own rules would let them read
-# all of the session's folder, which is all of ~ for a session started there.
+# and the parts of Claude's own config it reads back (plugins, skills, plans,
+# this project's memory and this session's saved tool outputs), wherever the
+# session started. Other sessions' transcripts stay out of reach. Claude's own
+# rules would let them read all of the session's folder, which is all of ~ for
+# a session started there.
 # Paths outside ~ are left to Claude's own rules. Shell commands are limited
 # separately, by the sandbox's allowRead list.
 import json
 import os
 import sys
 
-ALLOW = {{ concat .agent_sandbox.work_dirs (list ".local/share/chezmoi") .agent_sandbox.claude_read (list ".config/claude/projects" ".config/claude/plans") | toJson }}
+ALLOW = {{ concat .agent_sandbox.work_dirs (list ".local/share/chezmoi") .agent_sandbox.claude_read (list ".config/claude/plans") | toJson }}
 PATH_KEYS = ("file_path", "path", "filePath")
 
 home = os.path.realpath(os.path.expanduser("~"))
@@ -31,6 +33,15 @@ def under(path, root):
 # Entries stay where they're declared, never where a symlink there points.
 # Only the path being read is resolved, so a link can't lead out of them.
 allow = [os.path.normpath(os.path.join(home, p)) for p in ALLOW]
+transcript = data.get("transcript_path")
+session_id = data.get("session_id")
+if isinstance(transcript, str) and transcript:
+    # Claude names this path and agents can't write under it, so resolving it
+    # (as home is) is safe.
+    project_dir = os.path.dirname(os.path.realpath(transcript))
+    allow.append(os.path.join(project_dir, "memory"))
+    if isinstance(session_id, str) and session_id and "/" not in session_id and session_id not in (".", ".."):
+        allow.append(os.path.join(project_dir, session_id))
 
 target = next((tool_input[k] for k in PATH_KEYS if isinstance(tool_input.get(k), str) and tool_input[k]), cwd)
 target = os.path.realpath(os.path.join(cwd, os.path.expanduser(target)))

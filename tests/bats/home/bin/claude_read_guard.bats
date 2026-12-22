@@ -25,7 +25,9 @@ setup() {
 decide() {
   local cwd="$1" tool="$2" input="$3"
   jq -n --arg cwd "${cwd}" --arg tool "${tool}" --argjson input "${input}" \
-    '{cwd: $cwd, tool_name: $tool, tool_input: $input, hook_event_name: "PreToolUse"}' \
+    --arg transcript "${FAKE_HOME}/.config/claude/projects/here/s1.jsonl" \
+    '{cwd: $cwd, tool_name: $tool, tool_input: $input, hook_event_name: "PreToolUse",
+      session_id: "s1", transcript_path: $transcript}' \
     | HOME="${FAKE_HOME}" "${GUARD}" >"${BATS_TEST_TMPDIR}/decision.json" || return 1
   # No output means the hook doesn't object.
   if [[ -s "${BATS_TEST_TMPDIR}/decision.json" ]]; then
@@ -49,7 +51,9 @@ decide() {
   [ "${output}" = "allow" ]
   run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/Projects/app/main.go\"}"
   [ "${output}" = "allow" ]
-  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.config/claude/projects/x.md\"}"
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.config/claude/projects/here/memory/MEMORY.md\"}"
+  [ "${output}" = "allow" ]
+  run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.config/claude/projects/here/s1/tool-results/out.txt\"}"
   [ "${output}" = "allow" ]
 }
 
@@ -113,5 +117,16 @@ decide() {
   run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.ssh/id_ed25519\"}"
   [ "${output}" = "deny" ]
   run decide "${FAKE_HOME}" Read "{\"file_path\": \"${FAKE_HOME}/.config/chezmoi/chezmoi-agent.toml/id_ed25519\"}"
+  [ "${output}" = "deny" ]
+}
+
+@test "GIVEN Claude's session history EXPECT only this project's memory and this session's outputs are readable" {
+  projects="${FAKE_HOME}/.config/claude/projects"
+  for path in "${projects}/here/s1.jsonl" "${projects}/here/s0/tool-results/out.txt" \
+    "${projects}/other/memory/MEMORY.md" "${projects}/other/s9.jsonl"; do
+    run decide "${FAKE_HOME}" Read "{\"file_path\": \"${path}\"}"
+    [ "${output}" = "deny" ]
+  done
+  run decide "${FAKE_HOME}" Grep "{\"pattern\": \"token\", \"path\": \"${projects}\"}"
   [ "${output}" = "deny" ]
 }
