@@ -35,5 +35,17 @@ so it gets the default path instead of failing.
 {{-       fail (printf "%s is a symlink. The chezmoi source and the folders above it must be real folders, so agents can't reach it through one. Replace it with a folder, then apply again." $path) -}}
 {{-     end -}}
 {{-   end -}}
+{{- /* The work folders every session gets (~/Projects) must be real folders
+       too: a symlink there could open ~ or the source to every session. */ -}}
+{{-   range .agent_sandbox.work_dirs -}}
+{{-     $path := $home -}}
+{{-     range splitList "/" . -}}
+{{-       $path = printf "%s/%s" $path . -}}
+{{-       $info := lstat $path -}}
+{{-       if and $info (eq (toString $info.type) "symlink") -}}
+{{-         fail (printf "%s is a symlink. Agent sessions get it as a working folder, so it must be a real folder. Replace it with a folder, then apply again." $path) -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
 {{-   $workingTree -}}
 {{- end -}}

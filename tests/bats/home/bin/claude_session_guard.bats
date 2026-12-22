@@ -160,3 +160,14 @@ decide() {
     [[ ${output} == *'"deny"'* ]] || { echo "allowed ${dir} with HOME=${other}"; false; }
   done
 }
+
+@test "GIVEN ~/Projects is a symlink EXPECT nothing renders, and a guard rendered before it refuses tools" {
+  # Rendered while ~/Projects was a real folder, then swapped for a link.
+  mv "${FAKE_HOME}/Projects" "${FAKE_HOME}/Projects.real"
+  ln -s "${FAKE_HOME}" "${FAKE_HOME}/Projects"
+  run decide "$(cd "${BATS_TEST_TMPDIR}" && pwd -P)" Bash
+  [ "${output}" = "deny" ]
+  run --separate-stderr render_guard "${FAKE_HOME}/.local/share/chezmoi"
+  [ "${status}" -ne 0 ] || { echo "rendered with ~/Projects a symlink"; false; }
+  [[ ${stderr} == *symlink* ]] || false
+}

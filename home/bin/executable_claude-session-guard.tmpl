@@ -77,6 +77,14 @@ def in_linked_worktree(path, top):
 # that when this renders). It must also be a real folder: a symlink there
 # could lead anywhere, so refuse every tool rather than guess.
 source = os.path.normpath(SOURCE)
+# Every session gets the work folders, so they must still be real folders.
+for work_dir in WORK_DIRS:
+    path = os.path.join(home, work_dir)
+    if resolve(path) != path:
+        deny(
+            f"{path} resolves to {resolve(path)}, but every agent session gets it as a "
+            "working folder, so it must be a real folder. Tools are off until it is one."
+        )
 if resolve(source) != source:
     deny(
         f"The live chezmoi source {source} resolves to {resolve(source)}. Agents can only "
