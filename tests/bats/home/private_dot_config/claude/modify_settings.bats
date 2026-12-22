@@ -235,3 +235,13 @@ write_moshi_live() {
   run jq -e '.sandbox.filesystem.allowRead | index("~/.ssh") == null' "${OUTPUT_FILE}"
   [[ "${status}" -eq 0 ]]
 }
+
+@test "GIVEN denyRead entries added by hand EXPECT they're kept after the managed ones" {
+  live_file="${TEST_TMPDIR}/live.json"
+  jq '.sandbox.filesystem.denyRead = ["~/Projects/private", "~/.cargo/credentials"]' "${MANAGED_FILE}" >"${live_file}"
+  run_modify "${live_file}"
+  run jq -e --slurpfile m "${MANAGED_FILE}" '
+    .sandbox.filesystem.denyRead == ($m[0].sandbox.filesystem.denyRead + ["~/Projects/private"])
+  ' "${OUTPUT_FILE}"
+  [[ "${status}" -eq 0 ]]
+}

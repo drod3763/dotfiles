@@ -72,6 +72,14 @@ jq -n \
             else . end)
         else . end) as $l
   | ($l * $m)
+  # Read exclusions only narrow access, so ones added by hand are kept after the managed ones.
+  | if ($m.sandbox.filesystem.denyRead | type) == "array" then
+      .sandbox.filesystem.denyRead = (
+        $m.sandbox.filesystem.denyRead as $base
+        | $base + [($l.sandbox.filesystem.denyRead // [] | if type == "array" then .[] else empty end)
+                   | select(type == "string") | select(. as $e | $base | index([$e]) | not)]
+        | reduce .[] as $e ([]; if index([$e]) then . else . + [$e] end))
+    else . end
   | .hooks = (
       reduce (($l.hooks // {}) | to_entries[] | select(.value | type == "array")) as $event
         (($m.hooks // {});
