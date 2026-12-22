@@ -151,3 +151,12 @@ decide() {
   run --separate-stderr render_guard "${tree}" "${FAKE_HOME}/Projects/src/home"
   [ "${status}" -ne 0 ] || { echo "rendered with the source outside the working tree"; false; }
 }
+
+@test "GIVEN HOME changed after the guard rendered EXPECT the real home is still protected" {
+  other="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/other-home"
+  mkdir -p "${other}"
+  for dir in "${FAKE_HOME}" "${FAKE_HOME}/.config"; do
+    run bash -c 'jq -n --arg cwd "$1" '"'"'{cwd: $cwd, tool_name: "Bash", tool_input: {}}'"'"' | HOME="$2" "$3"' _ "${dir}" "${other}" "${GUARD}"
+    [[ ${output} == *'"deny"'* ]] || { echo "allowed ${dir} with HOME=${other}"; false; }
+  done
+}

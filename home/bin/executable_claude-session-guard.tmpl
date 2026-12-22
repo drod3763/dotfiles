@@ -16,6 +16,9 @@ import os
 import sys
 
 WORK_DIRS = {{ .agent_sandbox.work_dirs | toJson }}
+# Fixed when chezmoi renders this, like the rest of the agent config: a
+# launcher that changes $HOME mustn't move what the guard protects.
+HOME = {{ .chezmoi.homeDir | toJson }}
 SOURCE = {{ includeTemplate "agent_source_dir.tmpl" . | toJson }}
 # Tools that can't change files. Anything else waits for EnterWorktree.
 SOURCE_TOOLS = {
@@ -42,7 +45,7 @@ def resolve(path):
     return path
 
 
-home = resolve(os.path.expanduser("~"))
+home = resolve(HOME)
 data = json.load(sys.stdin)
 session = resolve(data.get("cwd") or os.getcwd())
 
