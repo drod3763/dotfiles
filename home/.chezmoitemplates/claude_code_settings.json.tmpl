@@ -126,7 +126,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "{{ .chezmoi.homeDir }}/bin/claude-session-guard || exit 2"
+            "command": {{ printf "%s || exit 2" (joinPath .chezmoi.homeDir "bin/claude-session-guard" | quote) | toJson }}
           }
         ]
       }

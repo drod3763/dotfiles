@@ -253,7 +253,8 @@ write_moshi_live() {
 @test "GIVEN managed settings EXPECT every tool goes through the session guard" {
   # Exit 2 blocks the call, so a missing or broken guard refuses tools instead
   # of letting them through.
-  run jq -e --arg cmd "${HOME}/bin/claude-session-guard || exit 2" '
+  # Quoted, so a home path with spaces still names one program.
+  run jq -e --arg cmd "\"${HOME}/bin/claude-session-guard\" || exit 2" '
     any(.hooks.PreToolUse[]; .matcher == "*" and any(.hooks[]; .command == $cmd))
   ' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
