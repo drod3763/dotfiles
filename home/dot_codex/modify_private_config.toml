@@ -6,8 +6,8 @@ chezmoi only sets the keys below and keeps the rest:
 - permissions.agent and permissions.agent-review, owned outright: whatever
   is there is replaced. They hide your home directory and re-open only the
   paths in .chezmoidata/agent_sandbox.toml.
-- default_permissions: "agent", or "agent-review" when Codex was set to
-  read-only (default_permissions ":read-only", or a read-only sandbox_mode).
+- default_permissions: "agent", or "agent-review" when the profile Codex
+  used was read-only (or built on one, or can't be resolved).
 - sandbox_mode and sandbox_workspace_write are dropped: Codex can't combine
   them with default_permissions.
 
@@ -35,11 +35,32 @@ When none of that changes anything, the file is passed through untouched.
 {{- $_ := set $permissions "agent-review" (dict "extends" ":read-only" "filesystem" $filesystem) -}}
 {{- $_ := set $config "permissions" $permissions -}}
 
+{{- /* Follow the selected profile's extends chain to the built-in it starts
+from. A read-only one, or one that can't be resolved, gets agent-review. */ -}}
 {{- $selected := get $config "default_permissions" | default "" -}}
-{{- if or (eq $selected ":read-only") (and (eq $selected "") (eq (get $config "sandbox_mode" | default "") "read-only")) -}}
-{{-   $selected = "agent-review" -}}
-{{- else if not (has $selected (list "agent" "agent-review")) -}}
-{{-   $selected = "agent" -}}
+{{- if not (has $selected (list "agent" "agent-review")) -}}
+{{-   $userProfiles := get $current "permissions" | default dict -}}
+{{-   $builtin := "" -}}
+{{-   if eq $selected "" -}}
+{{-     $builtin = ternary ":read-only" ":workspace" (eq (get $config "sandbox_mode" | default "") "read-only") -}}
+{{-   else -}}
+{{-     $name := $selected -}}
+{{-     range until 16 -}}
+{{-       if eq $builtin "" -}}
+{{-         if hasPrefix ":" $name -}}
+{{-           $builtin = $name -}}
+{{-         else -}}
+{{-           $profile := get $userProfiles $name -}}
+{{-           if and (kindIs "map" $profile) (hasKey $profile "extends") -}}
+{{-             $name = toString (get $profile "extends") -}}
+{{-           else -}}
+{{-             $builtin = "unknown" -}}
+{{-           end -}}
+{{-         end -}}
+{{-       end -}}
+{{-     end -}}
+{{-   end -}}
+{{-   $selected = ternary "agent" "agent-review" (has $builtin (list ":workspace" ":danger-full-access")) -}}
 {{- end -}}
 {{- $_ := set $config "default_permissions" $selected -}}
 {{- $config = omit $config "sandbox_mode" "sandbox_workspace_write" -}}

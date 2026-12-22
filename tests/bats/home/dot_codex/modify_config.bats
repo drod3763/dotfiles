@@ -106,3 +106,24 @@ print(value)' "$@"
   [ "${status}" -eq 0 ]
   [ "$(printf '%s' "${output}" | toml_get default_permissions)" = "agent-review" ]
 }
+
+@test "GIVEN a selected custom profile built on read-only EXPECT the read-only agent profile" {
+  live=$'default_permissions = "mine"\n\n[permissions.base]\nextends = ":read-only"\n\n[permissions.mine]\nextends = "base"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get default_permissions)" = "agent-review" ]
+}
+
+@test "GIVEN a selected custom profile built on workspace EXPECT the agent profile" {
+  live=$'default_permissions = "mine"\n\n[permissions.mine]\nextends = ":workspace"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get default_permissions)" = "agent" ]
+}
+
+@test "GIVEN a selected profile whose parent can't be resolved EXPECT the read-only agent profile" {
+  live=$'default_permissions = "mine"\n\n[permissions.mine]\nextends = "missing"\n'
+  run --separate-stderr render <<<"${live}"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s' "${output}" | toml_get default_permissions)" = "agent-review" ]
+}
