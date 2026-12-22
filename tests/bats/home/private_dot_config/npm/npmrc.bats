@@ -4,8 +4,9 @@ bats_require_minimum_version 1.5.0
 
 load "../../../helpers/chezmoi"
 
-# npmrc stays readable by agents so ignore-scripts applies to them. Any feed
-# password lives in auth.npmrc, which agents can't read.
+# Agent shells read agent.npmrc, which has npmrc's settings (ignore-scripts
+# included) and no login. Any feed password lives in auth.npmrc, which agents
+# can't read.
 
 setup() {
   REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -92,3 +93,34 @@ assert c["telemetry"] is False and s["other"] == "https://other.example/", c'
   [ "${output}" = "${live}" ]
 }
 
+
+# npm login writes tokens to the npmrc in NPM_CONFIG_USERCONFIG. Agent shells
+# point it at agent.npmrc instead, so your own npmrc can stay out of their
+# reach and anything a login adds to it stays hidden.
+@test "GIVEN a work Mac EXPECT agent.npmrc keeps the settings and scope mappings, without the feed login" {
+  run --separate-stderr render false agent.npmrc.tmpl
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *'ignore-scripts=true'* ]] || false
+  [[ ${output} == *'@mbx:registry=https:'* ]] || false
+  [[ ${output} != *globalconfig* ]] || false
+  [[ ${output} != *_password* ]] || false
+}
+
+@test "GIVEN a personal Mac EXPECT agent.npmrc matches npmrc" {
+  agent="$(render true agent.npmrc.tmpl)"
+  user="$(render true executable_npmrc.tmpl)"
+  [ "${agent}" = "${user}" ]
+}
+
+@test "GIVEN an agent shell EXPECT npm and bun use agent.npmrc" {
+  run env -i HOME="${BATS_TEST_TMPDIR}" CLAUDECODE=1 NPM_CONFIG_USERCONFIG=/elsewhere \
+    zsh -c 'source "$1"; printf "%s\n" "${NPM_CONFIG_USERCONFIG}"' _ "${REPO_ROOT}/home/private_dot_zshenv"
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "${BATS_TEST_TMPDIR}/.config/npm/agent.npmrc" ]
+}
+
+@test "GIVEN your own shell EXPECT npm keeps your npmrc" {
+  run env -i HOME="${BATS_TEST_TMPDIR}" NPM_CONFIG_USERCONFIG=/elsewhere \
+    zsh -c 'source "$1"; printf "%s\n" "${NPM_CONFIG_USERCONFIG}"' _ "${REPO_ROOT}/home/private_dot_zshenv"
+  [ "${output}" = "/elsewhere" ]
+}

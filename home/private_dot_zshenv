@@ -39,6 +39,9 @@ if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
     export GH_TOKEN
   }
   export GH_CONFIG_DIR="${HOME}/.config/gh-agent/gh"
+  # npm and bun read an npmrc without the feed login. Your own npmrc, where
+  # `npm login` saves tokens, is outside what agents can read.
+  export NPM_CONFIG_USERCONFIG="${HOME}/.config/npm/agent.npmrc"
 fi
 integer _git_config_n=${GIT_CONFIG_COUNT:-0}
 if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]] && ! [[ _git_config_n -ge 8 &&

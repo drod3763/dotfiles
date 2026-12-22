@@ -1,0 +1,4 @@
+{{- /* npm's user config for agent shells (~/.zshenv points them here). It's
+npmrc without the feed login, so `npm login` from your own shell, which
+writes a token to npmrc, never lands anywhere agents can read. */ -}}
+{{- template "npmrc_settings.tmpl" . }}

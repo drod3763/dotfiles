@@ -1,18 +1,6 @@
-cache=${XDG_CACHE_HOME}/npm
-init-module=${XDG_CONFIG_HOME}/npm/config/npm-init.js
-ignore-scripts=true
-registry=https://registry.npmjs.org/
+{{- template "npmrc_settings.tmpl" . }}
 {{- if not .personal }}
-{{- $packaging := .onepassword.items.packaging_token }}
-{{- $registryURL := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.npm_registry_url) }}
-{{- $username := includeTemplate "onepassword_field.tmpl" (dict "item" $packaging.item "vault" $packaging.vault "field_id" $packaging.fields.username) }}
-; Private scopes always resolve against the private feed, even for agents that
-; can't read its credentials: a lookup fails there instead of falling back to
-; the public registry.
-@{{ $username }}:registry=https:{{ $registryURL }}registry/
-@mbx:registry=https:{{ $registryURL }}registry/
 ; The feed's credentials live in auth.npmrc, loaded as npm's global config.
-; Agents can't read that file; npm skips a config file it can't read, so the
-; settings above still apply to them.
+; Agents can't read that file; npm skips a config file it can't read.
 globalconfig=${XDG_CONFIG_HOME}/npm/auth.npmrc
 {{- end }}

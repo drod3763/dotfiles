@@ -33,7 +33,7 @@ read = [
   "Library/Application Support/go",
   ".bun",
   ".agents",
-  ".config/npm/npmrc",
+  ".config/npm/agent.npmrc",
   ".config/worktrunk",
   ".config/ripgrep",
   ".config/bat",
