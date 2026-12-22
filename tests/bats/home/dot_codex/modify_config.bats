@@ -104,7 +104,7 @@ print(value)' "$@"
 }
 
 @test "GIVEN extra denials in the managed profiles EXPECT they're kept" {
-  live=$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"/extra/one" = "deny"\n\n[permissions.agent-review.filesystem]\n"/extra/two" = "deny"\n'
+  live=$'default_permissions = "agent"\n\n[permissions.agent.filesystem]\n"/extra/one" = "deny"\n\n[permissions.agent-review]\nextends = ":read-only"\n\n[permissions.agent-review.filesystem]\n"/extra/two" = "deny"\n'
   run --separate-stderr render <<<"${live}"
   [ "${status}" -eq 0 ]
   [ "$(printf '%s' "${output}" | toml_get permissions agent filesystem /extra/one)" = "deny" ]
@@ -159,5 +159,12 @@ print(value)' "$@"
 @test "GIVEN an unselected agent profile with its own parent EXPECT the render fails instead of selecting it" {
   live=$'[permissions.agent]\nextends = ":danger-full-access"\n'
   run --separate-stderr render <<<"${live}"
+  [ "${status}" -ne 0 ]
+}
+
+@test "GIVEN an agent-review profile with a writable parent EXPECT the render fails, selected or not" {
+  run --separate-stderr render <<<$'default_permissions = "agent-review"\n\n[permissions.agent-review]\nextends = ":workspace"\n'
+  [ "${status}" -ne 0 ]
+  run --separate-stderr render <<<$'[permissions.agent-review]\nextends = ":workspace"\n'
   [ "${status}" -ne 0 ]
 }
