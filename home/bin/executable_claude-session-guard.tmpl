@@ -25,6 +25,9 @@ SOURCE_TOOLS = {
     "Read", "Grep", "Glob", "LSP", "EnterWorktree", "AskUserQuestion", "TodoWrite",
     "ToolSearch", "WebFetch", "WebSearch", "Skill", "Agent", "Task",
 }
+# File tools that write. Their targets in ~ are checked below.
+WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
+CLAUDE_PLANS = ".config/claude/plans"
 DATA_VOLUME = "/System/Volumes/Data"
 
 
@@ -91,6 +94,23 @@ if resolve(source) != source:
         "be kept out of it as a real folder, so tools are off until it is one. Then "
         "restart Claude."
     )
+# Claude's own write block would also remove EnterWorktree, so file-tool writes
+# in ~ are limited here: the work folders, Claude's plans and this project's
+# memory only. Shell commands are limited by the sandbox.
+if data.get("tool_name") in WRITE_TOOLS:
+    tool_input = data.get("tool_input") or {}
+    path = next((tool_input[k] for k in ("file_path", "notebook_path") if isinstance(tool_input.get(k), str) and tool_input[k]), "")
+    target = resolve(os.path.join(session, os.path.expanduser(path)))
+    roots = [os.path.join(home, d) for d in WORK_DIRS] + [os.path.join(home, CLAUDE_PLANS)]
+    transcript = data.get("transcript_path")
+    if isinstance(transcript, str) and transcript:
+        roots.append(os.path.join(os.path.dirname(resolve(transcript)), "memory"))
+    if (under(target, home) or under(home, target)) and not any(under(target, r) for r in roots):
+        deny(
+            f"{target} is in your home folder outside ~/Projects, so agent file tools "
+            "can't write it. Edit it yourself, or work on a copy in a project."
+        )
+
 if under(session, source):
     if in_linked_worktree(session, source) or data.get("tool_name") in SOURCE_TOOLS:
         sys.exit(0)

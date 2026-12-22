@@ -221,3 +221,45 @@ hook_config() {
   [ "${status}" -ne 0 ] || { echo "rendered with scripts/hooks a symlink"; false; }
   [[ ${stderr} == *symlink* ]] || false
 }
+
+# Prints "deny" or "allow" for tool $2 writing $3 from a session in $1.
+decide_write() {
+  jq -n --arg cwd "$1" --arg tool "$2" --arg path "$3" \
+    --arg transcript "${FAKE_HOME}/.config/claude/projects/here/s1.jsonl" \
+    '{cwd: $cwd, tool_name: $tool, tool_input: {file_path: $path, notebook_path: $path},
+      hook_event_name: "PreToolUse", session_id: "s1", transcript_path: $transcript}' \
+    | "${GUARD}" >"${BATS_TEST_TMPDIR}/decision.json" || return 1
+  if [[ -s "${BATS_TEST_TMPDIR}/decision.json" ]]; then
+    jq -r '.hookSpecificOutput.permissionDecision' "${BATS_TEST_TMPDIR}/decision.json"
+  else
+    echo allow
+  fi
+}
+
+# Claude's own write block would remove EnterWorktree, so the guard limits
+# file-tool writes in ~ to the work folders and Claude's plans and memory.
+@test "GIVEN a project session EXPECT file tools write only in the work folders, plans and this project's memory" {
+  app="${FAKE_HOME}/Projects/app"
+  mkdir -p "${FAKE_HOME}/.config/claude/plans" "${FAKE_HOME}/.config/claude/projects/here/memory" "${FAKE_HOME}/.ssh"
+  for tool in Write Edit NotebookEdit; do
+    run decide_write "${app}" "${tool}" "${app}/main.go"
+    [ "${output}" = "allow" ]
+    run decide_write "${app}" "${tool}" "${FAKE_HOME}/Projects/other/x"
+    [ "${output}" = "allow" ]
+    run decide_write "${app}" "${tool}" "${FAKE_HOME}/.zshenv"
+    [ "${output}" = "deny" ]
+    run decide_write "${app}" "${tool}" "${FAKE_HOME}/bin/claude-session-guard"
+    [ "${output}" = "deny" ]
+    run decide_write "${app}" "${tool}" "${FAKE_HOME}/.config/claude/projects/other/memory/x.md"
+    [ "${output}" = "deny" ]
+  done
+  run decide_write "${app}" Write "${FAKE_HOME}/.config/claude/plans/plan.md"
+  [ "${output}" = "allow" ]
+  run decide_write "${app}" Write "${FAKE_HOME}/.config/claude/projects/here/memory/note.md"
+  [ "${output}" = "allow" ]
+  run decide_write "${app}" Write "/tmp/outside-home"
+  [ "${output}" = "allow" ]
+  ln -s "${FAKE_HOME}/.ssh" "${app}/keys"
+  run decide_write "${app}" Write "${app}/keys/authorized_keys"
+  [ "${output}" = "deny" ]
+}

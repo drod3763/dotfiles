@@ -220,7 +220,9 @@ write_moshi_live() {
 @test "GIVEN managed settings EXPECT reads outside the working dirs are blocked, with the agent allow list" {
   run jq -e --arg home "${HOME}" --arg source "${HOME}/.local/share/chezmoi" '
     .permissions.blockReadsOutsideWorkingDirectories == true
-    and .permissions.blockWritesOutsideWorkingDirectories == true
+    # The write block would remove EnterWorktree; the session guard limits
+    # file-tool writes instead.
+    and (.permissions | has("blockWritesOutsideWorkingDirectories") | not)
     and .permissions.additionalDirectories == [$home + "/Projects"]
     and (.sandbox.filesystem.allowRead | index($source) != null)
     and (.sandbox.filesystem.allowWrite | index($source) == null)
