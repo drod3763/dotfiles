@@ -30,7 +30,7 @@ print(value)' "$@"
   run --separate-stderr render </dev/null
   [ "${status}" -eq 0 ]
   [ "$(printf '%s' "${output}" | toml_get default_permissions)" = "chezmoi-agent" ]
-  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent extends)" = ":workspace" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent extends)" = ":read-only" ]
   [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent-review extends)" = ":read-only" ]
 }
 
@@ -39,7 +39,6 @@ print(value)' "$@"
   [ "${status}" -eq 0 ]
   for profile in chezmoi-agent chezmoi-agent-review; do
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~')" = "deny" ]
-    [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/Projects')" = "read" ]
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/.zshenv')" = "read" ]
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem '~/.cargo/bin')" = "read" ]
     [ "$(printf '%s' "${output}" | toml_get permissions "${profile}" filesystem "${HOME}/.local/share/chezmoi")" = "read" ]
@@ -50,7 +49,7 @@ print(value)' "$@"
   live=$'[permissions.chezmoi-agent]\nextends = ":danger-full-access"\n\n[permissions.chezmoi-agent.filesystem]\n"~" = "write"\n'
   run --separate-stderr render <<<"${live}"
   [ "${status}" -eq 0 ]
-  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent extends)" = ":workspace" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent extends)" = ":read-only" ]
   [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent filesystem '~')" = "deny" ]
 }
 
@@ -119,4 +118,19 @@ print(value)' "$@"
   run --separate-stderr render <<<"${live}"
   [ "${status}" -eq 0 ]
   [ "${output}" = "${live}" ]
+}
+
+# Codex writes where it starts under :workspace; started in the live source,
+# that would beat the source's read entry. So nothing extends :workspace, and
+# writes go to ~/Projects (and the source's .git, for worktrees) only.
+@test "GIVEN the writable profile EXPECT writes only in ~/Projects and the source's .git, never its hooks or config" {
+  run --separate-stderr render </dev/null
+  [ "${status}" -eq 0 ]
+  source_dir="${HOME}/.local/share/chezmoi"
+  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent filesystem '~/Projects')" = "write" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent filesystem "${source_dir}")" = "read" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent filesystem "${source_dir}/.git")" = "write" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent filesystem "${source_dir}/.git/hooks")" = "read" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent filesystem "${source_dir}/.git/config")" = "read" ]
+  [ "$(printf '%s' "${output}" | toml_get permissions chezmoi-agent-review filesystem '~/Projects')" = "read" ]
 }

@@ -35,8 +35,18 @@ When none of that changes anything, the file is passed through untouched.
 {{-   $_ := set $filesystem (printf "~/%s" .) "deny" -}}
 {{- end -}}
 
+{{- /* Writes go to the work folders only, not wherever Codex starts: under
+       :workspace a session started in the live source could write it. The
+       source's .git stays writable for worktrees, except hooks and config,
+       which can make git run code outside the sandbox. */ -}}
+{{- $source := includeTemplate "agent_source_dir.tmpl" . -}}
+{{- $writable := merge (dict ":tmpdir" "write" (printf "%s/.git" $source) "write" (printf "%s/.git/hooks" $source) "read" (printf "%s/.git/config" $source) "read") $filesystem -}}
+{{- range .agent_sandbox.work_dirs -}}
+{{-   $_ := set $writable (printf "~/%s" .) "write" -}}
+{{- end -}}
+
 {{- $permissions := get $config "permissions" | default dict -}}
-{{- $_ := set $permissions "chezmoi-agent" (dict "extends" ":workspace" "filesystem" $filesystem) -}}
+{{- $_ := set $permissions "chezmoi-agent" (dict "extends" ":read-only" "filesystem" $writable) -}}
 {{- $_ := set $permissions "chezmoi-agent-review" (dict "extends" ":read-only" "filesystem" $filesystem) -}}
 {{- $_ := set $config "permissions" $permissions -}}
 
