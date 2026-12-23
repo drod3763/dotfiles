@@ -107,22 +107,6 @@ agent() {
     return 1
   fi
 
-  # From a linked worktree outside the root, the session also gets write access
-  # to the shared git dir (below). That's only safe when no checkout lives
-  # inside it, as in a bare repository holding its worktrees: the grant would
-  # open the other checkouts' working files too.
-  if [[ ${common_dir} != "${root}" && ${common_dir} != "${root}"/* ]]; then
-    local wt_line wt_path
-    for wt_line in "${(@f)$(command git -C "${root}" worktree list --porcelain 2>/dev/null)}"; do
-      [[ ${wt_line} == "worktree "* ]] || continue
-      wt_path="${${wt_line#worktree }:A}"
-      if [[ ${wt_path} == "${common_dir}" || ${wt_path} == "${common_dir}"/* ]]; then
-        print -u2 "agent: the shared git dir ${common_dir} holds a checkout (${wt_path}), so the session can't get write access to it. Use a repository whose .git is a folder outside its worktrees."
-        return 1
-      fi
-    done
-  fi
-
   local config_dir="${home_dir}/.config/agent-sandbox/claude"
 
   # TODO(https://github.com/drod3763/nono/issues/1): replace these raw Seatbelt
@@ -187,36 +171,34 @@ agent() {
   rules+=("(deny file-write* (regex #\"^${root_re}/.+/\\.git/((modules|worktrees)/.+/)?${trusted}\$\"))")
   rules+=("(deny file-write* (regex #\"^${common_re}/modules/.+/${trusted}\$\"))")
 
-  # From a sibling worktree, the session gets the shared git dir (below) for
-  # its own HEAD, index, objects and refs. The other checkouts' private state
-  # stays theirs: the main checkout's index, HEAD and other pseudo-refs, HEAD
-  # log and sparse-checkout file, every other worktree's entry, the branches
-  # they have checked out, and packed-refs (rewriting it could move those
-  # branches too, so a branch deletion or fetch --prune that needs it fails
-  # in the session). A worktree the host adds while the session runs isn't
-  # covered.
+  # From a sibling worktree outside the root, the session gets only what its
+  # commits write in the shared git dir: objects, refs, logs and its own
+  # worktree entry (see the grants below). Everything else there stays
+  # read-only: the main checkout's index, HEAD and rebase or sequencer state,
+  # packed-refs, info, and the other worktrees' entries. Inside refs and logs,
+  # the branches other checkouts have checked out and the main checkout's HEAD
+  # log are denied too.
+  local -a git_grant=()
   if [[ ${common_dir} != "${root}" && ${common_dir} != "${root}"/* ]]; then
-    rules+=(
-      "(deny file-write* (literal \"${common_dir}/index\"))"
-      "(deny file-write* (regex #\"^${common_re}/[A-Z_]+\$\"))"
-      "(deny file-write* (literal \"${common_dir}/logs/HEAD\"))"
-      "(deny file-write* (literal \"${common_dir}/info/sparse-checkout\"))"
-      "(deny file-write* (literal \"${common_dir}/packed-refs\"))"
-    )
-    local entry_dir
-    for entry_dir in "${common_dir}"/worktrees/*(N/:A); do
-      [[ ${entry_dir} == "${git_dir}" ]] && continue
-      [[ ${entry_dir} == *[\"\\$'\n']* ]] && continue
-      rules+=("(deny file-write* (subpath \"${entry_dir}\"))")
+    local sub
+    for sub in objects refs logs; do
+      [[ -d ${common_dir}/${sub} ]] && git_grant+=(--allow "${common_dir}/${sub}")
     done
-    local wt_branch_line wt_current="" own_branch
+    git_grant+=(--allow "${git_dir}")
+    rules+=("(deny file-write* (literal \"${common_dir}/logs/HEAD\"))")
+    local inventory own_branch wt_line wt_current="" wt_ref
+    inventory="$(command git -C "${root}" worktree list --porcelain 2>/dev/null)"
     own_branch="$(command git -C "${root}" symbolic-ref -q HEAD 2>/dev/null)"
-    for wt_branch_line in "${(@f)$(command git -C "${root}" worktree list --porcelain 2>/dev/null)}"; do
-      [[ ${wt_branch_line} == "worktree "* ]] && wt_current="${${wt_branch_line#worktree }:A}"
-      [[ ${wt_branch_line} == "branch refs/heads/"* ]] || continue
+    for wt_line in "${(@f)inventory}"; do
+      [[ ${wt_line} == "worktree "* ]] && wt_current="${${wt_line#worktree }:A}"
+      [[ ${wt_line} == "branch refs/heads/"* ]] || continue
       [[ ${wt_current} == "${root}" ]] && continue
-      local wt_ref="${wt_branch_line#branch }"
-      [[ ${wt_ref} == "${own_branch}" || ${wt_ref} == *[\"\\$'\n']* ]] && continue
+      wt_ref="${wt_line#branch }"
+      [[ ${wt_ref} == "${own_branch}" ]] && continue
+      if [[ ${wt_ref} == *[\"\\$'\n']* ]]; then
+        print -u2 "agent: the branch ${wt_ref} has a quote, backslash or newline in it, which the launcher doesn't support."
+        return 1
+      fi
       rules+=(
         "(deny file-write* (literal \"${common_dir}/${wt_ref}\"))"
         "(deny file-write* (literal \"${common_dir}/logs/${wt_ref}\"))"
@@ -301,13 +283,6 @@ agent() {
     return 1
   fi
 
-  # A linked worktree outside the root (a sibling checkout under ~/Projects)
-  # keeps its HEAD, index, objects and refs in the main checkout's git dir, so
-  # commits need write access there too. The rules above still deny its config,
-  # hooks and each worktree entry's trusted files. The main checkout's working
-  # tree stays read-only.
-  local -a git_grant=()
-  [[ ${common_dir} == "${root}" || ${common_dir} == "${root}"/* ]] || git_grant=(--allow "${common_dir}")
   local -a cmd=(
     nono run -p "${overlay}" --trust-proxy-ca --proxy-ca-validity 90
     --allow "${root}" "${git_grant[@]}" --allow-cwd

@@ -91,19 +91,46 @@ overlay() {
   [[ ${output} == *"# environment PATH=${FAKE_HOME}/.local/shims:"* ]]
 }
 
-@test "GIVEN a sibling worktree EXPECT the nono command line also grants the shared git dir" {
+# Whether a dry run's session could write path $2: under one of its --allow
+# grants and not under a deny rule. $1 is the dry run's output.
+writable() {
+  local out="$1" p="$2" json line grant re q
+  json="$(overlay "${out}")"
+  line="$(grep '^nono run' <<<"${out}")"
+  local -a words
+  read -r -a words <<<"${line}"
+  local granted=1 i
+  for ((i = 0; i < ${#words[@]}; i++)); do
+    [[ ${words[i]} == --allow ]] || continue
+    grant="${words[i + 1]}"
+    [[ ${p} == "${grant}" || ${p} == "${grant}"/* ]] && granted=0
+  done
+  [[ ${granted} -eq 0 ]] || return 1
+  while IFS= read -r re; do
+    [[ -n ${re} && ${p} =~ ${re} ]] && return 1
+  done < <(jq -r '.unsafe_macos_seatbelt_rules[] | select(startswith("(deny file-write* (regex #\"")) | capture("#\"(?<r>.*)\"\\)\\)$").r' <<<"${json}")
+  jq -e --arg p "${p}" '.unsafe_macos_seatbelt_rules | index("(deny file-write* (literal \"\($p)\"))")' <<<"${json}" >/dev/null && return 1
+  q="${p}"
+  while [[ ${q} == /* ]]; do
+    jq -e --arg q "${q}" '.unsafe_macos_seatbelt_rules | index("(deny file-write* (subpath \"\($q)\"))")' <<<"${json}" >/dev/null && return 1
+    q="${q%/*}"
+  done
+  return 0
+}
+
+@test "GIVEN a sibling worktree EXPECT the nono command line grants only its share of the git dir" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
   run --separate-stderr agent_in "${FAKE_HOME}/Projects/app.wt" claude
   [ "${status}" -eq 0 ]
   local line
   line="$(grep '^nono run' <<<"${output}")"
-  # The worktree's HEAD, index, objects and refs live in the main checkout's
-  # .git, outside the root, so commits need it. Not the main checkout itself.
-  [[ ${line} == *" --allow ${FAKE_HOME}/Projects/app.wt --allow ${APP}/.git --allow-cwd "* ]]
+  # Objects, refs and logs are shared; the worktree's HEAD and index live in
+  # its own entry. Not the rest of the main checkout's .git.
+  [[ ${line} == *" --allow ${FAKE_HOME}/Projects/app.wt --allow ${APP}/.git/objects --allow ${APP}/.git/refs --allow ${APP}/.git/logs --allow ${APP}/.git/worktrees/app.wt --allow-cwd "* ]]
 }
 
-@test "GIVEN a sibling worktree EXPECT the other checkouts' index, HEAD, entries and branches stay denied" {
+@test "GIVEN a sibling worktree EXPECT the other checkouts' git state is out of reach and its own isn't" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   local main_branch
   main_branch="$(git -C "${APP}" symbolic-ref --short HEAD)"
@@ -111,34 +138,22 @@ overlay() {
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.other" -b other
   run --separate-stderr agent_in "${FAKE_HOME}/Projects/app.wt" claude
   [ "${status}" -eq 0 ]
-  local json
-  json="$(overlay "${output}")"
-  local -a res=()
-  local re_line
-  while IFS= read -r re_line; do res+=("${re_line}"); done < <(jq -r '.unsafe_macos_seatbelt_rules[] | select(startswith("(deny file-write* (regex #\"")) | capture("#\"(?<r>.*)\"\\)\\)$").r' <<<"${json}")
-  denied() {
-    local re p="$1"
-    for re in "${res[@]}"; do [[ ${p} =~ ${re} ]] && return 0; done
-    while [[ ${p} == /* ]]; do
-      jq -e --arg p "${p}" '.unsafe_macos_seatbelt_rules | index("(deny file-write* (subpath \"\($p)\"))")' <<<"${json}" >/dev/null && return 0
-      [[ ${p} == "$1" ]] && jq -e --arg p "${p}" '.unsafe_macos_seatbelt_rules | index("(deny file-write* (literal \"\($p)\"))")' <<<"${json}" >/dev/null && return 0
-      p="${p%/*}"
-    done
-    return 1
-  }
+  local path
   for path in "${APP}/.git/index" "${APP}/.git/HEAD" "${APP}/.git/ORIG_HEAD" "${APP}/.git/logs/HEAD" \
+    "${APP}/.git/rebase-merge/git-rebase-todo" "${APP}/.git/rebase-apply/patch" "${APP}/.git/sequencer/todo" \
     "${APP}/.git/worktrees/app.other/index" "${APP}/.git/worktrees/app.other/HEAD" \
-    "${APP}/.git/refs/heads/${main_branch}" "${APP}/.git/refs/heads/other" "${APP}/.git/packed-refs"; do
-    denied "${path}" || { echo "not denied: ${path}"; return 1; }
+    "${APP}/.git/refs/heads/${main_branch}" "${APP}/.git/refs/heads/other" "${APP}/.git/logs/refs/heads/other" \
+    "${APP}/.git/packed-refs" "${APP}/.git/info/exclude" "${APP}/README"; do
+    ! writable "${output}" "${path}" || { echo "writable: ${path}"; return 1; }
   done
   # What a commit in app.wt writes.
   for path in "${APP}/.git/worktrees/app.wt/index" "${APP}/.git/worktrees/app.wt/HEAD" \
     "${APP}/.git/refs/heads/wt" "${APP}/.git/logs/refs/heads/wt" "${APP}/.git/objects/ab/cdef"; do
-    ! denied "${path}" || { echo "denied: ${path}"; return 1; }
+    writable "${output}" "${path}" || { echo "not writable: ${path}"; return 1; }
   done
 }
 
-@test "GIVEN a bare repository with its checkouts inside it EXPECT the launcher refuses rather than grant the other checkouts" {
+@test "GIVEN a bare repository with its checkouts inside it EXPECT the other checkouts stay out of reach" {
   local bare="${FAKE_HOME}/Projects/bare" commit
   git init -q --bare "${bare}"
   commit="$(git -C "${bare}" -c user.name=t -c user.email=t@t commit-tree "$(git -C "${bare}" mktree </dev/null)" -m init)"
@@ -146,9 +161,12 @@ overlay() {
   git -C "${bare}" worktree add -q "${bare}/main" main
   git -C "${bare}" worktree add -q "${bare}/feature" -b feature main
   run --separate-stderr agent_in "${bare}/feature" claude
-  [ "${status}" -ne 0 ]
-  [[ ${stderr} == *"${bare}"* ]]
-  [[ ${output} != *"nono run"* ]]
+  [ "${status}" -eq 0 ]
+  ! writable "${output}" "${bare}/main/README"
+  ! writable "${output}" "${bare}/HEAD"
+  ! writable "${output}" "${bare}/refs/heads/main"
+  writable "${output}" "${bare}/feature/README"
+  writable "${output}" "${bare}/refs/heads/feature"
 }
 
 @test "GIVEN a repository EXPECT the overlay denies writes to .git hooks, config and the agent settings" {
