@@ -204,6 +204,33 @@ overlay() {
   done
 }
 
+@test "GIVEN a relative core.hooksPath and nested checkouts EXPECT each checkout's hooks folder is denied" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "${APP}" config core.hooksPath .githooks
+  git -C "${APP}" worktree add -q "${APP}/.worktrees/wt" -b wt
+  git init -q "${APP}/vendor/lib"
+  git -C "${APP}/vendor/lib" config core.hooksPath .husky
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local json
+  json="$(overlay "${output}")"
+  local -a res=()
+  local re_line
+  while IFS= read -r re_line; do res+=("${re_line}"); done < <(jq -r '.unsafe_macos_seatbelt_rules[] | select(startswith("(deny file-write* (regex #\"")) | capture("#\"(?<r>.*)\"\\)\\)$").r' <<<"${json}")
+  denied() {
+    local re
+    for re in "${res[@]}"; do [[ $1 =~ ${re} ]] && return 0; done
+    jq -e --arg p "$1" '.unsafe_macos_seatbelt_rules[] | select(. == "(deny file-write* (subpath \"\($p)\"))" or . == "(deny file-write* (literal \"\($p)\"))")' <<<"${json}" >/dev/null
+  }
+  # The nested worktree resolves .githooks against its own root.
+  denied "${APP}/.worktrees/wt/.githooks" || { echo "not denied: wt/.githooks"; return 1; }
+  denied "${APP}/.worktrees/wt/.githooks/pre-commit" || { echo "not denied: wt/.githooks/pre-commit"; return 1; }
+  # An independent nested repository with its own hooks folder.
+  denied "${APP}/vendor/lib/.husky" || { echo "not denied: vendor/lib/.husky"; return 1; }
+  ! denied "${APP}/.worktrees/wt/src/main.c" || { echo "denied: wt/src/main.c"; return 1; }
+  ! denied "${APP}/.githooks-notes" || { echo "denied: .githooks-notes"; return 1; }
+}
+
 @test "GIVEN a linked worktree EXPECT the guard covers the shared git dir and its worktree config" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt

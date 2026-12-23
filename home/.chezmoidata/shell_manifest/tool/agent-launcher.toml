@@ -187,6 +187,41 @@ agent() {
   rules+=("(deny file-write* (regex #\"^${root_re}/.+/\\.git/((modules|worktrees)/.+/)?${trusted}\$\"))")
   rules+=("(deny file-write* (regex #\"^${common_re}/modules/.+/${trusted}\$\"))")
 
+  # A relative core.hooksPath resolves against each checkout's own root, so
+  # every worktree nested under the root (including ones made later from the
+  # host) has its own copy of that hooks folder.
+  local hooks_rel rel_re=""
+  hooks_rel="$(command git -C "${root}" config --get core.hooksPath 2>/dev/null)"
+  hooks_rel="${${hooks_rel#./}%/}"
+  if [[ -n ${hooks_rel} && ${hooks_rel} != /* && ${hooks_rel} != "~"* ]]; then
+    if [[ ${hooks_rel} == *[\"\\$'\n']* ]]; then
+      print -u2 "agent: core.hooksPath ${hooks_rel} has a quote, backslash or newline in it, which the launcher doesn't support."
+      return 1
+    fi
+    for ch in ${(s::)hooks_rel}; do
+      [[ ${meta} == *"${ch}"* ]] && rel_re+="\\"
+      rel_re+="${ch}"
+    done
+    rules+=("(deny file-write* (regex #\"^${root_re}/(.+/)?${rel_re}(/.*)?\$\"))")
+  fi
+  # Repositories nested under the root can set their own core.hooksPath. Their
+  # .git/hooks is covered above; a hooks folder elsewhere is found here.
+  local nested nested_hooks
+  for nested in "${(@f)$(command find "${root}" \( -path "${root}/.git" -o -name node_modules \) -prune -o -name .git -print -prune 2>/dev/null)}"; do
+    [[ -n ${nested} ]] || continue
+    nested_hooks="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)" || continue
+    nested_hooks="${nested_hooks:A}"
+    [[ ${nested_hooks} == "${root}"/* ]] || continue
+    if [[ ${nested_hooks} == *[\"\\$'\n']* ]]; then
+      print -u2 "agent: the hooks folder ${nested_hooks} has a quote, backslash or newline in it, which the launcher doesn't support."
+      return 1
+    fi
+    rules+=(
+      "(deny file-write* (literal \"${nested_hooks}\"))"
+      "(deny file-write* (subpath \"${nested_hooks}\"))"
+    )
+  done
+
   # TODO(#127): Codex can't nest its own sandbox inside nono, so `codex`
   # reviews from a session need command mediation too: a command_policies entry
   # for codex with its own grants. Phase 3 covers Codex under nono.
