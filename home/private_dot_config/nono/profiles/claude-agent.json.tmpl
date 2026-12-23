@@ -1,0 +1,148 @@
+{{- /* The nono profile Claude agents run in (`nono run -p claude-agent`). nono
+  wraps the whole Claude process: it reads the real tokens from 1Password
+  outside the sandbox, hands Claude phantom ones that only its proxy turns into
+  real ones, and lets network out only to the hosts below.
+
+  What Claude can read is the same allow list as Claude's own sandbox
+  (agent_sandbox.toml), plus the extras under agent_sandbox.nono. No folder is
+  writable here except Claude's config dir and caches: the launcher grants the
+  session's repo itself, so one session never writes another repo.
+
+  .chezmoiignore skips this file where nono_agent_enabled.tmpl is empty: only
+  personal Macs in 1Password account mode can read the agent tokens. */
+-}}
+{{- $home := .chezmoi.homeDir -}}
+{{- $sandbox := .agent_sandbox -}}
+{{- $nono := $sandbox.nono -}}
+
+{{- /* nono calls op by absolute path when it captures the git credential,
+  because the sandbox supervisor doesn't search PATH the way a shell does. op
+  is required in account mode anyway, since every 1Password template uses it,
+  so a missing op is a broken setup. Fail the render with a clear message
+  instead of writing a profile whose git route fails later, inside a session. */
+-}}
+{{- $op := lookPath "op" -}}
+{{- if not $op -}}
+  {{- fail "The nono claude-agent profile needs the 1Password CLI (op) on PATH, to read the agent tokens. Install 1Password CLI, then apply again." -}}
+{{- end -}}
+
+{{- /* Reads. A path under agent_sandbox.nono.deny is left out entirely, and
+  denied again below in case a wider grant covers it. Existing files go to
+  read_file and everything else (folders, and paths not created yet) to read,
+  which nono also accepts for files. */
+-}}
+{{- $read := list -}}
+{{- $readFile := list -}}
+{{- range concat $sandbox.work_dirs $sandbox.read $nono.read -}}
+  {{- $path := . -}}
+  {{- $denied := false -}}
+  {{- range $nono.deny -}}
+    {{- if or (eq $path .) (hasPrefix (printf "%s/" (trimSuffix "/" .)) $path) -}}
+      {{- $denied = true -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if not $denied -}}
+    {{- $info := stat (joinPath $home $path) -}}
+    {{- if and $info (not $info.isDir) -}}
+      {{- $readFile = append $readFile (printf "$HOME/%s" $path) -}}
+    {{- else -}}
+      {{- $read = append $read (printf "$HOME/%s" $path) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- range $nono.read_file -}}
+  {{- $readFile = append $readFile (printf "$HOME/%s" .) -}}
+{{- end -}}
+{{- /* The live chezmoi source, read-only: real chezmoi runs its hooks outside
+  any sandbox. agent_source_dir.tmpl renders an absolute path. */
+-}}
+{{- $read = append $read (includeTemplate "agent_source_dir.tmpl" .) -}}
+{{- /* The agent mirror of ~/.config (gh and Claude's config), read-only, and
+  the installed Claude plugins, which the agent config dir points at. */
+-}}
+{{- $read = append $read "$HOME/.config/agent-sandbox" -}}
+{{- $read = append $read "$HOME/.config/claude/plugins" -}}
+
+{{- $deny := list -}}
+{{- range concat $sandbox.deny $nono.deny -}}
+  {{- $deny = append $deny (printf "$HOME/%s" .) -}}
+{{- end -}}
+
+{{- /* Claude writes sessions, history and memory to its config dir, and takes
+  a lock next to it (CLAUDE_CONFIG_DIR plus .lock). */
+-}}
+{{- $allow := list
+  "$HOME/.config/agent-sandbox/claude"
+  "$HOME/.config/agent-sandbox/claude.lock"
+  "$HOME/Library/Caches/claude-cli-nodejs"
+-}}
+
+{{- $sockets := list -}}
+{{- range $nono.unix_socket -}}
+  {{- $sockets = append $sockets (printf "$HOME/%s" .) -}}
+{{- end -}}
+
+{{- /* Every op:// reference comes from onepassword.toml. */ -}}
+{{- $claudeToken := includeTemplate "onepassword_reference.tmpl" (dict "data" . "item" "agent_claude_token" "field" "credential") -}}
+{{- $githubToken := includeTemplate "onepassword_reference.tmpl" (dict "data" . "item" "agent_github_token" "field" "credential") -}}
+
+{{- $profile := dict
+  "extends" "default"
+  "meta" (dict
+  "name" "claude-agent"
+  "description" "Claude Code agents: an allow list of home paths, phantom tokens, filtered network. Managed by chezmoi.")
+  "workdir" (dict "access" "readwrite")
+  "filesystem" (dict
+  "allow" $allow
+  "read" $read
+  "read_file" $readFile
+  "deny" $deny
+  "unix_socket" $sockets)
+  "network" (dict
+  "network_profile" $nono.network_profile
+  "credentials" (list "anthropic" "github_api" "github_mcp" "github_git")
+  "custom_credentials" (dict
+  "anthropic" (dict
+  "upstream" "https://api.anthropic.com"
+  "credential_key" $claudeToken
+  "env_var" "CLAUDE_CODE_OAUTH_TOKEN"
+  "inject_header" "Authorization"
+  "credential_format" "Bearer {}")
+  "github_api" (dict
+  "upstream" "https://api.github.com"
+  "credential_key" $githubToken
+  "env_var" "GH_TOKEN"
+  "phantom_format" "ghp_{}"
+  "inject_header" "Authorization"
+  "credential_format" "Bearer {}")
+  "github_mcp" (dict
+  "upstream" "https://api.githubcopilot.com"
+  "credential_key" $githubToken
+  "env_var" "GITHUB_MCP_TOKEN"
+  "inject_header" "Authorization"
+  "credential_format" "Bearer {}")
+  "github_git" (dict
+  "upstream" "https://github.com"
+  "credential_key" "cmd://github_git"
+  "env_var" "GITHUB_GIT_TOKEN"
+  "inject_mode" "basic_auth"))
+  "allow_domain" (concat $sandbox.allowed_domains $nono.allow_domain))
+  "environment" (dict
+  "allow_vars" (list "PATH" "HOME" "TERM" "LANG" "USER" "SHELL" "TMPDIR" "ZDOTDIR" "CLAUDE_CONFIG_DIR" "COLORTERM")
+  "set_vars" (dict
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" "1"
+  "MISE_OFFLINE" "1"
+  "GH_CONFIG_DIR" (joinPath $home ".config/agent-sandbox/gh")
+  "GH_NO_UPDATE_NOTIFIER" "1"))
+  "credential_capture" (dict
+  "github_git" (dict
+  "command" (list
+  "/bin/sh"
+  "-c"
+  "token=\"$(\"$1\" read \"$0\")\" && [ -n \"${token}\" ] && printf 'x-access-token:%s' \"${token}\""
+  $githubToken
+  $op)
+  "timeout_secs" 30
+  "cache_ttl_secs" 3600))
+-}}
+{{- toPrettyJson $profile }}

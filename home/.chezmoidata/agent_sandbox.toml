@@ -71,3 +71,43 @@ read = [
 # Secrets inside the read paths above, which stay hidden. Keep this empty
 # where possible: open narrower paths instead, so no secret sits under one.
 deny = []
+
+# Network hosts agents may reach from inside a sandbox. Claude Code's own
+# sandbox lists the same hosts in claude_code_settings.json.tmpl; keep the two
+# in step.
+allowed_domains = [
+  "github.com",
+  "api.github.com",
+  "codeload.github.com",
+  "*.githubusercontent.com",
+  "ghcr.io",
+  "registry.npmjs.org",
+  "pypi.org",
+  "files.pythonhosted.org",
+  "formulae.brew.sh",
+  "*.1password.com",
+]
+
+# What the nono profile (~/.config/nono/profiles/claude-agent.json) adds on top
+# of the lists above. nono wraps the whole Claude process, not only its shell
+# commands, so Claude itself needs a few more paths. Paths are relative to ~.
+[agent_sandbox.nono]
+# Folders Claude's zsh shells and mise read. Not the whole ~/.config/zsh: it
+# holds the shell history (.zsh_history).
+read = [".config/zsh/sections", ".local/share/mise"]
+# Single files. .CFUserTextEncoding tells macOS frameworks the text encoding.
+read_file = [
+  ".config/zsh/.zshrc",
+  ".config/zsh/.p10k.zsh",
+  ".CFUserTextEncoding",
+]
+# Inside nono, GitHub tokens are phantoms the proxy swaps for the real one. The
+# plaintext agent PAT that agent shells outside nono read must stay out of
+# reach, even though the shared read list above opens it.
+deny = [".config/gh-agent"]
+# Moshi's Claude hooks report session events through this socket.
+unix_socket = ["Library/Application Support/Moshi/moshi-hook.sock"]
+# nono's built-in host list for Claude Code (api.anthropic.com and friends).
+network_profile = "claude-code"
+# Hosts on top of allowed_domains: the GitHub MCP server and Cloudflare's MCP.
+allow_domain = ["api.githubcopilot.com", "mcp.cloudflare.com"]

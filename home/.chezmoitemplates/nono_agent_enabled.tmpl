@@ -1,0 +1,7 @@
+{{- /* "true" where Claude agents run inside nono: personal Macs in 1Password
+  account mode, where the agent tokens in the Agent vault can be read. Matches
+  the "agent" mode in github_mcp_auth.tmpl. Empty anywhere else. */
+-}}
+{{- if and (eq .chezmoi.os "darwin") .personal (eq .chezmoi.config.onepassword.mode "account") -}}
+  true
+{{- end -}}
