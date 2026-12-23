@@ -31,10 +31,12 @@
   capture calls that resolved file, so no link along the way can be swapped
   after the render. realpath is called by absolute path for the same reason.
   With the cask, the resolved path names the version, so after an upgrade the
-  git route fails until chezmoi apply renders the profile again. */
+  git route fails until chezmoi apply renders the profile again. chezmoi-agent
+  renders into a scratch home with its fake op, which nono never runs, so its
+  renders skip the check. */
 -}}
 {{- $opReal := output "/bin/realpath" $op | trim -}}
-{{- $opTrusted := false -}}
+{{- $opTrusted := index . "chezmoiAgent" | default false -}}
 {{- range $nono.op_dirs -}}
   {{- if hasPrefix . $opReal -}}
     {{- $opTrusted = true -}}

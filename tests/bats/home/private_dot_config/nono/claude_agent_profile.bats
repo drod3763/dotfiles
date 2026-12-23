@@ -273,6 +273,17 @@ PY
   [[ ${output} == *"agents can't write"* ]] || false
 }
 
+# chezmoi-agent renders into a scratch home with its fake op first on PATH and
+# never touches the real profile, so the default op_dirs mustn't stop it.
+@test "GIVEN a chezmoi-agent render with the default op_dirs EXPECT the profile renders" {
+  local config="${BATS_TEST_TMPDIR}/agent.toml"
+  printf '[onepassword]\nmode = "account"\n[data]\npersonal = true\ntransient = false\nshell = "zsh"\nchezmoiAgent = true\n' >"${config}"
+  HOME="${FAKE_HOME}" CHEZMOI_SOURCE_CHECK=off PATH="${CHEZMOI_HELPERS_DIR}/bin:/usr/bin:/bin" \
+    "${CHEZMOI_BIN}" execute-template --config "${config}" --source "${REPO_ROOT}" <"${TEMPLATE}" >"${PROFILE}"
+  run jq -e '.meta.name == "claude-agent"' "${PROFILE}"
+  [ "${status}" -eq 0 ]
+}
+
 @test "GIVEN no op on PATH EXPECT the render fails and says why" {
   run render "${TEMPLATE}" account true /usr/bin:/bin
   [ "${status}" -ne 0 ]
