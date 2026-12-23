@@ -181,6 +181,14 @@ agent() {
   # stops the launch.
   local -a git_grant=()
   if [[ ${common_dir} != "${root}" && ${common_dir} != "${root}"/* ]]; then
+    # Only a linked worktree's own entry can be granted whole. A checkout whose
+    # git dir is the shared one, outside the root (git init --separate-git-dir),
+    # keeps its index and HEAD at the shared dir's top level, next to every
+    # other checkout's state.
+    if [[ ${git_dir} != "${common_dir}"/worktrees/* ]]; then
+      print -u2 "agent: the git dir ${git_dir} is outside ${root} and isn't a linked worktree's own entry (git init --separate-git-dir?), which the launcher doesn't support."
+      return 1
+    fi
     local sub
     for sub in objects refs logs; do
       [[ -d ${common_dir}/${sub} ]] && git_grant+=(--allow "${common_dir}/${sub}")

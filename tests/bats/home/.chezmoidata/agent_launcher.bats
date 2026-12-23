@@ -169,6 +169,16 @@ writable() {
   writable "${output}" "${bare}/refs/heads/feature"
 }
 
+@test "GIVEN a checkout with a separate git dir outside the root EXPECT the launcher refuses" {
+  local sep="${FAKE_HOME}/Projects/sep"
+  mkdir -p "${FAKE_HOME}/gitdirs"
+  git init -q --separate-git-dir "${FAKE_HOME}/gitdirs/sep" "${sep}"
+  run --separate-stderr agent_in "${sep}" claude
+  [ "${status}" -ne 0 ]
+  [[ ${stderr} == *"${FAKE_HOME}/gitdirs/sep"* ]]
+  [[ ${output} != *"nono run"* ]]
+}
+
 @test "GIVEN a sibling worktree whose worktree list fails EXPECT the launcher refuses" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
