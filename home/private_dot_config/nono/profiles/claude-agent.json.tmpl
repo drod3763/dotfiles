@@ -25,6 +25,23 @@
 {{- if not $op -}}
   {{- fail "The nono claude-agent profile needs the 1Password CLI (op) on PATH, to read the agent tokens. Install 1Password CLI, then apply again." -}}
 {{- end -}}
+{{- /* The capture runs op outside the sandbox, so an op an agent can replace
+  would run there too. Refuse one that is, or links to, a file under the work
+  dirs or the folders this profile makes writable. Both sides are resolved,
+  since macOS reaches /tmp and /var through /private. */
+-}}
+{{- $opReal := output "realpath" $op | trim -}}
+{{- $homeReal := output "realpath" $home | trim -}}
+{{- $writable := list ".config/agent-sandbox/claude" ".config/agent-sandbox/claude.lock" "Library/Caches/claude-cli-nodejs" -}}
+{{- range concat $sandbox.work_dirs $writable -}}
+  {{- $dir := . -}}
+  {{- range list $home $homeReal -}}
+    {{- $prefix := printf "%s/" (joinPath . $dir) -}}
+    {{- if or (hasPrefix $prefix $op) (hasPrefix $prefix $opReal) -}}
+      {{- fail (printf "The nono claude-agent profile won't use %s: it is in or links into %s, which agents can write, and nono runs op outside the sandbox. Put the 1Password CLI from Homebrew first on PATH, then apply again." $op (joinPath . $dir)) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
 
 {{- /* Reads. A path under agent_sandbox.nono.deny is left out entirely, and
   denied again below in case a wider grant covers it. Existing files go to

@@ -200,6 +200,25 @@ PY
   [ "${output}" = "${CHEZMOI_HELPERS_DIR}/bin/op" ]
 }
 
+# nono runs the git credential capture outside the sandbox. An op an agent can
+# replace (in a repo under ~/Projects, or in a temp folder) would run there too.
+@test "GIVEN op first on PATH from an agent-writable folder EXPECT the render fails" {
+  mkdir -p "${FAKE_HOME}/Projects/repo/bin"
+  cp "${CHEZMOI_HELPERS_DIR}/bin/op" "${FAKE_HOME}/Projects/repo/bin/op"
+  run render "${TEMPLATE}" account true "${FAKE_HOME}/Projects/repo/bin:${CHEZMOI_HELPERS_DIR}/bin:/usr/bin:/bin"
+  [ "${status}" -ne 0 ]
+  [[ ${output} == *"agents can write"* ]] || false
+}
+
+@test "GIVEN op linked into an agent-writable folder EXPECT the render fails" {
+  mkdir -p "${FAKE_HOME}/Projects/repo/bin" "${BATS_TEST_TMPDIR}/trusted"
+  cp "${CHEZMOI_HELPERS_DIR}/bin/op" "${FAKE_HOME}/Projects/repo/bin/op"
+  ln -s "${FAKE_HOME}/Projects/repo/bin/op" "${BATS_TEST_TMPDIR}/trusted/op"
+  run render "${TEMPLATE}" account true "${BATS_TEST_TMPDIR}/trusted:/usr/bin:/bin"
+  [ "${status}" -ne 0 ]
+  [[ ${output} == *"agents can write"* ]] || false
+}
+
 @test "GIVEN no op on PATH EXPECT the render fails and says why" {
   run render "${TEMPLATE}" account true /usr/bin:/bin
   [ "${status}" -ne 0 ]
