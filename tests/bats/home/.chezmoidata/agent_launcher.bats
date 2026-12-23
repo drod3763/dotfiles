@@ -200,6 +200,21 @@ writable() {
   done
 }
 
+@test "GIVEN the main checkout and a sibling's packed branch EXPECT packed-refs is denied, and only then" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  # No checkout outside the root: packing and deleting branches still work.
+  writable "${output}" "${APP}/.git/packed-refs"
+  git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
+  git -C "${APP}" pack-refs --all
+  [ ! -e "${APP}/.git/refs/heads/wt" ]
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  # The sibling's branch now lives only in packed-refs.
+  ! writable "${output}" "${APP}/.git/packed-refs"
+}
+
 @test "GIVEN a sibling worktree whose worktree list fails EXPECT the launcher refuses" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
