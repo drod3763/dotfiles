@@ -354,6 +354,15 @@ assert "api.githubcopilot.com" in net["allow_domain"] and "mcp.cloudflare.com" i
   [ "${status}" -eq 0 ]
 }
 
+# gh verifies TLS only against the macOS trust store, so the proxy CA must be
+# a trusted one. Its validity matches the launcher's --proxy-ca-validity 90.
+@test "GIVEN the rendered profile EXPECT a Keychain-trusted proxy CA valid for 90 days" {
+  render_profile
+  run jq -c '.network.tls_intercept' "${PROFILE}"
+  [ "${status}" -eq 0 ]
+  [ "${output}" = '{"ca_lifecycle":"trusted","ca_validity":"90d"}' ]
+}
+
 # Claude's own sandbox lists its hosts in its settings template. Both lists
 # must name the same hosts.
 @test "GIVEN Claude's settings template EXPECT its allowed domains match agent_sandbox.allowed_domains" {

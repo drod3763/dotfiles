@@ -116,5 +116,12 @@ op_dirs = [
   "/opt/homebrew/Caskroom/1password-cli/",
   "/usr/local/Caskroom/1password-cli/",
 ]
+# How nono's TLS-intercepting proxy handles its CA. gh is a Go program, and on
+# macOS Go trusts only the system trust store, not SSL_CERT_FILE, so a per-run
+# CA breaks gh inside nono. "trusted" keeps one CA in the login Keychain and
+# trusts it there, at the cost of one prompt the first time. Match the
+# launcher's --trust-proxy-ca --proxy-ca-validity flags.
+proxy_ca_lifecycle = "trusted"
+proxy_ca_validity_days = 90
 # Hosts on top of allowed_domains: the GitHub MCP server and Cloudflare's MCP.
 allow_domain = ["api.githubcopilot.com", "mcp.cloudflare.com"]

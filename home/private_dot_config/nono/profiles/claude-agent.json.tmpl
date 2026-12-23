@@ -171,7 +171,10 @@
   "credential_key" "cmd://github_git"
   "env_var" "GITHUB_GIT_TOKEN"
   "inject_mode" "basic_auth"))
-  "allow_domain" (concat $sandbox.allowed_domains $nono.allow_domain))
+  "allow_domain" (concat $sandbox.allowed_domains $nono.allow_domain)
+  "tls_intercept" (dict
+  "ca_lifecycle" $nono.proxy_ca_lifecycle
+  "ca_validity" (printf "%dd" (int $nono.proxy_ca_validity_days))))
   "environment" (dict
   "allow_vars" (list "PATH" "HOME" "TERM" "LANG" "USER" "SHELL" "TMPDIR" "ZDOTDIR" "CLAUDE_CONFIG_DIR" "COLORTERM")
   "set_vars" (dict
