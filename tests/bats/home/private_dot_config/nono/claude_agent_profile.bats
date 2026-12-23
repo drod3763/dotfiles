@@ -288,8 +288,8 @@ PY
 # Claude config (or anything else) would let agents write there.
 @test "GIVEN a writable path or a folder above it is a symlink EXPECT the render fails" {
   local link
-  for link in .config/agent-sandbox/claude .config/agent-sandbox/claude.lock Library/Caches/claude-cli-nodejs .config/agent-sandbox Library/Caches; do
-    rm -rf "${FAKE_HOME}/.config/agent-sandbox" "${FAKE_HOME}/Library" "${BATS_TEST_TMPDIR}/target"
+  for link in .config/agent-sandbox/claude .config/agent-sandbox/claude.lock Library/Caches/claude-cli-nodejs .config/agent-sandbox Library/Caches Library .config; do
+    rm -rf "${FAKE_HOME}/.config" "${FAKE_HOME}/Library" "${BATS_TEST_TMPDIR}/target"
     mkdir -p "${BATS_TEST_TMPDIR}/target" "${FAKE_HOME}/.config/agent-sandbox" "${FAKE_HOME}/Library/Caches"
     rm -rf "${FAKE_HOME:?}/${link}"
     ln -s "${BATS_TEST_TMPDIR}/target" "${FAKE_HOME}/${link}"
