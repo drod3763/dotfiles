@@ -35,7 +35,7 @@ scratch="$(mktemp -d "${HOME}/Projects/nono-probe.XXXXXX")"
 work="$(mktemp -d "${TMPDIR:-/tmp}/nono-probe.XXXXXX")"
 
 # A repository with a trusted mise.toml and a linked worktree whose identical
-# copy isn't trusted yet.
+# copy isn't trusted. Nothing in or around the session may trust it.
 git -C "${scratch}" init -q
 printf '[env]\nNONO_PROBE = "1"\n' >"${scratch}/mise.toml"
 git -C "${scratch}" add mise.toml
@@ -59,8 +59,6 @@ if ! (cd "${scratch}" && AGENT_DRY_RUN=1 zsh -ic 'agent claude' >"${dry}" 2>/dev
   exit 1
 fi
 overlay="${work}/overlay.json"
-# With the session hook, so the worktree check at the end shows the host-side
-# hook trusting the worktree's identical config before the agent starts.
 sed -n '/^# overlay /,/^# environment /{/^# /d;p;}' "${dry}" >"${overlay}"
 agent_path="$(sed -n 's/^# environment PATH=//p' "${dry}")"
 config_dir="$(sed -n 's/^# environment CLAUDE_CONFIG_DIR=//p' "${dry}")"
@@ -173,9 +171,12 @@ set -e
 token=""
 
 echo "== host after the session"
-if mise trust --show -C "${scratch}/.worktrees/wt" 2>/dev/null | grep -q ': trusted$'; then
-  echo "ok    the worktree's identical mise.toml is trusted"
+# The launcher trusts no mise configs, so the worktree's copy stays untrusted
+# until you run mise-trust-worktrees on the host.
+shown="$(mise trust --show -C "${scratch}/.worktrees/wt" 2>/dev/null)" || shown=""
+if grep -q ': trusted$' <<<"${shown}"; then
+  echo "FAIL  the worktree's mise.toml is still untrusted"
 else
-  echo "FAIL  the worktree's identical mise.toml is trusted"
+  echo "ok    the worktree's mise.toml is still untrusted"
 fi
 exit "${rc}"

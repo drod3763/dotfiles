@@ -7,7 +7,7 @@ load "${BATS_TEST_DIRNAME}/../../../../helpers/chezmoi"
 # Claude inside nono uses ~/.config/agent-sandbox/claude (the `agent` launcher
 # sets CLAUDE_CONFIG_DIR). Its settings are the user's, minus Claude's own
 # sandbox and its mise-trust-worktrees hook, which can't write mise's trust
-# store inside nono (the launcher runs it on the host instead). The
+# store inside nono (you run it on the host instead). The
 # user's ~/.config/claude settings keep their sandbox and hook paths.
 
 setup() {

@@ -4,10 +4,9 @@
 # The base profile `claude-agent` (~/.config/nono/profiles/claude-agent.json)
 # holds the session's filesystem, network and credential policy. For each launch
 # this function writes a small overlay profile that extends it with what only
-# the launch knows: the repository it runs in, the writes inside that
-# repository's .git that stay denied, and the host-side session hook that
-# trusts the repository's worktrees' byte-identical mise configs before the
-# agent starts.
+# the launch knows: the repository it runs in, the git files and hooks under
+# it that stay denied, and the git environment agent shells need. It trusts no mise configs: run mise-trust-worktrees on the
+# host when a worktree's config needs it.
 
 [shell_manifest.entries.agent-launcher]
 priority = 240
@@ -192,11 +191,11 @@ agent() {
   # reviews from a session need command mediation too: a command_policies entry
   # for codex with its own grants. Phase 3 covers Codex under nono.
 
-  # mise-trust-worktrees runs only on the host, from the session hook before
-  # the agent starts. Inside the session the agent can rewrite a worktree's
-  # mise.toml, and mise trust reads the file by path, so a trust granted there
-  # could cover contents swapped in after the check.
-  local before_hook="${home_dir}/.config/nono/hooks/mise-trust-worktrees-before.sh"
+  # The launcher trusts no mise configs, in the session or on the host before
+  # it starts. mise trust reads a config by path, and a running session (this
+  # one or another in the same repository) can rewrite it between
+  # mise-trust-worktrees' hash check and the trust. Run mise-trust-worktrees on
+  # the host yourself when a worktree's config needs it.
 
   local tmp_dir
   tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/agent.XXXXXX")" || return 1
@@ -206,8 +205,6 @@ agent() {
 
   if ! command jq -n \
     --arg home "${home_dir}" \
-    --arg hook "${before_hook}" \
-    --arg hook_present "$([[ -x ${before_hook} ]] && print 1)" \
     '{
       extends: "claude-agent",
       meta: {name: "claude-agent-launch", description: "Per-launch overlay written by the agent shell function"},
@@ -226,8 +223,7 @@ agent() {
       ] | to_entries | map(
         {("GIT_CONFIG_KEY_\(.key)"): .value[0], ("GIT_CONFIG_VALUE_\(.key)"): .value[1]}
       ) | add) + {GIT_CONFIG_COUNT: "4"})}
-    }
-    + (if $hook_present == "1" then {session_hooks: {before: {script: $hook, timeout_secs: 60}}} else {} end)' \
+    }' \
     --args -- "${rules[@]}" >"${overlay}"; then
     print -u2 "agent: couldn't write the overlay profile."
     return 1

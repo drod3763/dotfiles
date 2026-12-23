@@ -15,7 +15,8 @@ setup() {
   APP="${FAKE_HOME}/Projects/app"
   mkdir -p "${APP}/sub" "${FAKE_HOME}/Desktop" "${FAKE_HOME}/bin" "${FAKE_HOME}/.config/nono/hooks" "${TMP}/bin"
   git -C "${APP}" init -q
-  # The launcher adds the command policy and session hook only when these exist.
+  # A machine that applied an earlier version may still have these. The
+  # launcher must not wire either into the session.
   printf '#!/bin/sh\n' >"${FAKE_HOME}/bin/mise-trust-worktrees"
   printf '#!/bin/sh\n' >"${FAKE_HOME}/.config/nono/hooks/mise-trust-worktrees-before.sh"
   chmod +x "${FAKE_HOME}/bin/mise-trust-worktrees" "${FAKE_HOME}/.config/nono/hooks/mise-trust-worktrees-before.sh"
@@ -233,16 +234,17 @@ overlay() {
     '.unsafe_macos_seatbelt_rules | index($r)' >/dev/null
 }
 
-@test "GIVEN a repository EXPECT no in-session command can write mise's trust store, and the host hook still runs" {
+@test "GIVEN a repository EXPECT no command or session hook trusts mise configs" {
   run --separate-stderr agent_in "${APP}" claude
   [ "${status}" -eq 0 ]
   local json
   json="$(overlay "${output}")"
-  # mise trust reads the file by path, so a mediated trust could approve
-  # contents the agent swapped in after the check. Only the host-side hook,
-  # which runs before the agent starts, trusts worktree configs.
+  # mise trust reads the file by path, so a trust could cover contents a
+  # running session swapped in after the check, whether the trust runs inside
+  # the new session or on the host before it starts. Even with the old hook
+  # script still on disk, the overlay leaves trust to the user.
   [ "$(jq -c '.command_policies // {}' <<<"${json}")" = '{}' ]
-  [ "$(jq -r .session_hooks.before.script <<<"${json}")" = "${FAKE_HOME}/.config/nono/hooks/mise-trust-worktrees-before.sh" ]
+  [ "$(jq -c '.session_hooks // {}' <<<"${json}")" = '{}' ]
 }
 
 @test "GIVEN a repository EXPECT the overlay sets the git environment ~/.zshenv gives agent shells" {

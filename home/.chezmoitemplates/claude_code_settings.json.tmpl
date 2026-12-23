@@ -2,8 +2,8 @@
   the settings for Claude inside nono (~/.config/agent-sandbox/claude), which
   the `agent` launcher starts. nono is the sandbox there, so Claude's own
   sandbox block is left out, and so is the mise-trust-worktrees hook: inside
-  nono it can't write mise's trust store, and the launcher's host-side session
-  hook trusts worktree configs before the agent starts. */ -}}
+  nono it can't write mise's trust store, and you run it on the host when a
+  worktree's config needs trusting. */ -}}
 {{- $agent := get . "claude_agent" | default false -}}
 {{- $configDir := ternary ".config/agent-sandbox/claude" ".config/claude" $agent -}}
 {{- $marketplaceManifest := includeTemplate "claude_code_marketplace_renderer.tmpl" . | mustFromJson -}}
