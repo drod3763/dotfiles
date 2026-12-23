@@ -44,6 +44,8 @@ not_nono_agent = [
   ".config/nono/profiles/claude-agent.json",
   ".config/agent-sandbox/gh",
   ".config/agent-sandbox/gh/**",
+  ".config/agent-sandbox/claude",
+  "Library/Caches/claude-cli-nodejs",
 ]
 
 not_windows = [".chezmoiscripts/windows/**", "Documents"]

@@ -136,7 +136,15 @@ PY
   render_profile
   run jq -c '[.filesystem.allow, .filesystem.allow_file // [], .filesystem.write // []]' "${PROFILE}"
   [ "${status}" -eq 0 ]
-  [ "${output}" = '[["$HOME/.config/agent-sandbox/claude","$HOME/.config/agent-sandbox/claude.lock","$HOME/Library/Caches/claude-cli-nodejs"],[],[]]' ]
+  [ "${output}" = '[["$HOME/.config/agent-sandbox/claude","$HOME/Library/Caches/claude-cli-nodejs"],["$HOME/.config/agent-sandbox/claude.lock"],[]]' ]
+}
+
+# nono skips a folder grant whose path doesn't exist yet, so chezmoi creates
+# each one. It keeps a missing exact-file grant on macOS, which is how the lock
+# (created and removed by Claude) stays writable.
+@test "GIVEN the folders the profile lets agents write EXPECT chezmoi creates each one" {
+  [ -f "${REPO_ROOT}/home/private_dot_config/agent-sandbox/private_claude/.keep" ]
+  [ -f "${REPO_ROOT}/home/private_Library/private_Caches/private_claude-cli-nodejs/.keep" ]
 }
 
 # nono may start anywhere, ~ included. Even read access there would open
@@ -387,6 +395,7 @@ ignores_profile() {
   [ "${status}" -eq 0 ]
   ignores_profile
   printf '%s\n' "${output}" | grep -qx '.config/agent-sandbox/gh'
+  printf '%s\n' "${output}" | grep -qx '.config/agent-sandbox/claude'
 }
 
 @test "GIVEN a personal Mac with a service account EXPECT the profile is ignored" {
