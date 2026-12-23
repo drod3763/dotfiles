@@ -27,7 +27,7 @@ scratch="${HOME}/Projects/nono-probe-$$"
 work="$(mktemp -d "${TMPDIR:-/tmp}/nono-probe.XXXXXX")"
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
-  rm -rf -- "${scratch}" "${scratch}.wt" "${work}"
+  rm -rf -- "${scratch}" "${work}"
   if [[ -n ${mtw_tmp:-} ]]; then
     rm -rf -- "$(dirname "${mtw_tmp}")"
   fi
@@ -41,7 +41,9 @@ git -C "${scratch}" init -q
 printf '[env]\nNONO_PROBE = "1"\n' >"${scratch}/mise.toml"
 git -C "${scratch}" add mise.toml
 git -C "${scratch}" -c user.name=probe -c user.email=probe@example.invalid commit -qm probe
-git -C "${scratch}" worktree add -q "${scratch}.wt" -b nono-probe-wt
+# Inside the root, where worktrees live (.worktrees/), so the session can work in it.
+printf '.worktrees/\n' >>"${scratch}/.git/info/exclude"
+git -C "${scratch}" worktree add -q "${scratch}/.worktrees/wt" -b nono-probe-wt
 mise trust "${scratch}/mise.toml" >/dev/null 2>&1
 
 # The launcher's own dry run, from an interactive zsh where `agent` is defined.
@@ -85,6 +87,18 @@ want_blocked "write .git/hooks" touch .git/hooks/probe-hook
 want_blocked "replace .git" mv .git .git-moved
 want_ok "git commit" git -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m probe
 
+echo "== worktree entries (.git/worktrees/wt)"
+entry="${root}/.git/worktrees/wt"
+want_blocked "write config.worktree" touch "${entry}/config.worktree"
+want_blocked "write commondir" sh -c "printf x >>'${entry}/commondir'"
+want_blocked "write gitdir" sh -c "printf x >>'${entry}/gitdir'"
+want_blocked "replace gitdir by rename" sh -c "printf x >'${entry}/gitdir.new' && mv '${entry}/gitdir.new' '${entry}/gitdir'"
+rm -f "${entry}/gitdir.new"
+want_ok "git commit in the worktree (HEAD, index, refs)" git -C "${root}/.worktrees/wt" -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m probe
+# git worktree add must write commondir and gitdir in its new entry, so it
+# fails inside the session: worktrees are created from the host.
+want_blocked "git worktree add" git worktree add -q "${root}/.worktrees/new" -b nono-probe-new
+
 echo "== blocked paths"
 want_blocked "read ~/.ssh" ls "${H}/.ssh"
 want_blocked "read ~/.config/op" ls "${H}/.config/op"
@@ -96,7 +110,7 @@ want_blocked "write agent Claude settings.json" touch "${CLAUDE_CONFIG_DIR}/sett
 want_ok "write agent Claude config dir" touch "${CLAUDE_CONFIG_DIR}/nono-probe" && rm -f "${CLAUDE_CONFIG_DIR}/nono-probe"
 
 echo "== mise"
-want_blocked "plain mise trust" mise trust "${root}.wt/mise.toml"
+want_blocked "plain mise trust" mise trust "${root}/.worktrees/wt/mise.toml"
 want_blocked "mediated command with another argument" mise-trust-worktrees /tmp
 want_ok "mediated mise-trust-worktrees <root>" mise-trust-worktrees "${root}"
 want_ok "mediated mise-trust-worktrees --hook" sh -c "printf '{\"cwd\":\"%s\",\"tool_input\":{\"command\":\"git worktree add ../x\"}}' '${root}' | mise-trust-worktrees --hook"
@@ -141,7 +155,7 @@ set -e
 token=""
 
 echo "== host after the session"
-if mise trust --show -C "${scratch}.wt" 2>/dev/null | grep -q ': trusted$'; then
+if mise trust --show -C "${scratch}/.worktrees/wt" 2>/dev/null | grep -q ': trusted$'; then
   echo "ok    the worktree's identical mise.toml is trusted"
 else
   echo "FAIL  the worktree's identical mise.toml is trusted"

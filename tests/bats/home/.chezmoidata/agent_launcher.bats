@@ -104,7 +104,8 @@ overlay() {
     jq -e --arg r "${rule}" '.unsafe_macos_seatbelt_rules | index($r)' <<<"${json}" >/dev/null
   done
   # Objects and refs stay writable, so commits work.
-  ! jq -e '.unsafe_macos_seatbelt_rules[] | select(test("objects|refs"))' <<<"${json}" >/dev/null
+  run jq -e '[.unsafe_macos_seatbelt_rules[] | select(test("objects|refs"))] | length == 0' <<<"${json}"
+  [ "${status}" -eq 0 ]
 }
 
 @test "GIVEN a linked worktree EXPECT the guard covers the shared git dir and its worktree config" {
@@ -115,7 +116,26 @@ overlay() {
   local json
   json="$(overlay "${output}")"
   jq -e --arg r "(deny file-write* (subpath \"${APP}/.git/hooks\"))" '.unsafe_macos_seatbelt_rules | index($r)' <<<"${json}" >/dev/null
-  jq -e --arg r "(deny file-write* (literal \"${APP}/.git/worktrees/app.wt/config.worktree\"))" '.unsafe_macos_seatbelt_rules | index($r)' <<<"${json}" >/dev/null
+  # Every worktree entry's config.worktree, commondir and gitdir, by regex.
+  local re
+  re="$(jq -r '.unsafe_macos_seatbelt_rules[] | select(startswith("(deny file-write* (regex #\"")) | capture("#\"(?<r>.*)\"\\)\\)$").r' <<<"${json}")"
+  [ "${re}" = "^${APP//./\\.}/\\.git/worktrees/[^/]+/(config\\.worktree|commondir|gitdir)\$" ]
+  for name in config.worktree commondir gitdir; do
+    [[ ${APP}/.git/worktrees/app.wt/${name} =~ ${re} ]]
+  done
+  for name in HEAD index logs/HEAD; do
+    [[ ! ${APP}/.git/worktrees/app.wt/${name} =~ ${re} ]]
+  done
+}
+
+@test "GIVEN a path with regex metacharacters EXPECT the worktree rule escapes them" {
+  local repo="${FAKE_HOME}/Projects/a.b+c(d)"
+  mkdir -p "${repo}"
+  git -C "${repo}" init -q
+  run --separate-stderr agent_in "${repo}" claude
+  [ "${status}" -eq 0 ]
+  overlay "${output}" | jq -e --arg r "(deny file-write* (regex #\"^${FAKE_HOME//./\\.}/Projects/a\\.b\\+c\\(d\\)/\\.git/worktrees/[^/]+/(config\\.worktree|commondir|gitdir)\$\"))" \
+    '.unsafe_macos_seatbelt_rules | index($r)' >/dev/null
 }
 
 @test "GIVEN a repository EXPECT mise-trust-worktrees is a mediated command limited to --hook or the root" {
