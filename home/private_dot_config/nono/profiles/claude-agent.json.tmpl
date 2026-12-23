@@ -28,7 +28,10 @@
 {{- /* The capture runs op outside the sandbox, so an op an agent can replace
   would run there too. Refuse one that is, or links to, a file under the work
   dirs or the folders this profile makes writable. Both sides are resolved,
-  since macOS reaches /tmp and /var through /private. */
+  since macOS reaches /tmp and /var through /private. The capture calls the
+  resolved file, so no link along the way can be swapped after the render.
+  With Homebrew's cask that path names the version, so after an upgrade the
+  git route fails until chezmoi apply renders the profile again. */
 -}}
 {{- $opReal := output "realpath" $op | trim -}}
 {{- $homeReal := output "realpath" $home | trim -}}
@@ -163,7 +166,7 @@
   "-c"
   "token=\"$(\"$1\" read \"$0\")\" && [ -n \"${token}\" ] && printf 'x-access-token:%s' \"${token}\""
   $githubToken
-  $op)
+  $opReal)
   "timeout_secs" 30
   "cache_ttl_secs" 3600))
 -}}

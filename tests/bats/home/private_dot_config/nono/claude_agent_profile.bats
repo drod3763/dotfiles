@@ -200,6 +200,19 @@ PY
   [ "${output}" = "${CHEZMOI_HELPERS_DIR}/bin/op" ]
 }
 
+# A link in the middle of the chain (here in a repo under ~/Projects) could be
+# swapped after the render, so the capture calls the resolved file, not the
+# path PATH gave.
+@test "GIVEN op reached through a link in an agent-writable folder EXPECT the capture calls the resolved file" {
+  mkdir -p "${FAKE_HOME}/Projects/repo/bin" "${BATS_TEST_TMPDIR}/trusted"
+  ln -s "${CHEZMOI_HELPERS_DIR}/bin/op" "${FAKE_HOME}/Projects/repo/bin/op"
+  ln -s "${FAKE_HOME}/Projects/repo/bin/op" "${BATS_TEST_TMPDIR}/trusted/op"
+  render "${TEMPLATE}" account true "${BATS_TEST_TMPDIR}/trusted:/usr/bin:/bin" >"${PROFILE}"
+  run jq -r '.credential_capture.github_git.command[-1]' "${PROFILE}"
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "$(realpath "${CHEZMOI_HELPERS_DIR}/bin/op")" ]
+}
+
 # nono runs the git credential capture outside the sandbox. An op an agent can
 # replace (in a repo under ~/Projects, or in a temp folder) would run there too.
 @test "GIVEN op first on PATH from an agent-writable folder EXPECT the render fails" {
