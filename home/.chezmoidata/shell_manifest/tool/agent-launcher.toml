@@ -194,9 +194,16 @@ agent() {
     return 1
   fi
 
+  # A linked worktree outside the root (a sibling checkout under ~/Projects)
+  # keeps its HEAD, index, objects and refs in the main checkout's git dir, so
+  # commits need write access there too. The rules above still deny its config,
+  # hooks and each worktree entry's trusted files. The main checkout's working
+  # tree stays read-only.
+  local -a git_grant=()
+  [[ ${common_dir} == "${root}" || ${common_dir} == "${root}"/* ]] || git_grant=(--allow "${common_dir}")
   local -a cmd=(
     nono run -p "${overlay}" --trust-proxy-ca --proxy-ca-validity 90
-    --allow "${root}" --allow-cwd
+    --allow "${root}" "${git_grant[@]}" --allow-cwd
     -- "${home_dir}/bin/agent-session-env" claude --settings '{"sandbox":{"enabled":false}}' "$@"
   )
 

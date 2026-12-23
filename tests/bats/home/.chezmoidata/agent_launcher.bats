@@ -90,6 +90,18 @@ overlay() {
   [[ ${output} == *"# environment PATH=${FAKE_HOME}/.local/shims:"* ]]
 }
 
+@test "GIVEN a sibling worktree EXPECT the nono command line also grants the shared git dir" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
+  run --separate-stderr agent_in "${FAKE_HOME}/Projects/app.wt" claude
+  [ "${status}" -eq 0 ]
+  local line
+  line="$(grep '^nono run' <<<"${output}")"
+  # The worktree's HEAD, index, objects and refs live in the main checkout's
+  # .git, outside the root, so commits need it. Not the main checkout itself.
+  [[ ${line} == *" --allow ${FAKE_HOME}/Projects/app.wt --allow ${APP}/.git --allow-cwd "* ]]
+}
+
 @test "GIVEN a repository EXPECT the overlay denies writes to .git hooks, config and the agent settings" {
   run --separate-stderr agent_in "${APP}" claude
   [ "${status}" -eq 0 ]
