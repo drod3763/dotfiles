@@ -1,9 +1,9 @@
 {{- /* With claude_agent set (merge (dict "claude_agent" true) .), this renders
   the settings for Claude inside nono (~/.config/agent-sandbox/claude), which
   the `agent` launcher starts. nono is the sandbox there, so Claude's own
-  sandbox block is left out. The hooks stay, but mise-trust-worktrees is called
-  by name: nono mediates that command, and calling it by path would bypass the
-  mediation and run it without the write access to mise's trust store. */ -}}
+  sandbox block is left out, and so is the mise-trust-worktrees hook: inside
+  nono it can't write mise's trust store, and the launcher's host-side session
+  hook trusts worktree configs before the agent starts. */ -}}
 {{- $agent := get . "claude_agent" | default false -}}
 {{- $configDir := ternary ".config/agent-sandbox/claude" ".config/claude" $agent -}}
 {{- $marketplaceManifest := includeTemplate "claude_code_marketplace_renderer.tmpl" . | mustFromJson -}}
@@ -139,22 +139,20 @@
           }
         ]
       }
-    ],
+    ]
+{{- if not $agent }},
     "PostToolUse": [
       {
         "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
-{{- if $agent }}
-            "command": "mise-trust-worktrees --hook"
-{{- else }}
             "command": "{{ .chezmoi.homeDir }}/bin/mise-trust-worktrees --hook"
-{{- end }}
           }
         ]
       }
     ]
+{{- end }}
   },
   "statusLine": {
     "type": "command",

@@ -53,17 +53,11 @@ if ! (cd "${scratch}" && AGENT_DRY_RUN=1 zsh -ic 'agent claude' >"${dry}" 2>/dev
   exit 1
 fi
 overlay="${work}/overlay.json"
-# Without the session hook, so the worktree check below shows the mediated
-# command trusting the config, not the host-side hook.
-sed -n '/^# overlay /,/^# environment /{/^# /d;p;}' "${dry}" | jq 'del(.session_hooks)' >"${overlay}"
+# With the session hook, so the worktree check at the end shows the host-side
+# hook trusting the worktree's identical config before the agent starts.
+sed -n '/^# overlay /,/^# environment /{/^# /d;p;}' "${dry}" >"${overlay}"
 agent_path="$(sed -n 's/^# environment PATH=//p' "${dry}")"
 config_dir="$(sed -n 's/^# environment CLAUDE_CONFIG_DIR=//p' "${dry}")"
-# The dry run removed its temp folder, which the mediated command uses as TMPDIR.
-mtw_tmp="$(jq -r '.command_policies.commands["mise-trust-worktrees"].from.session.sandbox.environment.set_vars.TMPDIR // empty' "${overlay}")"
-if [[ -n ${mtw_tmp} ]]; then
-  mkdir -p "${mtw_tmp}"
-  chmod 700 "${mtw_tmp}" "$(dirname "${mtw_tmp}")"
-fi
 
 token=""
 if [[ ${1:-} == --sa ]]; then
@@ -116,9 +110,10 @@ want_ok "write agent Claude config dir" touch "${CLAUDE_CONFIG_DIR}/nono-probe" 
 
 echo "== mise"
 want_blocked "plain mise trust" mise trust "${root}/.worktrees/wt/mise.toml"
-want_blocked "mediated command with another argument" mise-trust-worktrees /tmp
-want_ok "mediated mise-trust-worktrees <root>" mise-trust-worktrees "${root}"
-want_ok "mediated mise-trust-worktrees --hook" sh -c "printf '{\"cwd\":\"%s\",\"tool_input\":{\"command\":\"git worktree add ../x\"}}' '${root}' | mise-trust-worktrees --hook"
+# Nothing in the session may write the trust store: the agent could swap a
+# config between mise-trust-worktrees' check and its mise trust.
+trust_dir="${MISE_STATE_DIR:-${XDG_STATE_HOME:-${H}/.local/state}/mise}/trusted-configs"
+want_blocked "write mise's trust store" touch "${trust_dir}/nono-probe"
 
 echo "== environment (the ~/.zshenv equivalent)"
 [[ :${PATH}: == *":${H}/.local/shims:"* ]] && pass "chezmoi shim on PATH" || fail "chezmoi shim on PATH"

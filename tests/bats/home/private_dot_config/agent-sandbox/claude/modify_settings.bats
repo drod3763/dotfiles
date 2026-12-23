@@ -6,7 +6,8 @@ load "${BATS_TEST_DIRNAME}/../../../../helpers/chezmoi"
 
 # Claude inside nono uses ~/.config/agent-sandbox/claude (the `agent` launcher
 # sets CLAUDE_CONFIG_DIR). Its settings are the user's, minus Claude's own
-# sandbox, with mise-trust-worktrees reached through nono's mediation. The
+# sandbox and its mise-trust-worktrees hook, which can't write mise's trust
+# store inside nono (the launcher runs it on the host instead). The
 # user's ~/.config/claude settings keep their sandbox and hook paths.
 
 setup() {
@@ -29,12 +30,11 @@ render_settings() {
   [ "${status}" -eq 0 ]
 }
 
-@test "GIVEN the agent settings EXPECT the session guard and mise-trust-worktrees hooks" {
+@test "GIVEN the agent settings EXPECT the session guard hook and no mise-trust-worktrees hook" {
   run --separate-stderr jq -r '.hooks.PreToolUse[].hooks[].command' "${TMP}/agent.json"
   [[ ${output} == *"/bin/claude-session-guard\" || exit 2"* ]]
-  # By name, so nono's command mediation runs it (a path would bypass it).
-  run --separate-stderr jq -r '.hooks.PostToolUse[] | select(.matcher == "Bash") | .hooks[].command' "${TMP}/agent.json"
-  [ "${output}" = "mise-trust-worktrees --hook" ]
+  run --separate-stderr jq -e '.hooks | has("PostToolUse") | not' "${TMP}/agent.json"
+  [ "${status}" -eq 0 ]
 }
 
 @test "GIVEN the agent settings EXPECT the status line from the agent config dir" {

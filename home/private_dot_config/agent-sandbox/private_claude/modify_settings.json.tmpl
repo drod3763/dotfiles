@@ -1,5 +1,6 @@
 {{- /* Claude settings for agents inside nono (CLAUDE_CONFIG_DIR, set by the
   `agent` launcher). Same merge as ~/.config/claude/settings.json, with the
   agent variant of the managed settings: no Claude sandbox block (nono is the
-  sandbox), and mise-trust-worktrees called through nono's mediation. */ -}}
+  sandbox) and no mise-trust-worktrees hook (the launcher runs it on the host
+  before the session). */ -}}
 {{ includeTemplate "claude_settings_modify.sh.tmpl" (merge (dict "claude_agent" true) .) -}}

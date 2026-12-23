@@ -150,22 +150,15 @@ overlay() {
     '.unsafe_macos_seatbelt_rules | index($r)' >/dev/null
 }
 
-@test "GIVEN a repository EXPECT mise-trust-worktrees is a mediated command limited to --hook or the root" {
+@test "GIVEN a repository EXPECT no in-session command can write mise's trust store, and the host hook still runs" {
   run --separate-stderr agent_in "${APP}" claude
   [ "${status}" -eq 0 ]
-  local json policy
+  local json
   json="$(overlay "${output}")"
-  policy="$(jq '.command_policies.commands["mise-trust-worktrees"]' <<<"${json}")"
-  [ "$(jq -r .executable <<<"${policy}")" = "${FAKE_HOME}/bin/mise-trust-worktrees" ]
-  # Writes: mise's trust store, and a private TMPDIR for bash here-strings.
-  jq -e --arg t "${FAKE_HOME}/Library/Logs/mise/trusted-configs" \
-    '.from.session.sandbox | .fs_write == [$t, .environment.set_vars.TMPDIR]' <<<"${policy}" >/dev/null
-  [ "$(jq -r .from.session.invocation_policy.default <<<"${policy}")" = deny ]
-  [ "$(jq -c '[.from.session.invocation_policy.allow[].argv.exact]' <<<"${policy}")" = "$(jq -nc --arg r "${APP}" '[["--hook"], [$r]]')" ]
-  # The agent's environment can't move mise's folders or HOME.
-  [ "$(jq -c .from.session.sandbox.environment.allow_vars <<<"${policy}")" = '["LANG","LC_*","TERM"]' ]
-  [ "$(jq -r .from.session.sandbox.environment.set_vars.HOME <<<"${policy}")" = "${FAKE_HOME}" ]
-  [ "$(jq -r .from.session.sandbox.environment.set_vars.MISE_STATE_DIR <<<"${policy}")" = "${FAKE_HOME}/Library/Logs/mise" ]
+  # mise trust reads the file by path, so a mediated trust could approve
+  # contents the agent swapped in after the check. Only the host-side hook,
+  # which runs before the agent starts, trusts worktree configs.
+  [ "$(jq -c '.command_policies // {}' <<<"${json}")" = '{}' ]
   [ "$(jq -r .session_hooks.before.script <<<"${json}")" = "${FAKE_HOME}/.config/nono/hooks/mise-trust-worktrees-before.sh" ]
 }
 
