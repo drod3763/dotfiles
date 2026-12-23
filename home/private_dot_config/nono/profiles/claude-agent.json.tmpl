@@ -98,16 +98,18 @@
 -}}
 {{- /* nono grants a link's target, so each of these and the folders above it,
   below ~/.config and ~/Library, must be real: a link into your own Claude
-  config or the chezmoi source would let agents write there. */
+  config or the chezmoi source would let agents write there. The same goes
+  for this profile, which holds the command nono runs outside the sandbox: a
+  link into a repo an agent can write would let it swap that command. */
 -}}
-{{- range $allow -}}
+{{- range append $allow "$HOME/.config/nono/profiles/claude-agent.json" -}}
   {{- $parts := splitList "/" (trimPrefix "$HOME/" .) -}}
   {{- $path := printf "%s/%s" $home (first $parts) -}}
   {{- range rest $parts -}}
     {{- $path = printf "%s/%s" $path . -}}
     {{- $info := lstat $path -}}
     {{- if and $info (eq (toString $info.type) "symlink") -}}
-      {{- fail (printf "%s is a symlink. The nono claude-agent profile lets agents write there, and nono would grant the link's target. Replace it with a real folder or file, then apply again." $path) -}}
+      {{- fail (printf "%s is a symlink. The nono claude-agent profile needs a real folder or file there, so agents can't reach whatever the link points at. Replace it, then apply again." $path) -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}

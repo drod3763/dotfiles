@@ -299,6 +299,21 @@ PY
   done
 }
 
+# The profile holds the command nono runs outside the sandbox. Linked into a
+# repo an agent can write, it could be swapped.
+@test "GIVEN the profile or a folder above it is a symlink EXPECT the render fails" {
+  local link
+  for link in .config/nono .config/nono/profiles .config/nono/profiles/claude-agent.json; do
+    rm -rf "${FAKE_HOME}/.config/nono" "${BATS_TEST_TMPDIR}/target"
+    mkdir -p "${BATS_TEST_TMPDIR}/target" "${FAKE_HOME}/.config/nono/profiles"
+    rm -rf "${FAKE_HOME:?}/${link}"
+    ln -s "${BATS_TEST_TMPDIR}/target" "${FAKE_HOME}/${link}"
+    run render "${TEMPLATE}" account true "${CHEZMOI_HELPERS_DIR}/bin:/usr/bin:/bin"
+    [ "${status}" -ne 0 ] || { echo "rendered with ${link} linked" >&2; false; }
+    [[ ${output} == *"is a symlink"* ]] || false
+  done
+}
+
 @test "GIVEN no op on PATH EXPECT the render fails and says why" {
   run render "${TEMPLATE}" account true /usr/bin:/bin
   [ "${status}" -ne 0 ]
