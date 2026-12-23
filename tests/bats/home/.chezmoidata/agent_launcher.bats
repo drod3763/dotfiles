@@ -163,6 +163,33 @@ overlay() {
   done
 }
 
+@test "GIVEN nested repositories and submodules EXPECT their trusted git files are denied and their objects aren't" {
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local json
+  json="$(overlay "${output}")"
+  local -a res=()
+  local re_line
+  while IFS= read -r re_line; do res+=("${re_line}"); done < <(jq -r '.unsafe_macos_seatbelt_rules[] | select(startswith("(deny file-write* (regex #\"")) | capture("#\"(?<r>.*)\"\\)\\)$").r' <<<"${json}")
+  denied() {
+    local re
+    for re in "${res[@]}"; do [[ $1 =~ ${re} ]] && return 0; done
+    return 1
+  }
+  for path in \
+    "${APP}/vendor/lib/.git/config" "${APP}/vendor/lib/.git/config.worktree" "${APP}/vendor/lib/.git/hooks" \
+    "${APP}/vendor/lib/.git/hooks/pre-commit" "${APP}/vendor/lib/.git/worktrees/w/commondir" \
+    "${APP}/.git/modules/sub/config" "${APP}/.git/modules/sub/hooks/post-checkout" \
+    "${APP}/.git/modules/a/modules/b/config" "${APP}/vendor/lib/.git/modules/s/hooks/pre-push"; do
+    denied "${path}" || { echo "not denied: ${path}"; return 1; }
+  done
+  for path in \
+    "${APP}/vendor/lib/.git/objects/ab/cdef" "${APP}/vendor/lib/.git/refs/heads/main" "${APP}/vendor/lib/.git/index" \
+    "${APP}/.git/modules/sub/objects/ab/cdef" "${APP}/.git/modules/sub/index" "${APP}/.git/refs/heads/main" "${APP}/src/config"; do
+    ! denied "${path}" || { echo "denied: ${path}"; return 1; }
+  done
+}
+
 @test "GIVEN a linked worktree EXPECT the guard covers the shared git dir and its worktree config" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt

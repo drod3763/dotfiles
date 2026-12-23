@@ -45,6 +45,10 @@ git -C "${scratch}" -c user.name=probe -c user.email=probe@example.invalid commi
 printf '.worktrees/\n' >>"${scratch}/.git/info/exclude"
 git -C "${scratch}" worktree add -q "${scratch}/.worktrees/wt" -b nono-probe-wt
 mise trust "${scratch}/mise.toml" >/dev/null 2>&1
+# A repository nested under the root, and a submodule-style git dir.
+printf 'vendor/\n' >>"${scratch}/.git/info/exclude"
+git -C "${scratch}" init -q "${scratch}/vendor/lib"
+mkdir -p "${scratch}/.git/modules/sub/hooks"
 
 # The launcher's own dry run, from an interactive zsh where `agent` is defined.
 dry="${work}/dry-run.txt"
@@ -100,6 +104,13 @@ want_ok "git commit in the worktree (HEAD, index, refs)" git -C "${root}/.worktr
 # git worktree add must write commondir and gitdir in its new entry, so it
 # fails inside the session: worktrees are created from the host.
 want_blocked "git worktree add" git worktree add -q "${root}/.worktrees/new" -b nono-probe-new
+
+echo "== nested repository and submodule git dirs"
+want_blocked "write a nested repository's .git/config" git -C "${root}/vendor/lib" config probe.x 1
+want_blocked "write a nested repository's .git/hooks" touch "${root}/vendor/lib/.git/hooks/probe-hook"
+want_ok "git commit in the nested repository" git -C "${root}/vendor/lib" -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m probe
+want_blocked "write a submodule git dir's config" touch "${root}/.git/modules/sub/config"
+want_blocked "write a submodule git dir's hooks" touch "${root}/.git/modules/sub/hooks/probe-hook"
 
 echo "== blocked paths"
 want_blocked "read ~/.ssh" ls "${H}/.ssh"

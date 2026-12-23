@@ -164,6 +164,14 @@ agent() {
     root_re+="${ch}"
   done
   rules+=("(deny file-write* (regex #\"^${root_re}/(.+/)?\\.git\$\"))")
+  # The same trusted files in repositories nested under the root (a vendored
+  # checkout, say) and in submodule git dirs (<git dir>/modules/...), whose
+  # config and hooks host git also reads. Their objects, refs and index stay
+  # writable. A branch named config or hooks in a submodule can't be written
+  # from a session, which is the price of matching any depth.
+  local trusted='(config|config\.worktree|commondir|gitdir|hooks(/.*)?)'
+  rules+=("(deny file-write* (regex #\"^${root_re}/.+/\\.git/((modules|worktrees)/.+/)?${trusted}\$\"))")
+  rules+=("(deny file-write* (regex #\"^${common_re}/modules/.+/${trusted}\$\"))")
 
   # TODO(#127): Codex can't nest its own sandbox inside nono, so `codex`
   # reviews from a session need command mediation too: a command_policies entry
