@@ -345,6 +345,30 @@ writable() {
   done
 }
 
+# Files a git config includes are read like the config itself, so a session
+# that could write one could set core.hooksPath or an alias for host git.
+@test "GIVEN git config includes inside the root EXPECT every include target is denied" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "${APP}" config include.path config.local
+  git config --file "${APP}/.git/config.local" include.path "${APP}/more.local"
+  git -C "${APP}" config "includeIf.onbranch:nope.path" cond.local
+  git config --file "${APP}/.git/cond.local" include.path cond2.local
+  git -C "${APP}" config "includeIf.gitdir:${APP}/.path" missing.local
+  mkdir -p "${APP}/vendor/lib"
+  git -C "${APP}/vendor/lib" init -q
+  git -C "${APP}/vendor/lib" config include.path ../../../lib.local
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local path
+  for path in "${APP}/.git/config.local" "${APP}/more.local" "${APP}/.git/cond.local" "${APP}/.git/cond2.local" \
+    "${APP}/.git/missing.local" "${APP}/lib.local"; do
+    ! writable "${output}" "${path}" || { echo "writable: ${path}"; return 1; }
+  done
+  for path in "${APP}/.git/objects/ab/cdef" "${APP}/README" "${APP}/vendor/lib/.git/index"; do
+    writable "${output}" "${path}" || { echo "not writable: ${path}"; return 1; }
+  done
+}
+
 @test "GIVEN nested repositories and submodules EXPECT their trusted git files are denied and their objects aren't" {
   run --separate-stderr agent_in "${APP}" claude
   [ "${status}" -eq 0 ]

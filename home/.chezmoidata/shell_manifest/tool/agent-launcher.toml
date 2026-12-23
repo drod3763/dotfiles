@@ -265,7 +265,7 @@ agent() {
   # its hooks; the git dirs and hooks folder each nested checkout actually
   # uses are found here.
   local nested nested_hooks nested_git nested_common
-  local -a inv_dirs=("${root}") inv_commons=("${common_dir}")
+  local -a inv_dirs=("${root}") inv_commons=("${common_dir}") cfg_checkouts=("${root}") cfg_commons=("${common_dir}")
   for nested in "${(@f)$(command find "${root}" \( -path "${root}/.git" -o -name node_modules \) -prune -o -name .git -print -prune 2>/dev/null)}"; do
     [[ -n ${nested} ]] || continue
     nested_git="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || continue
@@ -276,6 +276,8 @@ agent() {
       print -u2 "agent: the git dir ${nested_common} has a quote, backslash or newline in it, which the launcher doesn't support."
       return 1
     fi
+    cfg_checkouts+=("${nested:h}")
+    cfg_commons+=("${nested_common}")
     rules+=(
       "(deny file-write* (literal \"${nested_common}/config\"))"
       "(deny file-write* (literal \"${nested_common}/config.worktree\"))"
@@ -303,6 +305,58 @@ agent() {
       "(deny file-write* (literal \"${nested_hooks}\"))"
       "(deny file-write* (subpath \"${nested_hooks}\"))"
     )
+  done
+
+  # git reads the files a config includes (include.path, includeIf.*.path)
+  # as if they were part of it, so a session that could write one could set
+  # core.hooksPath or an alias host git then runs. Every include target
+  # reachable from each checkout's configs is denied, recursively, whether
+  # its condition matches today or not, and whether the file exists yet.
+  local -a cfg_queue=() cfg_seen=()
+  local cfg_file cfg_out cfg_inc cfg_rec cfg_val cfg_rc
+  for (( inv_i = 1; inv_i <= ${#cfg_checkouts}; inv_i++ )); do
+    cfg_out="$(command git -C "${cfg_checkouts[inv_i]}" config --list --show-origin --no-includes 2>/dev/null)"
+    for cfg_rec in "${(@f)cfg_out}"; do
+      [[ ${cfg_rec} == file:* ]] || continue
+      cfg_file="${${cfg_rec#file:}%%$'\t'*}"
+      [[ ${cfg_file} == /* ]] || cfg_file="${cfg_checkouts[inv_i]}/${cfg_file}"
+      cfg_queue+=("${cfg_file}")
+    done
+    cfg_queue+=("${cfg_commons[inv_i]}/config" "${cfg_commons[inv_i]}/config.worktree" "${cfg_commons[inv_i]}"/worktrees/*/config.worktree(N))
+  done
+  while (( ${#cfg_queue} )); do
+    cfg_file="${cfg_queue[1]}"
+    shift cfg_queue
+    (( ${cfg_seen[(Ie)${cfg_file}]} )) && continue
+    cfg_seen+=("${cfg_file}")
+    [[ -f ${cfg_file} ]] || continue
+    cfg_out="$(command git config --file "${cfg_file}" --no-includes -z --get-regexp '^include(if\..*)?\.path$')"
+    cfg_rc=$?
+    # Exit 1 only means no include in this file.
+    (( cfg_rc == 1 )) && continue
+    if (( cfg_rc != 0 )); then
+      print -u2 "agent: couldn't read the includes in ${cfg_file}, so the launcher can't protect them."
+      return 1
+    fi
+    for cfg_rec in "${(@0)cfg_out}"; do
+      [[ ${cfg_rec} == *$'\n'* ]] || continue
+      cfg_val="${cfg_rec#*$'\n'}"
+      case ${cfg_val} in
+        '~/'*) cfg_inc="${home_dir}/${cfg_val#\~/}" ;;
+        /*) cfg_inc="${cfg_val}" ;;
+        # Relative to git's own install folder, which no session can write.
+        '%(prefix)/'*) continue ;;
+        ''|'~'*|'%('*) print -u2 "agent: ${cfg_file} includes ${cfg_val}, which the launcher can't resolve."; return 1 ;;
+        *) cfg_inc="${cfg_file:h}/${cfg_val}" ;;
+      esac
+      if [[ ${cfg_inc} == *[\"\\$'\n']* ]]; then
+        print -u2 "agent: the included config ${cfg_inc} has a quote, backslash or newline in it, which the launcher doesn't support."
+        return 1
+      fi
+      rules+=("(deny file-write* (literal \"${cfg_inc:a}\"))")
+      [[ ${cfg_inc:A} != "${cfg_inc:a}" ]] && rules+=("(deny file-write* (literal \"${cfg_inc:A}\"))")
+      cfg_queue+=("${cfg_inc:a}")
+    done
   done
 
   # Checkouts outside the root keep their state out of the session's reach,
