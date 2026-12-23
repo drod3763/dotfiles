@@ -190,6 +190,19 @@ overlay() {
   done
 }
 
+@test "GIVEN core.hooksPath inside the checkout EXPECT the overlay denies writes to that hooks folder" {
+  git -C "${APP}" config core.hooksPath .githooks
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local json
+  json="$(overlay "${output}")"
+  for rule in \
+    "(deny file-write* (literal \"${APP}/.githooks\"))" \
+    "(deny file-write* (subpath \"${APP}/.githooks\"))"; do
+    jq -e --arg r "${rule}" '.unsafe_macos_seatbelt_rules | index($r)' <<<"${json}" >/dev/null
+  done
+}
+
 @test "GIVEN a linked worktree EXPECT the guard covers the shared git dir and its worktree config" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt

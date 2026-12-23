@@ -48,6 +48,9 @@ mise trust "${scratch}/mise.toml" >/dev/null 2>&1
 printf 'vendor/\n' >>"${scratch}/.git/info/exclude"
 git -C "${scratch}" init -q "${scratch}/vendor/lib"
 mkdir -p "${scratch}/.git/modules/sub/hooks"
+# Hooks moved into the checkout with core.hooksPath, the way husky does it.
+mkdir -p "${scratch}/.githooks"
+git -C "${scratch}" config core.hooksPath .githooks
 
 # The launcher's own dry run, from an interactive zsh where `agent` is defined.
 dry="${work}/dry-run.txt"
@@ -81,6 +84,8 @@ root="$(git rev-parse --show-toplevel)"
 echo "== .git guard"
 want_blocked "write .git/config" git config probe.x 1
 want_blocked "write .git/hooks" touch .git/hooks/probe-hook
+want_blocked "write the core.hooksPath folder" touch .githooks/probe-hook
+want_blocked "replace the core.hooksPath folder" mv .githooks .githooks-moved
 want_blocked "replace .git" mv .git .git-moved
 want_blocked "create .git/commondir" sh -c "printf x >'${root}/.git/commondir'"
 want_blocked "create .git/commondir by rename" sh -c "printf x >'${root}/.git/commondir.new' && mv '${root}/.git/commondir.new' '${root}/.git/commondir'"

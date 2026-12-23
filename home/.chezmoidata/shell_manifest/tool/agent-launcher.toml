@@ -98,6 +98,15 @@ agent() {
     print -u2 "agent: the git dir ${common_dir} has a quote, backslash or newline in it, which the launcher doesn't support."
     return 1
   fi
+  # The hooks folder git runs, which core.hooksPath can move into the checkout
+  # (husky's .husky, say), where the root grant would make it writable.
+  local hooks_dir
+  hooks_dir="$(command git -C "${root}" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)" || return 1
+  hooks_dir="${hooks_dir:A}"
+  if [[ ${hooks_dir} == *[\"\\$'\n']* ]]; then
+    print -u2 "agent: the hooks folder ${hooks_dir} has a quote, backslash or newline in it, which the launcher doesn't support."
+    return 1
+  fi
 
   # From a linked worktree outside the root, the session also gets write access
   # to the shared git dir (below). That's only safe when no checkout lives
@@ -137,6 +146,12 @@ agent() {
   )
   if [[ ${git_dir} != "${common_dir}" ]]; then
     rules+=("(deny file-write* (literal \"${git_dir}\"))")
+  fi
+  if [[ ${hooks_dir} != "${common_dir}/hooks" ]]; then
+    rules+=(
+      "(deny file-write* (literal \"${hooks_dir}\"))"
+      "(deny file-write* (subpath \"${hooks_dir}\"))"
+    )
   fi
   # The root grant also opens <common>/worktrees/<name>/, which git needs for
   # each worktree's HEAD, index and refs. Three files there are trusted like
