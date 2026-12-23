@@ -9,7 +9,7 @@ work_dirs = ["Projects"]
 # Read-only paths agent shells and toolchains need. The templates add the live
 # chezmoi source (chezmoi's working tree, wherever its config puts it) too:
 # real chezmoi runs its hooks outside any sandbox, so agents only read it and
-# edit through worktrees under ~/Projects.
+# edit dotfiles in their own clone at ~/Projects/dotfiles.
 read = [
   # zsh reads this first in every shell. It holds the agent-shell setup
   # (GitHub agent token, git rewrites, the chezmoi shim on PATH).
