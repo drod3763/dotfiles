@@ -28,19 +28,34 @@
 {{- /* The capture runs op outside the sandbox, so an op an agent can replace
   would run there too. Refuse one that is, or links to, a file under the work
   dirs or the folders this profile makes writable. Both sides are resolved,
-  since macOS reaches /tmp and /var through /private. The capture calls the
-  resolved file, so no link along the way can be swapped after the render.
-  With Homebrew's cask that path names the version, so after an upgrade the
-  git route fails until chezmoi apply renders the profile again. */
+  since macOS reaches /tmp and /var through /private. They're compared
+  without case (APFS ignores it) and without the /System/Volumes/Data alias
+  macOS reaches every folder through, which realpath leaves alone. The capture
+  calls the resolved file, so no link along the way can be swapped after the
+  render. With Homebrew's cask that path names the version, so after an
+  upgrade the git route fails until chezmoi apply renders the profile again. */
 -}}
 {{- $opReal := output "realpath" $op | trim -}}
 {{- $homeReal := output "realpath" $home | trim -}}
+{{- $dataVolume := "/system/volumes/data" -}}
+{{- $opPaths := list -}}
+{{- range list $op $opReal -}}
+  {{- $path := lower . -}}
+  {{- if hasPrefix (printf "%s/" $dataVolume) $path -}}
+    {{- $path = trimPrefix $dataVolume $path -}}
+  {{- end -}}
+  {{- $opPaths = append $opPaths $path -}}
+{{- end -}}
 {{- $writable := list ".config/agent-sandbox/claude" ".config/agent-sandbox/claude.lock" "Library/Caches/claude-cli-nodejs" -}}
 {{- range concat $sandbox.work_dirs $writable -}}
   {{- $dir := . -}}
   {{- range list $home $homeReal -}}
-    {{- $prefix := printf "%s/" (joinPath . $dir) -}}
-    {{- if or (hasPrefix $prefix $op) (hasPrefix $prefix $opReal) -}}
+    {{- $root := lower (joinPath . $dir) -}}
+    {{- if hasPrefix (printf "%s/" $dataVolume) $root -}}
+      {{- $root = trimPrefix $dataVolume $root -}}
+    {{- end -}}
+    {{- $prefix := printf "%s/" $root -}}
+    {{- if or (hasPrefix $prefix (index $opPaths 0)) (hasPrefix $prefix (index $opPaths 1)) -}}
       {{- fail (printf "The nono claude-agent profile won't use %s: it is in or links into %s, which agents can write, and nono runs op outside the sandbox. Put the 1Password CLI from Homebrew first on PATH, then apply again." $op (joinPath . $dir)) -}}
     {{- end -}}
   {{- end -}}

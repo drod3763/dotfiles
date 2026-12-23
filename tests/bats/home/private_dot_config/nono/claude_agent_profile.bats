@@ -232,6 +232,25 @@ PY
   [[ ${output} == *"agents can write"* ]] || false
 }
 
+# macOS reaches every folder through the Data volume too, and realpath doesn't
+# collapse it. APFS also ignores case. Neither may hide a work dir.
+@test "GIVEN op linked into a work dir through the Data volume or another case EXPECT the render fails" {
+  [[ "$(uname -s)" == Darwin ]] || skip "macOS only"
+  local real_home target
+  mkdir -p "${FAKE_HOME}/Projects/repo/bin" "${BATS_TEST_TMPDIR}/data" "${BATS_TEST_TMPDIR}/case"
+  cp "${CHEZMOI_HELPERS_DIR}/bin/op" "${FAKE_HOME}/Projects/repo/bin/op"
+  real_home="$(realpath "${FAKE_HOME}")"
+  ln -s "/System/Volumes/Data${real_home}/Projects/repo/bin/op" "${BATS_TEST_TMPDIR}/data/op"
+  run render "${TEMPLATE}" account true "${BATS_TEST_TMPDIR}/data:/usr/bin:/bin"
+  [ "${status}" -ne 0 ]
+  [[ ${output} == *"agents can write"* ]] || false
+  target="$(printf '%s' "${real_home}/Projects/repo/bin/op" | tr '[:lower:]' '[:upper:]')"
+  ln -s "${target}" "${BATS_TEST_TMPDIR}/case/op"
+  run render "${TEMPLATE}" account true "${BATS_TEST_TMPDIR}/case:/usr/bin:/bin"
+  [ "${status}" -ne 0 ]
+  [[ ${output} == *"agents can write"* ]] || false
+}
+
 @test "GIVEN no op on PATH EXPECT the render fails and says why" {
   run render "${TEMPLATE}" account true /usr/bin:/bin
   [ "${status}" -ne 0 ]
