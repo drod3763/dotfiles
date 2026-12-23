@@ -177,7 +177,8 @@ agent() {
   # read-only: the main checkout's index, HEAD and rebase or sequencer state,
   # packed-refs, info, and the other worktrees' entries. Inside refs and logs,
   # the branches other checkouts have checked out and the main checkout's HEAD
-  # log are denied too.
+  # log are denied too. That needs a complete worktree list, so a failed one
+  # stops the launch.
   local -a git_grant=()
   if [[ ${common_dir} != "${root}" && ${common_dir} != "${root}"/* ]]; then
     local sub
@@ -187,7 +188,10 @@ agent() {
     git_grant+=(--allow "${git_dir}")
     rules+=("(deny file-write* (literal \"${common_dir}/logs/HEAD\"))")
     local inventory own_branch wt_line wt_current="" wt_ref
-    inventory="$(command git -C "${root}" worktree list --porcelain 2>/dev/null)"
+    if ! inventory="$(command git -C "${root}" worktree list --porcelain)" || [[ ${inventory} != "worktree "* ]]; then
+      print -u2 "agent: couldn't list the worktrees of ${common_dir}, so the launcher can't protect their branches."
+      return 1
+    fi
     own_branch="$(command git -C "${root}" symbolic-ref -q HEAD 2>/dev/null)"
     for wt_line in "${(@f)inventory}"; do
       [[ ${wt_line} == "worktree "* ]] && wt_current="${${wt_line#worktree }:A}"

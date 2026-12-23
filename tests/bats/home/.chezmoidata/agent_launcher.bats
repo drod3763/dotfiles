@@ -169,6 +169,20 @@ writable() {
   writable "${output}" "${bare}/refs/heads/feature"
 }
 
+@test "GIVEN a sibling worktree whose worktree list fails EXPECT the launcher refuses" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
+  local real_git
+  real_git="$(command -v git)"
+  mkdir -p "${TMP}/wrap"
+  printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = worktree ] && exit 128; done\nexec "%s" "$@"\n' "${real_git}" >"${TMP}/wrap/git"
+  chmod +x "${TMP}/wrap/git"
+  PATH="${TMP}/wrap:${PATH}" run --separate-stderr agent_in "${FAKE_HOME}/Projects/app.wt" claude
+  [ "${status}" -ne 0 ]
+  [[ ${stderr} == *"couldn't list the worktrees"* ]]
+  [[ ${output} != *"nono run"* ]]
+}
+
 @test "GIVEN a repository EXPECT the overlay denies writes to .git hooks, config and the agent settings" {
   run --separate-stderr agent_in "${APP}" claude
   [ "${status}" -eq 0 ]
