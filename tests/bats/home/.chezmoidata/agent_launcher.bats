@@ -179,6 +179,27 @@ writable() {
   [[ ${output} != *"nono run"* ]]
 }
 
+@test "GIVEN the main checkout with an external sibling worktree EXPECT the sibling's git state is out of reach" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  local main_branch
+  main_branch="$(git -C "${APP}" symbolic-ref --short HEAD)"
+  git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
+  git -C "${APP}" worktree add -q "${APP}/.worktrees/n" -b n
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local path
+  for path in "${APP}/.git/worktrees/app.wt/index" "${APP}/.git/worktrees/app.wt/HEAD" \
+    "${APP}/.git/worktrees/app.wt/rebase-merge/git-rebase-todo" \
+    "${APP}/.git/refs/heads/wt" "${APP}/.git/logs/refs/heads/wt"; do
+    ! writable "${output}" "${path}" || { echo "writable: ${path}"; return 1; }
+  done
+  # The main checkout's own state, and a worktree nested under it.
+  for path in "${APP}/.git/index" "${APP}/.git/HEAD" "${APP}/.git/refs/heads/${main_branch}" \
+    "${APP}/.git/worktrees/n/index" "${APP}/.git/refs/heads/n" "${APP}/.git/objects/ab/cdef"; do
+    writable "${output}" "${path}" || { echo "not writable: ${path}"; return 1; }
+  done
+}
+
 @test "GIVEN a sibling worktree whose worktree list fails EXPECT the launcher refuses" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt

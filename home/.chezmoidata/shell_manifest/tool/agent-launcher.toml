@@ -175,10 +175,8 @@ agent() {
   # commits write in the shared git dir: objects, refs, logs and its own
   # worktree entry (see the grants below). Everything else there stays
   # read-only: the main checkout's index, HEAD and rebase or sequencer state,
-  # packed-refs, info, and the other worktrees' entries. Inside refs and logs,
-  # the branches other checkouts have checked out and the main checkout's HEAD
-  # log are denied too. That needs a complete worktree list, so a failed one
-  # stops the launch.
+  # packed-refs, info, and the other worktrees' entries. Inside logs, the main
+  # checkout's HEAD log is denied too.
   local -a git_grant=()
   if [[ ${common_dir} != "${root}" && ${common_dir} != "${root}"/* ]]; then
     # Only a linked worktree's own entry can be granted whole. A checkout whose
@@ -195,28 +193,49 @@ agent() {
     done
     git_grant+=(--allow "${git_dir}")
     rules+=("(deny file-write* (literal \"${common_dir}/logs/HEAD\"))")
-    local inventory own_branch wt_line wt_current="" wt_ref
-    if ! inventory="$(command git -C "${root}" worktree list --porcelain)" || [[ ${inventory} != "worktree "* ]]; then
-      print -u2 "agent: couldn't list the worktrees of ${common_dir}, so the launcher can't protect their branches."
+  fi
+
+  # Checkouts outside the root keep their state out of the session's reach,
+  # whichever checkout it starts in: their worktree entries (index, HEAD,
+  # rebase state) and the branches they have checked out, with those branches'
+  # logs. Checkouts nested under the root are the session's to change. A
+  # failed worktree list stops the launch, since these denies depend on it.
+  local inventory wt_line wt_current="" wt_ref
+  if ! inventory="$(command git -C "${root}" worktree list --porcelain)" || [[ ${inventory} != "worktree "* ]]; then
+    print -u2 "agent: couldn't list the worktrees of ${common_dir}, so the launcher can't protect their branches."
+    return 1
+  fi
+  for wt_line in "${(@f)inventory}"; do
+    [[ ${wt_line} == "worktree "* ]] && wt_current="${${wt_line#worktree }:A}"
+    [[ ${wt_line} == "branch refs/heads/"* ]] || continue
+    [[ ${wt_current} == "${root}" || ${wt_current} == "${root}"/* ]] && continue
+    wt_ref="${wt_line#branch }"
+    if [[ ${wt_ref} == *[\"\\$'\n']* ]]; then
+      print -u2 "agent: the branch ${wt_ref} has a quote, backslash or newline in it, which the launcher doesn't support."
       return 1
     fi
-    own_branch="$(command git -C "${root}" symbolic-ref -q HEAD 2>/dev/null)"
-    for wt_line in "${(@f)inventory}"; do
-      [[ ${wt_line} == "worktree "* ]] && wt_current="${${wt_line#worktree }:A}"
-      [[ ${wt_line} == "branch refs/heads/"* ]] || continue
-      [[ ${wt_current} == "${root}" ]] && continue
-      wt_ref="${wt_line#branch }"
-      [[ ${wt_ref} == "${own_branch}" ]] && continue
-      if [[ ${wt_ref} == *[\"\\$'\n']* ]]; then
-        print -u2 "agent: the branch ${wt_ref} has a quote, backslash or newline in it, which the launcher doesn't support."
-        return 1
-      fi
-      rules+=(
-        "(deny file-write* (literal \"${common_dir}/${wt_ref}\"))"
-        "(deny file-write* (literal \"${common_dir}/logs/${wt_ref}\"))"
-      )
-    done
-  fi
+    rules+=(
+      "(deny file-write* (literal \"${common_dir}/${wt_ref}\"))"
+      "(deny file-write* (literal \"${common_dir}/logs/${wt_ref}\"))"
+    )
+  done
+  local entry_dir entry_gitdir
+  for entry_dir in "${common_dir}"/worktrees/*(N/:A); do
+    [[ ${entry_dir} == "${git_dir}" ]] && continue
+    if [[ ${entry_dir} == *[\"\\$'\n']* ]]; then
+      print -u2 "agent: the worktree entry ${entry_dir} has a quote, backslash or newline in it, which the launcher doesn't support."
+      return 1
+    fi
+    # The entry's gitdir file names its checkout's .git. Unreadable means
+    # unknown, which is treated as outside the root.
+    entry_gitdir=""
+    [[ -r ${entry_dir}/gitdir ]] && entry_gitdir="$(<"${entry_dir}/gitdir")"
+    if [[ -n ${entry_gitdir} ]]; then
+      entry_gitdir="${entry_gitdir:h:A}"
+      [[ ${entry_gitdir} == "${root}" || ${entry_gitdir} == "${root}"/* ]] && continue
+    fi
+    rules+=("(deny file-write* (subpath \"${entry_dir}\"))")
+  done
 
   # A relative core.hooksPath resolves against each checkout's own root, so
   # every worktree nested under the root (including ones made later from the
