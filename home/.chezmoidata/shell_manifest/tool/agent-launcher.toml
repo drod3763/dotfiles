@@ -229,7 +229,13 @@ agent() {
       return 1
     fi
     local sub
+    # nono grants a link's target, and a session in the main checkout can
+    # replace these folders, so a link here would open whatever it points at.
     for sub in objects refs logs; do
+      if [[ -L ${common_dir}/${sub} ]]; then
+        print -u2 "agent: ${common_dir}/${sub} is a symlink. The session could write wherever it points. Replace it with a real folder."
+        return 1
+      fi
       [[ -d ${common_dir}/${sub} ]] && git_grant+=(--allow "${common_dir}/${sub}")
     done
     git_grant+=(--allow "${git_dir}")

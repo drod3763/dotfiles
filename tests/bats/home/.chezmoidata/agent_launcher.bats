@@ -158,6 +158,25 @@ writable() {
   [[ ${line} == *" --allow ${FAKE_HOME}/Projects/app.wt --allow ${APP}/.git/objects --allow ${APP}/.git/refs --allow ${APP}/.git/logs --allow ${APP}/.git/worktrees/app.wt --allow-cwd "* ]]
 }
 
+# nono grants a link's target, so a symlinked objects, refs or logs folder in
+# the shared git dir would open whatever it points at to a sibling session.
+@test "GIVEN a sibling worktree whose shared git dir has a symlinked grant EXPECT the launcher refuses" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
+  mkdir -p "${FAKE_HOME}/Projects/other"
+  local sub
+  for sub in objects refs logs; do
+    mv "${APP}/.git/${sub}" "${FAKE_HOME}/Projects/other/${sub}"
+    ln -s "${FAKE_HOME}/Projects/other/${sub}" "${APP}/.git/${sub}"
+    run --separate-stderr agent_in "${FAKE_HOME}/Projects/app.wt" claude
+    rm "${APP}/.git/${sub}"
+    mv "${FAKE_HOME}/Projects/other/${sub}" "${APP}/.git/${sub}"
+    [ "${status}" -eq 1 ] || { echo "not refused: ${sub}"; return 1; }
+    [[ ${stderr} == *"${APP}/.git/${sub} is a symlink"* ]]
+    [[ ${output} != *"nono run"* ]]
+  done
+}
+
 @test "GIVEN a sibling worktree EXPECT the other checkouts' git state is out of reach and its own isn't" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   local main_branch
