@@ -200,6 +200,27 @@ writable() {
   done
 }
 
+@test "GIVEN a nested repository with a worktree outside the root EXPECT that worktree's git state is out of reach" {
+  local lib="${APP}/vendor/lib"
+  mkdir -p "${lib}"
+  git -C "${lib}" init -q
+  git -C "${lib}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  local lib_branch
+  lib_branch="$(git -C "${lib}" symbolic-ref --short HEAD)"
+  git -C "${lib}" worktree add -q "${FAKE_HOME}/Projects/lib.wt" -b lwt
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local path
+  for path in "${lib}/.git/worktrees/lib.wt/index" "${lib}/.git/worktrees/lib.wt/HEAD" \
+    "${lib}/.git/refs/heads/lwt" "${lib}/.git/logs/refs/heads/lwt" "${lib}/.git/packed-refs"; do
+    ! writable "${output}" "${path}" || { echo "writable: ${path}"; return 1; }
+  done
+  # The nested repository's own checkout stays the session's.
+  for path in "${lib}/.git/index" "${lib}/.git/refs/heads/${lib_branch}" "${lib}/.git/objects/ab/cdef"; do
+    writable "${output}" "${path}" || { echo "not writable: ${path}"; return 1; }
+  done
+}
+
 @test "GIVEN the main checkout and a sibling's packed branch EXPECT packed-refs is denied, and only then" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   run --separate-stderr agent_in "${APP}" claude

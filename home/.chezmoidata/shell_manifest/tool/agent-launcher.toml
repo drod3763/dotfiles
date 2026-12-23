@@ -195,55 +195,6 @@ agent() {
     rules+=("(deny file-write* (literal \"${common_dir}/logs/HEAD\"))")
   fi
 
-  # Checkouts outside the root keep their state out of the session's reach,
-  # whichever checkout it starts in: their worktree entries (index, HEAD,
-  # rebase state) and the branches they have checked out, with those branches'
-  # logs. Checkouts nested under the root are the session's to change. A
-  # failed worktree list stops the launch, since these denies depend on it.
-  local inventory wt_line wt_current="" wt_ref protected_branches=0
-  if ! inventory="$(command git -C "${root}" worktree list --porcelain)" || [[ ${inventory} != "worktree "* ]]; then
-    print -u2 "agent: couldn't list the worktrees of ${common_dir}, so the launcher can't protect their branches."
-    return 1
-  fi
-  for wt_line in "${(@f)inventory}"; do
-    [[ ${wt_line} == "worktree "* ]] && wt_current="${${wt_line#worktree }:A}"
-    [[ ${wt_line} == "branch refs/heads/"* ]] || continue
-    [[ ${wt_current} == "${root}" || ${wt_current} == "${root}"/* ]] && continue
-    wt_ref="${wt_line#branch }"
-    if [[ ${wt_ref} == *[\"\\$'\n']* ]]; then
-      print -u2 "agent: the branch ${wt_ref} has a quote, backslash or newline in it, which the launcher doesn't support."
-      return 1
-    fi
-    rules+=(
-      "(deny file-write* (literal \"${common_dir}/${wt_ref}\"))"
-      "(deny file-write* (literal \"${common_dir}/logs/${wt_ref}\"))"
-    )
-    protected_branches=1
-  done
-  # A packed branch lives only in packed-refs, so rewriting that file could
-  # move it too. Deleting a packed branch or pruning packed refs then fails
-  # in the session, but only while another checkout needs protecting.
-  if (( protected_branches )); then
-    rules+=("(deny file-write* (literal \"${common_dir}/packed-refs\"))")
-  fi
-  local entry_dir entry_gitdir
-  for entry_dir in "${common_dir}"/worktrees/*(N/:A); do
-    [[ ${entry_dir} == "${git_dir}" ]] && continue
-    if [[ ${entry_dir} == *[\"\\$'\n']* ]]; then
-      print -u2 "agent: the worktree entry ${entry_dir} has a quote, backslash or newline in it, which the launcher doesn't support."
-      return 1
-    fi
-    # The entry's gitdir file names its checkout's .git. Unreadable means
-    # unknown, which is treated as outside the root.
-    entry_gitdir=""
-    [[ -r ${entry_dir}/gitdir ]] && entry_gitdir="$(<"${entry_dir}/gitdir")"
-    if [[ -n ${entry_gitdir} ]]; then
-      entry_gitdir="${entry_gitdir:h:A}"
-      [[ ${entry_gitdir} == "${root}" || ${entry_gitdir} == "${root}"/* ]] && continue
-    fi
-    rules+=("(deny file-write* (subpath \"${entry_dir}\"))")
-  done
-
   # A relative core.hooksPath resolves against each checkout's own root, so
   # every worktree nested under the root (including ones made later from the
   # host) has its own copy of that hooks folder.
@@ -267,6 +218,7 @@ agent() {
   # its hooks; the git dirs and hooks folder each nested checkout actually
   # uses are found here.
   local nested nested_hooks nested_git nested_common
+  local -a inv_dirs=("${root}") inv_commons=("${common_dir}")
   for nested in "${(@f)$(command find "${root}" \( -path "${root}/.git" -o -name node_modules \) -prune -o -name .git -print -prune 2>/dev/null)}"; do
     [[ -n ${nested} ]] || continue
     nested_git="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || continue
@@ -287,6 +239,12 @@ agent() {
       "(deny file-write* (literal \"${nested_git}/commondir\"))"
       "(deny file-write* (literal \"${nested_git}/gitdir\"))"
     )
+    # Its worktrees outside the root get the same protection as the launch
+    # repository's (below), once per shared git dir the root grant opens.
+    if [[ ${nested_common} == "${root}"/* && ${inv_commons[(Ie)${nested_common}]} -eq 0 ]]; then
+      inv_dirs+=("${nested:h}")
+      inv_commons+=("${nested_common}")
+    fi
     nested_hooks="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)" || continue
     nested_hooks="${nested_hooks:A}"
     [[ ${nested_hooks} == "${root}"/* ]] || continue
@@ -298,6 +256,62 @@ agent() {
       "(deny file-write* (literal \"${nested_hooks}\"))"
       "(deny file-write* (subpath \"${nested_hooks}\"))"
     )
+  done
+
+  # Checkouts outside the root keep their state out of the session's reach,
+  # whichever checkout it starts in: their worktree entries (index, HEAD,
+  # rebase state) and the branches they have checked out, with those branches'
+  # logs. That holds for the launch repository and for every repository nested
+  # under the root whose git dir the root grant opens. Checkouts nested under
+  # the root are the session's to change. A failed worktree list stops the
+  # launch, since these denies depend on it.
+  local inv_i inv_dir inv_common inventory wt_line wt_current wt_ref protected_branches
+  local entry_dir entry_gitdir
+  for (( inv_i = 1; inv_i <= ${#inv_dirs}; inv_i++ )); do
+    inv_dir="${inv_dirs[inv_i]}"
+    inv_common="${inv_commons[inv_i]}"
+    wt_current="" protected_branches=0
+    if ! inventory="$(command git -C "${inv_dir}" worktree list --porcelain)" || [[ ${inventory} != "worktree "* ]]; then
+      print -u2 "agent: couldn't list the worktrees of ${inv_common}, so the launcher can't protect their branches."
+      return 1
+    fi
+    for wt_line in "${(@f)inventory}"; do
+      [[ ${wt_line} == "worktree "* ]] && wt_current="${${wt_line#worktree }:A}"
+      [[ ${wt_line} == "branch refs/heads/"* ]] || continue
+      [[ ${wt_current} == "${root}" || ${wt_current} == "${root}"/* ]] && continue
+      wt_ref="${wt_line#branch }"
+      if [[ ${wt_ref} == *[\"\\$'\n']* ]]; then
+        print -u2 "agent: the branch ${wt_ref} has a quote, backslash or newline in it, which the launcher doesn't support."
+        return 1
+      fi
+      rules+=(
+        "(deny file-write* (literal \"${inv_common}/${wt_ref}\"))"
+        "(deny file-write* (literal \"${inv_common}/logs/${wt_ref}\"))"
+      )
+      protected_branches=1
+    done
+    # A packed branch lives only in packed-refs, so rewriting that file could
+    # move it too. Deleting a packed branch or pruning packed refs then fails
+    # in the session, but only while another checkout needs protecting.
+    if (( protected_branches )); then
+      rules+=("(deny file-write* (literal \"${inv_common}/packed-refs\"))")
+    fi
+    for entry_dir in "${inv_common}"/worktrees/*(N/:A); do
+      [[ ${entry_dir} == "${git_dir}" ]] && continue
+      if [[ ${entry_dir} == *[\"\\$'\n']* ]]; then
+        print -u2 "agent: the worktree entry ${entry_dir} has a quote, backslash or newline in it, which the launcher doesn't support."
+        return 1
+      fi
+      # The entry's gitdir file names its checkout's .git. Unreadable means
+      # unknown, which is treated as outside the root.
+      entry_gitdir=""
+      [[ -r ${entry_dir}/gitdir ]] && entry_gitdir="$(<"${entry_dir}/gitdir")"
+      if [[ -n ${entry_gitdir} ]]; then
+        entry_gitdir="${entry_gitdir:h:A}"
+        [[ ${entry_gitdir} == "${root}" || ${entry_gitdir} == "${root}"/* ]] && continue
+      fi
+      rules+=("(deny file-write* (subpath \"${entry_dir}\"))")
+    done
   done
 
   # TODO(#127): Codex can't nest its own sandbox inside nono, so `codex`
