@@ -284,6 +284,21 @@ PY
   [ "${status}" -eq 0 ]
 }
 
+# nono would grant a link's target. A writable path linked into your own
+# Claude config (or anything else) would let agents write there.
+@test "GIVEN a writable path or a folder above it is a symlink EXPECT the render fails" {
+  local link
+  for link in .config/agent-sandbox/claude .config/agent-sandbox/claude.lock Library/Caches/claude-cli-nodejs .config/agent-sandbox Library/Caches; do
+    rm -rf "${FAKE_HOME}/.config/agent-sandbox" "${FAKE_HOME}/Library" "${BATS_TEST_TMPDIR}/target"
+    mkdir -p "${BATS_TEST_TMPDIR}/target" "${FAKE_HOME}/.config/agent-sandbox" "${FAKE_HOME}/Library/Caches"
+    rm -rf "${FAKE_HOME:?}/${link}"
+    ln -s "${BATS_TEST_TMPDIR}/target" "${FAKE_HOME}/${link}"
+    run render "${TEMPLATE}" account true "${CHEZMOI_HELPERS_DIR}/bin:/usr/bin:/bin"
+    [ "${status}" -ne 0 ] || { echo "rendered with ${link} linked" >&2; false; }
+    [[ ${output} == *"is a symlink"* ]] || false
+  done
+}
+
 @test "GIVEN no op on PATH EXPECT the render fails and says why" {
   run render "${TEMPLATE}" account true /usr/bin:/bin
   [ "${status}" -ne 0 ]
