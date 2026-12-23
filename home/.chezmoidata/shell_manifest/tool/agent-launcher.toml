@@ -187,6 +187,43 @@ agent() {
   rules+=("(deny file-write* (regex #\"^${root_re}/.+/\\.git/((modules|worktrees)/.+/)?${trusted}\$\"))")
   rules+=("(deny file-write* (regex #\"^${common_re}/modules/.+/${trusted}\$\"))")
 
+  # From a sibling worktree, the session gets the shared git dir (below) for
+  # its own HEAD, index, objects and refs. The other checkouts' private state
+  # stays theirs: the main checkout's index, HEAD and other pseudo-refs, HEAD
+  # log and sparse-checkout file, every other worktree's entry, the branches
+  # they have checked out, and packed-refs (rewriting it could move those
+  # branches too, so a branch deletion or fetch --prune that needs it fails
+  # in the session). A worktree the host adds while the session runs isn't
+  # covered.
+  if [[ ${common_dir} != "${root}" && ${common_dir} != "${root}"/* ]]; then
+    rules+=(
+      "(deny file-write* (literal \"${common_dir}/index\"))"
+      "(deny file-write* (regex #\"^${common_re}/[A-Z_]+\$\"))"
+      "(deny file-write* (literal \"${common_dir}/logs/HEAD\"))"
+      "(deny file-write* (literal \"${common_dir}/info/sparse-checkout\"))"
+      "(deny file-write* (literal \"${common_dir}/packed-refs\"))"
+    )
+    local entry_dir
+    for entry_dir in "${common_dir}"/worktrees/*(N/:A); do
+      [[ ${entry_dir} == "${git_dir}" ]] && continue
+      [[ ${entry_dir} == *[\"\\$'\n']* ]] && continue
+      rules+=("(deny file-write* (subpath \"${entry_dir}\"))")
+    done
+    local wt_branch_line wt_current="" own_branch
+    own_branch="$(command git -C "${root}" symbolic-ref -q HEAD 2>/dev/null)"
+    for wt_branch_line in "${(@f)$(command git -C "${root}" worktree list --porcelain 2>/dev/null)}"; do
+      [[ ${wt_branch_line} == "worktree "* ]] && wt_current="${${wt_branch_line#worktree }:A}"
+      [[ ${wt_branch_line} == "branch refs/heads/"* ]] || continue
+      [[ ${wt_current} == "${root}" ]] && continue
+      local wt_ref="${wt_branch_line#branch }"
+      [[ ${wt_ref} == "${own_branch}" || ${wt_ref} == *[\"\\$'\n']* ]] && continue
+      rules+=(
+        "(deny file-write* (literal \"${common_dir}/${wt_ref}\"))"
+        "(deny file-write* (literal \"${common_dir}/logs/${wt_ref}\"))"
+      )
+    done
+  fi
+
   # A relative core.hooksPath resolves against each checkout's own root, so
   # every worktree nested under the root (including ones made later from the
   # host) has its own copy of that hooks folder.

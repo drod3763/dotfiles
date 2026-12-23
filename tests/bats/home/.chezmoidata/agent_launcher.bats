@@ -103,6 +103,41 @@ overlay() {
   [[ ${line} == *" --allow ${FAKE_HOME}/Projects/app.wt --allow ${APP}/.git --allow-cwd "* ]]
 }
 
+@test "GIVEN a sibling worktree EXPECT the other checkouts' index, HEAD, entries and branches stay denied" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  local main_branch
+  main_branch="$(git -C "${APP}" symbolic-ref --short HEAD)"
+  git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
+  git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.other" -b other
+  run --separate-stderr agent_in "${FAKE_HOME}/Projects/app.wt" claude
+  [ "${status}" -eq 0 ]
+  local json
+  json="$(overlay "${output}")"
+  local -a res=()
+  local re_line
+  while IFS= read -r re_line; do res+=("${re_line}"); done < <(jq -r '.unsafe_macos_seatbelt_rules[] | select(startswith("(deny file-write* (regex #\"")) | capture("#\"(?<r>.*)\"\\)\\)$").r' <<<"${json}")
+  denied() {
+    local re p="$1"
+    for re in "${res[@]}"; do [[ ${p} =~ ${re} ]] && return 0; done
+    while [[ ${p} == /* ]]; do
+      jq -e --arg p "${p}" '.unsafe_macos_seatbelt_rules | index("(deny file-write* (subpath \"\($p)\"))")' <<<"${json}" >/dev/null && return 0
+      [[ ${p} == "$1" ]] && jq -e --arg p "${p}" '.unsafe_macos_seatbelt_rules | index("(deny file-write* (literal \"\($p)\"))")' <<<"${json}" >/dev/null && return 0
+      p="${p%/*}"
+    done
+    return 1
+  }
+  for path in "${APP}/.git/index" "${APP}/.git/HEAD" "${APP}/.git/ORIG_HEAD" "${APP}/.git/logs/HEAD" \
+    "${APP}/.git/worktrees/app.other/index" "${APP}/.git/worktrees/app.other/HEAD" \
+    "${APP}/.git/refs/heads/${main_branch}" "${APP}/.git/refs/heads/other" "${APP}/.git/packed-refs"; do
+    denied "${path}" || { echo "not denied: ${path}"; return 1; }
+  done
+  # What a commit in app.wt writes.
+  for path in "${APP}/.git/worktrees/app.wt/index" "${APP}/.git/worktrees/app.wt/HEAD" \
+    "${APP}/.git/refs/heads/wt" "${APP}/.git/logs/refs/heads/wt" "${APP}/.git/objects/ab/cdef"; do
+    ! denied "${path}" || { echo "denied: ${path}"; return 1; }
+  done
+}
+
 @test "GIVEN a bare repository with its checkouts inside it EXPECT the launcher refuses rather than grant the other checkouts" {
   local bare="${FAKE_HOME}/Projects/bare" commit
   git init -q --bare "${bare}"
