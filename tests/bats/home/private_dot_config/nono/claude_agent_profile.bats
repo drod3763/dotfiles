@@ -25,8 +25,9 @@ setup() {
 render() {
   local template="$1" mode="$2" personal="$3" path="$4"
   local config="${BATS_TEST_TMPDIR}/chezmoi.toml"
-  printf '[onepassword]\nmode = "%s"\n[data]\npersonal = %s\ntransient = false\nshell = "zsh"\n' \
-    "${mode}" "${personal}" >"${config}"
+  # The fake op in helpers/bin stands in for Homebrew's 1password-cli cask.
+  printf '[onepassword]\nmode = "%s"\n[data]\npersonal = %s\ntransient = false\nshell = "zsh"\n[data.agent_sandbox.nono]\nop_dirs = ["%s/"]\n' \
+    "${mode}" "${personal}" "$(realpath "${CHEZMOI_HELPERS_DIR}/bin")" >"${config}"
   HOME="${FAKE_HOME}" CHEZMOI_SOURCE_CHECK=off PATH="${path}" \
     "${CHEZMOI_BIN}" execute-template --config "${config}" --source "${REPO_ROOT}" <"${template}"
 }
@@ -220,7 +221,7 @@ PY
   cp "${CHEZMOI_HELPERS_DIR}/bin/op" "${FAKE_HOME}/Projects/repo/bin/op"
   run render "${TEMPLATE}" account true "${FAKE_HOME}/Projects/repo/bin:${CHEZMOI_HELPERS_DIR}/bin:/usr/bin:/bin"
   [ "${status}" -ne 0 ]
-  [[ ${output} == *"agents can write"* ]] || false
+  [[ ${output} == *"agents can't write"* ]] || false
 }
 
 @test "GIVEN op linked into an agent-writable folder EXPECT the render fails" {
@@ -229,7 +230,7 @@ PY
   ln -s "${FAKE_HOME}/Projects/repo/bin/op" "${BATS_TEST_TMPDIR}/trusted/op"
   run render "${TEMPLATE}" account true "${BATS_TEST_TMPDIR}/trusted:/usr/bin:/bin"
   [ "${status}" -ne 0 ]
-  [[ ${output} == *"agents can write"* ]] || false
+  [[ ${output} == *"agents can't write"* ]] || false
 }
 
 # macOS reaches every folder through the Data volume too, and realpath doesn't
@@ -243,12 +244,33 @@ PY
   ln -s "/System/Volumes/Data${real_home}/Projects/repo/bin/op" "${BATS_TEST_TMPDIR}/data/op"
   run render "${TEMPLATE}" account true "${BATS_TEST_TMPDIR}/data:/usr/bin:/bin"
   [ "${status}" -ne 0 ]
-  [[ ${output} == *"agents can write"* ]] || false
+  [[ ${output} == *"agents can't write"* ]] || false
   target="$(printf '%s' "${real_home}/Projects/repo/bin/op" | tr '[:lower:]' '[:upper:]')"
   ln -s "${target}" "${BATS_TEST_TMPDIR}/case/op"
   run render "${TEMPLATE}" account true "${BATS_TEST_TMPDIR}/case:/usr/bin:/bin"
   [ "${status}" -ne 0 ]
-  [[ ${output} == *"agents can write"* ]] || false
+  [[ ${output} == *"agents can't write"* ]] || false
+}
+
+# The check itself runs outside any sandbox, so it may not run a realpath an
+# agent could plant earlier on PATH.
+@test "GIVEN a realpath in an agent-writable folder first on PATH EXPECT the render never runs it" {
+  mkdir -p "${FAKE_HOME}/Projects/repo/bin"
+  printf '#!/bin/sh\n: >"%s"\nexec /bin/realpath "$@"\n' "${BATS_TEST_TMPDIR}/ran" >"${FAKE_HOME}/Projects/repo/bin/realpath"
+  chmod +x "${FAKE_HOME}/Projects/repo/bin/realpath"
+  render "${TEMPLATE}" account true "${FAKE_HOME}/Projects/repo/bin:${CHEZMOI_HELPERS_DIR}/bin:/usr/bin:/bin" >"${PROFILE}"
+  [ ! -e "${BATS_TEST_TMPDIR}/ran" ]
+}
+
+# A writable root can itself be a link (here Claude's cache), and PATH can
+# name its target directly. Only the trusted install folders are accepted.
+@test "GIVEN op in the target of a linked writable folder EXPECT the render fails" {
+  mkdir -p "${FAKE_HOME}/Library/Caches" "${BATS_TEST_TMPDIR}/cache"
+  ln -s "${BATS_TEST_TMPDIR}/cache" "${FAKE_HOME}/Library/Caches/claude-cli-nodejs"
+  cp "${CHEZMOI_HELPERS_DIR}/bin/op" "${BATS_TEST_TMPDIR}/cache/op"
+  run render "${TEMPLATE}" account true "${BATS_TEST_TMPDIR}/cache:/usr/bin:/bin"
+  [ "${status}" -ne 0 ]
+  [[ ${output} == *"agents can't write"* ]] || false
 }
 
 @test "GIVEN no op on PATH EXPECT the render fails and says why" {

@@ -109,5 +109,12 @@ deny = [".config/gh-agent"]
 unix_socket = ["Library/Application Support/Moshi/moshi-hook.sock"]
 # nono's built-in host list for Claude Code (api.anthropic.com and friends).
 network_profile = "claude-code"
+# Where the op that nono's git credential capture runs (outside the sandbox)
+# may resolve to: Homebrew's 1password-cli cask on Apple Silicon and Intel.
+# Agents can't write either. Each ends with / so a sibling folder can't match.
+op_dirs = [
+  "/opt/homebrew/Caskroom/1password-cli/",
+  "/usr/local/Caskroom/1password-cli/",
+]
 # Hosts on top of allowed_domains: the GitHub MCP server and Cloudflare's MCP.
 allow_domain = ["api.githubcopilot.com", "mcp.cloudflare.com"]
