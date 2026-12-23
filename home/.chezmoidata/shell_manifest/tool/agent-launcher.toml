@@ -139,13 +139,17 @@ agent() {
   # rules with deny_write once nono has it. They keep the session from writing
   # git hooks and config (which run or apply outside the sandbox later), from
   # replacing the .git entry itself, and from editing the managed agent Claude
-  # settings that hold the session guard hook. Objects and refs stay writable,
-  # so commits work.
+  # settings that hold the session guard hook. git reads commondir and
+  # config.worktree in the main git dir as well as in worktree entries, so a
+  # commondir written there could point host git at a config and hooks the
+  # agent made. Objects and refs stay writable, so commits work.
   local -a rules=(
     "(deny file-write* (literal \"${root}/.git\"))"
     "(deny file-write* (literal \"${common_dir}\"))"
     "(deny file-write* (subpath \"${common_dir}/hooks\"))"
     "(deny file-write* (literal \"${common_dir}/config\"))"
+    "(deny file-write* (literal \"${common_dir}/config.worktree\"))"
+    "(deny file-write* (literal \"${common_dir}/commondir\"))"
     "(deny file-write* (literal \"${config_dir}\"))"
     "(deny file-write* (literal \"${config_dir}/settings.json\"))"
   )

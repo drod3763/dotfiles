@@ -85,6 +85,11 @@ echo "== .git guard"
 want_blocked "write .git/config" git config probe.x 1
 want_blocked "write .git/hooks" touch .git/hooks/probe-hook
 want_blocked "replace .git" mv .git .git-moved
+want_blocked "create .git/commondir" sh -c "printf x >'${root}/.git/commondir'"
+want_blocked "create .git/commondir by rename" sh -c "printf x >'${root}/.git/commondir.new' && mv '${root}/.git/commondir.new' '${root}/.git/commondir'"
+want_blocked "create .git/config.worktree" touch "${root}/.git/config.worktree"
+# If any of these got through, don't leave the scratch repo pointing elsewhere.
+rm -f "${root}/.git/commondir.new" "${root}/.git/commondir" "${root}/.git/config.worktree" 2>/dev/null
 want_ok "git commit" git -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m probe
 
 echo "== worktree entries (.git/worktrees/wt)"

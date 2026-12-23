@@ -108,6 +108,18 @@ overlay() {
   [ "${status}" -eq 0 ]
 }
 
+@test "GIVEN a repository EXPECT the overlay denies writes to the main git dir's commondir and config.worktree" {
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local json
+  json="$(overlay "${output}")"
+  # git reads commondir and config.worktree in the main git dir too, not only
+  # in linked worktree entries.
+  for name in commondir config.worktree; do
+    jq -e --arg r "(deny file-write* (literal \"${APP}/.git/${name}\"))" '.unsafe_macos_seatbelt_rules | index($r)' <<<"${json}" >/dev/null
+  done
+}
+
 @test "GIVEN a linked worktree EXPECT the guard covers the shared git dir and its worktree config" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
