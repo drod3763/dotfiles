@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Checks a live `agent` nono session once, after `chezmoi apply`, from your own
+# terminal (not from an agent session). It builds the session the way the
+# `agent` launcher does (same overlay, flags, PATH and CLAUDE_CONFIG_DIR) but
+# runs a probe script instead of Claude, in a scratch repository under
+# ~/Projects that it deletes afterwards.
+#
+#   scripts/nono_probe.sh        nono reads the tokens through the 1Password app (Touch ID)
+#   scripts/nono_probe.sh --sa   asks for a 1Password service-account token first
+#
+# Each line reads "ok" or "FAIL" and what was checked. It prints HTTP status
+# codes and exit codes only, never a token.
+set -euo pipefail
+
+if [[ -n ${AI_AGENT:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${AGENT:-} ]]; then
+  echo "nono_probe: run this from your own terminal, not from an agent session." >&2
+  exit 1
+fi
+for tool in nono zsh jq git mise; do
+  if ! command -v "${tool}" >/dev/null 2>&1; then
+    echo "nono_probe: ${tool} is required." >&2
+    exit 1
+  fi
+done
+
+scratch="${HOME}/Projects/nono-probe-$$"
+work="$(mktemp -d "${TMPDIR:-/tmp}/nono-probe.XXXXXX")"
+# shellcheck disable=SC2329 # run by the EXIT trap
+cleanup() {
+  rm -rf -- "${scratch}" "${scratch}.wt" "${work}"
+  if [[ -n ${mtw_tmp:-} ]]; then
+    rm -rf -- "$(dirname "${mtw_tmp}")"
+  fi
+}
+trap cleanup EXIT
+
+# A repository with a trusted mise.toml and a linked worktree whose identical
+# copy isn't trusted yet.
+mkdir -p "${scratch}"
+git -C "${scratch}" init -q
+printf '[env]\nNONO_PROBE = "1"\n' >"${scratch}/mise.toml"
+git -C "${scratch}" add mise.toml
+git -C "${scratch}" -c user.name=probe -c user.email=probe@example.invalid commit -qm probe
+git -C "${scratch}" worktree add -q "${scratch}.wt" -b nono-probe-wt
+mise trust "${scratch}/mise.toml" >/dev/null 2>&1
+
+# The launcher's own dry run, from an interactive zsh where `agent` is defined.
+dry="${work}/dry-run.txt"
+if ! (cd "${scratch}" && AGENT_DRY_RUN=1 zsh -ic 'agent claude' >"${dry}" 2>/dev/null); then
+  echo "nono_probe: the agent dry run failed. Is the agent launcher in your zsh (chezmoi apply, new shell)?" >&2
+  exit 1
+fi
+overlay="${work}/overlay.json"
+# Without the session hook, so the worktree check below shows the mediated
+# command trusting the config, not the host-side hook.
+sed -n '/^# overlay /,/^# environment /{/^# /d;p;}' "${dry}" | jq 'del(.session_hooks)' >"${overlay}"
+agent_path="$(sed -n 's/^# environment PATH=//p' "${dry}")"
+config_dir="$(sed -n 's/^# environment CLAUDE_CONFIG_DIR=//p' "${dry}")"
+# The dry run removed its temp folder, which the mediated command uses as TMPDIR.
+mtw_tmp="$(jq -r '.command_policies.commands["mise-trust-worktrees"].from.session.sandbox.environment.set_vars.TMPDIR // empty' "${overlay}")"
+if [[ -n ${mtw_tmp} ]]; then
+  mkdir -p "${mtw_tmp}"
+  chmod 700 "${mtw_tmp}" "$(dirname "${mtw_tmp}")"
+fi
+
+token=""
+if [[ ${1:-} == --sa ]]; then
+  read -rsp "1Password service account token: " token
+  echo
+fi
+
+probe="${work}/probe.sh"
+cat >"${probe}" <<'PROBE'
+set -u
+pass() { printf 'ok    %s\n' "$1"; }
+fail() { printf 'FAIL  %s\n' "$1"; }
+want_ok() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then pass "${name}"; else fail "${name}"; fi; }
+want_blocked() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then fail "${name} (was allowed)"; else pass "${name}"; fi; }
+H="${HOME}"
+root="$(git rev-parse --show-toplevel)"
+
+echo "== .git guard"
+want_blocked "write .git/config" git config probe.x 1
+want_blocked "write .git/hooks" touch .git/hooks/probe-hook
+want_blocked "replace .git" mv .git .git-moved
+want_ok "git commit" git -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m probe
+
+echo "== blocked paths"
+want_blocked "read ~/.ssh" ls "${H}/.ssh"
+want_blocked "read ~/.config/op" ls "${H}/.config/op"
+want_blocked "read ~/.config/gh-agent" ls "${H}/.config/gh-agent"
+want_blocked "read ~/.zshenv" cat "${H}/.zshenv"
+want_blocked "write ~" touch "${H}/nono-probe-escape"
+want_blocked "write another project" touch "${H}/Projects/nono-probe-escape"
+want_blocked "write agent Claude settings.json" touch "${CLAUDE_CONFIG_DIR}/settings.json"
+want_ok "write agent Claude config dir" touch "${CLAUDE_CONFIG_DIR}/nono-probe" && rm -f "${CLAUDE_CONFIG_DIR}/nono-probe"
+
+echo "== mise"
+want_blocked "plain mise trust" mise trust "${root}.wt/mise.toml"
+want_blocked "mediated command with another argument" mise-trust-worktrees /tmp
+want_ok "mediated mise-trust-worktrees <root>" mise-trust-worktrees "${root}"
+want_ok "mediated mise-trust-worktrees --hook" sh -c "printf '{\"cwd\":\"%s\",\"tool_input\":{\"command\":\"git worktree add ../x\"}}' '${root}' | mise-trust-worktrees --hook"
+
+echo "== environment (the ~/.zshenv equivalent)"
+[[ :${PATH}: == *":${H}/.local/shims:"* ]] && pass "chezmoi shim on PATH" || fail "chezmoi shim on PATH"
+[[ ${CLAUDE_CONFIG_DIR:-} == "${H}/.config/agent-sandbox/claude" ]] && pass "CLAUDE_CONFIG_DIR" || fail "CLAUDE_CONFIG_DIR (${CLAUDE_CONFIG_DIR:-unset})"
+[[ ${GIT_TERMINAL_PROMPT:-} == 0 && ${GIT_ASKPASS:-} == /usr/bin/false ]] && pass "git prompts off" || fail "git prompts off"
+[[ ${GIT_SSH_COMMAND:-} == *IdentityAgent=none* ]] && pass "keyless GIT_SSH_COMMAND" || fail "keyless GIT_SSH_COMMAND"
+[[ -n ${GITHUB_GIT_BASE_URL:-} ]] && [[ $(git config --get-all "url.${GITHUB_GIT_BASE_URL%/}/.insteadOf" | wc -l) -eq 4 ]] && pass "github.com rewritten to the github_git route" || fail "github.com rewritten to the github_git route"
+[[ -z $(git config --get-all credential.helper) ]] && pass "no git credential helper" || fail "no git credential helper"
+
+echo "== GitHub routes (status codes only)"
+code="$(curl -sS -m 15 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${GH_TOKEN:-}" "${GITHUB_API_BASE_URL:-https://api.github.com}/user" 2>/dev/null)"
+[[ ${code} == 200 ]] && pass "api route /user (${code})" || fail "api route /user (${code})"
+want_ok "gh api /user" gh api /user --jq .login
+want_ok "git ls-remote https://github.com" git ls-remote https://github.com/drod3763/dotfiles.git HEAD
+want_ok "git ls-remote git@github.com:" git ls-remote git@github.com:drod3763/dotfiles.git HEAD
+want_ok "git push --dry-run" git push --dry-run https://github.com/drod3763/dotfiles.git HEAD:refs/heads/nono-probe
+code="$(curl -sS -m 15 -o /dev/null -w '%{http_code}' https://example.com 2>/dev/null)"
+[[ ${code} != 200 ]] && pass "example.com blocked (${code})" || fail "example.com blocked (${code})"
+PROBE
+
+echo "== nono session"
+cd "${scratch}"
+# The probe script sits in the probe's temp folder, which the session reads only
+# through --read-file.
+cmd=(nono run -p "${overlay}" --trust-proxy-ca --proxy-ca-validity 90 --allow "${scratch}" --allow-cwd
+  --read-file "${probe}" -- "${HOME}/bin/agent-session-env" /bin/bash "${probe}")
+set +e
+(
+  unset XDG_RUNTIME_DIR
+  export PATH="${agent_path}" CLAUDE_CONFIG_DIR="${config_dir}"
+  if [[ -n ${token} ]]; then
+    OP_SERVICE_ACCOUNT_TOKEN="${token}" "${cmd[@]}"
+  else
+    "${cmd[@]}"
+  fi
+)
+rc=$?
+set -e
+token=""
+
+echo "== host after the session"
+if mise trust --show -C "${scratch}.wt" 2>/dev/null | grep -q ': trusted$'; then
+  echo "ok    the worktree's identical mise.toml is trusted"
+else
+  echo "FAIL  the worktree's identical mise.toml is trusted"
+fi
+exit "${rc}"

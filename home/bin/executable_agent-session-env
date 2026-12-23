@@ -1,0 +1,29 @@
+#!/bin/bash
+# Runs as the first process inside an `agent` nono session, then execs the
+# agent (`agent-session-env claude ...`). It points git's GitHub remotes at
+# nono's github_git route, which only exists once the session runs: nono sets
+# GITHUB_GIT_BASE_URL (its loopback proxy for https://github.com) and
+# GITHUB_GIT_TOKEN (a phantom token the proxy swaps for the real one). The
+# rewrite covers HTTPS and both SSH spellings, and the Basic header carries
+# only the phantom, scoped to the route's URL. The settings are appended to the
+# GIT_CONFIG_* ones the launcher's overlay sets. Without the route variables
+# nothing changes, and GitHub remotes fail closed (no helper, keyless ssh).
+set -euo pipefail
+
+if [[ -n ${GITHUB_GIT_BASE_URL:-} && -n ${GITHUB_GIT_TOKEN:-} ]]; then
+  base="${GITHUB_GIT_BASE_URL%/}"
+  n="${GIT_CONFIG_COUNT:-0}"
+  add_git_config() {
+    export "GIT_CONFIG_KEY_${n}=$1" "GIT_CONFIG_VALUE_${n}=$2"
+    n=$((n + 1))
+  }
+  for from in https://github.com/ git@github.com: ssh://git@github.com/ ssh://github.com/; do
+    add_git_config "url.${base}/.insteadOf" "${from}"
+  done
+  basic="$(printf 'x:%s' "${GITHUB_GIT_TOKEN}" | base64 | tr -d '\n')"
+  add_git_config "http.${base}/.extraHeader" "Authorization: Basic ${basic}"
+  export GIT_CONFIG_COUNT="${n}"
+  unset basic
+fi
+
+exec "$@"

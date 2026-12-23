@@ -1,0 +1,306 @@
+# `agent <name> [args...]` starts a coding agent inside a nono sandbox
+# (Agent Force Field phase 2). Phase 2 supports only `agent claude`.
+#
+# The base profile `claude-agent` (~/.config/nono/profiles/claude-agent.json)
+# holds the session's filesystem, network and credential policy. For each launch
+# this function writes a small overlay profile that extends it with what only
+# the launch knows: the repository it runs in, the writes inside that
+# repository's .git that stay denied, and the command policy that lets
+# mise-trust-worktrees trust byte-identical mise configs from inside the sandbox.
+
+[shell_manifest.entries.agent-launcher]
+priority = 240
+
+[shell_manifest.entries.agent-launcher.rules]
+when_os = ["darwin"]
+when_shell = ["zsh"]
+when_tool = "nono"
+
+# The live chezmoi source as agent_source_dir.tmpl resolves it. The launcher
+# refuses to start a session there: agents only ever edit it through worktrees.
+[shell_manifest.entries.agent-launcher.exports.AGENT_CHEZMOI_SOURCE]
+kind = "dynamic"
+resolver = "agent_source_dir"
+
+# Interactive shells only: aliases.zsh is sourced from .zshrc, and zsh doesn't
+# expand aliases in scripts. `command claude` still reaches the real binary.
+[shell_manifest.entries.agent-launcher.aliases.claude]
+kind = "literal"
+value = "agent claude"
+
+[shell_manifest.entries.agent-launcher.functions.agent]
+kind = "literal"
+value = '''
+agent() {
+  # A service-account token may sit in a local below, so tracing stays off for
+  # the whole function and the token never lands in a trace or a transcript.
+  setopt local_options local_traps no_xtrace
+
+  local name="${1:-}"
+  if [[ -z ${name} ]]; then
+    print -u2 "usage: agent <name> [args...]   (phase 2 supports: claude)"
+    return 2
+  fi
+  shift
+  if [[ ${name} != claude ]]; then
+    print -u2 "agent: ${name} isn't supported yet. Phase 2 supports only claude."
+    return 2
+  fi
+
+  local home_dir="${HOME:A}" cwd="${PWD:A}"
+  local projects="${home_dir}/Projects"
+  local source_dir="${AGENT_CHEZMOI_SOURCE:-}"
+  [[ -n ${source_dir} ]] && source_dir="${source_dir:A}"
+
+  # Sessions start only inside a project under ~/Projects. ~ itself, other
+  # folders in ~ and the live chezmoi source are refused.
+  if [[ ${cwd} == "${home_dir}" ]]; then
+    print -u2 "agent: refusing to start in ~. Start it in a repository under ~/Projects."
+    return 1
+  fi
+  if [[ ${cwd} != "${projects}"/* ]]; then
+    print -u2 "agent: refusing to start in ${cwd}. Start it in a repository under ~/Projects."
+    return 1
+  fi
+  if [[ -n ${source_dir} && ( ${cwd} == "${source_dir}" || ${cwd} == "${source_dir}"/* ) ]]; then
+    print -u2 "agent: refusing to start in the live chezmoi source (${source_dir}). Use a worktree under ~/Projects."
+    return 1
+  fi
+
+  # The session gets the repository's root, so it must be a git repository: the
+  # .git guard below needs a root to protect, and agents work through commits.
+  local root git_dir common_dir
+  if ! root="$(command git -C "${cwd}" rev-parse --show-toplevel 2>/dev/null)" || [[ -z ${root} ]]; then
+    print -u2 "agent: ${cwd} isn't inside a git repository. Start the agent in a repository under ~/Projects."
+    return 1
+  fi
+  root="${root:A}"
+  if [[ ${root} != "${projects}"/* ]]; then
+    print -u2 "agent: the repository root ${root} isn't inside ~/Projects. Start the agent in a repository under ~/Projects."
+    return 1
+  fi
+  if [[ -n ${source_dir} && ( ${root} == "${source_dir}" || ${root} == "${source_dir}"/* || ${source_dir} == "${root}"/* ) ]]; then
+    print -u2 "agent: refusing to start in the live chezmoi source (${source_dir}). Use a worktree under ~/Projects."
+    return 1
+  fi
+  # The paths go into Seatbelt rules and JSON verbatim, so quotes, backslashes
+  # and newlines are refused rather than escaped.
+  if [[ ${root} == *[\"\\$'\n']* || ${home_dir} == *[\"\\$'\n']* ]]; then
+    print -u2 "agent: the path ${root} has a quote, backslash or newline in it, which the launcher doesn't support."
+    return 1
+  fi
+  git_dir="$(command git -C "${root}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
+  common_dir="$(command git -C "${root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  git_dir="${git_dir:A}"
+  common_dir="${common_dir:A}"
+
+  local config_dir="${home_dir}/.config/agent-sandbox/claude"
+
+  # mise's folders as this shell sees them. The mediated command gets them as
+  # fixed values, so a variable set inside the sandbox can't point mise at an
+  # agent-written config or trust store.
+  local config_home="${XDG_CONFIG_HOME:-${home_dir}/.config}"
+  local data_home="${XDG_DATA_HOME:-${home_dir}/.local/share}"
+  local state_home="${XDG_STATE_HOME:-${home_dir}/.local/state}"
+  local cache_home="${XDG_CACHE_HOME:-${home_dir}/.cache}"
+  local mise_config="${MISE_CONFIG_DIR:-${config_home}/mise}"
+  local mise_data="${MISE_DATA_DIR:-${data_home}/mise}"
+  local mise_state="${MISE_STATE_DIR:-${state_home}/mise}"
+  local trust_dir="${mise_state}/trusted-configs"
+
+  # mise-trust-worktrees runs mise, git, jq and shasum. It gets a PATH built
+  # here from the host's copies rather than the agent's PATH.
+  local tool tool_path="" tool_dir
+  local -a read_dirs=("${projects}" "${root}" "${common_dir}" "${mise_config}" "${mise_data}" "${mise_state}")
+  # mise's own shims are left out: they would run mise against whatever config
+  # the agent left in the current folder. Each tool's install prefix (a
+  # Homebrew keg, say) is readable, for helpers such as git's libexec.
+  for tool in mise git jq shasum; do
+    [[ -n ${commands[${tool}]:-} ]] || continue
+    for tool_dir in "${commands[${tool}]:h}" "${commands[${tool}]:A:h}"; do
+      [[ ${tool_dir} == "${mise_data}"/* ]] && continue
+      [[ :${tool_path}: == *:"${tool_dir}":* ]] || tool_path="${tool_path:+${tool_path}:}${tool_dir}"
+      (( ${read_dirs[(Ie)${tool_dir}]} )) || read_dirs+=("${tool_dir}")
+    done
+    tool_dir="${commands[${tool}]:A:h:h}"
+    [[ ${tool_dir} == / || ${tool_dir} == "${mise_data}"/* ]] && continue
+    (( ${read_dirs[(Ie)${tool_dir}]} )) || read_dirs+=("${tool_dir}")
+  done
+  for tool_dir in /usr/bin /bin /usr/sbin /sbin; do
+    [[ :${tool_path}: == *:"${tool_dir}":* ]] || tool_path="${tool_path:+${tool_path}:}${tool_dir}"
+    (( ${read_dirs[(Ie)${tool_dir}]} )) || read_dirs+=("${tool_dir}")
+  done
+
+  # TODO(https://github.com/drod3763/nono/issues/1): replace these raw Seatbelt
+  # rules with deny_write once nono has it. They keep the session from writing
+  # git hooks and config (which run or apply outside the sandbox later), from
+  # replacing the .git entry itself, and from editing the managed agent Claude
+  # settings that hold the session guard hook. Objects and refs stay writable,
+  # so commits work.
+  local -a rules=(
+    "(deny file-write* (literal \"${root}/.git\"))"
+    "(deny file-write* (literal \"${common_dir}\"))"
+    "(deny file-write* (subpath \"${common_dir}/hooks\"))"
+    "(deny file-write* (literal \"${common_dir}/config\"))"
+    "(deny file-write* (literal \"${config_dir}\"))"
+    "(deny file-write* (literal \"${config_dir}/settings.json\"))"
+  )
+  if [[ ${git_dir} != "${common_dir}" ]]; then
+    rules+=(
+      "(deny file-write* (literal \"${git_dir}\"))"
+      "(deny file-write* (literal \"${git_dir}/config.worktree\"))"
+    )
+  fi
+
+  local mtw="${home_dir}/bin/mise-trust-worktrees"
+  local before_hook="${home_dir}/.config/nono/hooks/mise-trust-worktrees-before.sh"
+
+  local tmp_dir
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/agent.XXXXXX")" || return 1
+  chmod 700 "${tmp_dir}"
+  trap "rm -rf -- ${(q)tmp_dir}" EXIT
+  local overlay="${tmp_dir}/claude-agent-launch.json"
+  # bash here-strings in mise-trust-worktrees need a writable TMPDIR.
+  local mtw_tmp="${tmp_dir}/mise-trust-worktrees"
+  mkdir -m 700 -- "${mtw_tmp}" || return 1
+
+  if ! command jq -n \
+    --arg root "${root}" \
+    --arg home "${home_dir}" \
+    --arg mtw "${mtw}" \
+    --arg mtw_present "$([[ -x ${mtw} ]] && print 1)" \
+    --arg hook "${before_hook}" \
+    --arg hook_present "$([[ -x ${before_hook} ]] && print 1)" \
+    --arg read "${(F)read_dirs}" \
+    --arg trust "${trust_dir}" \
+    --arg mtw_tmp "${mtw_tmp}" \
+    --arg tool_path "${tool_path}" \
+    --arg config_home "${config_home}" \
+    --arg data_home "${data_home}" \
+    --arg state_home "${state_home}" \
+    --arg cache_home "${cache_home}" \
+    --arg mise_config "${mise_config}" \
+    --arg mise_data "${mise_data}" \
+    --arg mise_state "${mise_state}" \
+    '{
+      extends: "claude-agent",
+      meta: {name: "claude-agent-launch", description: "Per-launch overlay written by the agent shell function"},
+      unsafe_macos_seatbelt_rules: $ARGS.positional,
+      environment: {set_vars: ({
+        GIT_ASKPASS: "/usr/bin/false",
+        SSH_ASKPASS: "/usr/bin/false",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_SSH_COMMAND: "ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o IdentitiesOnly=yes -o BatchMode=yes",
+        NPM_CONFIG_USERCONFIG: ($home + "/.config/npm/agent.npmrc")
+      } + ([
+        ["credential.helper", ""],
+        ["credential.https://github.com.helper", ""],
+        ["credential.https://gist.github.com.helper", ""],
+        ["http.https://github.com/.extraHeader", ""]
+      ] | to_entries | map(
+        {("GIT_CONFIG_KEY_\(.key)"): .value[0], ("GIT_CONFIG_VALUE_\(.key)"): .value[1]}
+      ) | add) + {GIT_CONFIG_COUNT: "4"})}
+    }
+    + (if $hook_present == "1" then {session_hooks: {before: {script: $hook, timeout_secs: 60}}} else {} end)
+    + (if $mtw_present == "1" then {command_policies: {commands: {"mise-trust-worktrees": {
+        executable: $mtw,
+        from: {session: {
+          sandbox: {
+            fs_read: ($read | split("\n")),
+            fs_write: [$trust, $mtw_tmp],
+            environment: {
+              allow_vars: ["LANG", "LC_*", "TERM"],
+              set_vars: {
+                HOME: $home,
+                TMPDIR: $mtw_tmp,
+                XDG_CONFIG_HOME: $config_home,
+                XDG_DATA_HOME: $data_home,
+                XDG_STATE_HOME: $state_home,
+                XDG_CACHE_HOME: $cache_home,
+                MISE_CONFIG_DIR: $mise_config,
+                MISE_DATA_DIR: $mise_data,
+                MISE_STATE_DIR: $mise_state,
+                MISE_TRUST_WORKTREES_PATH: $tool_path
+              }
+            }
+          },
+          invocation_policy: {
+            default: "deny",
+            allow: [
+              {argv: {exact: ["--hook"]}, reason: "Claude Code PostToolUse hook"},
+              {argv: {exact: [$root]}, reason: "the repository the session runs in"}
+            ]
+          }
+        }}
+      }}}} else {} end)' \
+    --args -- "${rules[@]}" >"${overlay}"; then
+    print -u2 "agent: couldn't write the overlay profile."
+    return 1
+  fi
+
+  local -a cmd=(
+    nono run -p "${overlay}" --trust-proxy-ca --proxy-ca-validity 90
+    --allow "${root}" --allow-cwd
+    -- "${home_dir}/bin/agent-session-env" claude --settings '{"sandbox":{"enabled":false}}' "$@"
+  )
+
+  # Claude's shells inside nono can't read ~/.zshenv (nono's deny_shell_configs
+  # group), so the environment it gives agent shells comes from here instead:
+  # the git settings in the overlay (no askpass or prompt, keyless ssh, no
+  # credential helpers: GitHub goes through nono's github_git route, which
+  # agent-session-env wires up inside the session), and PATH with the chezmoi
+  # shim first, which nono passes through but won't let a profile set.
+  local agent_path="${home_dir}/.local/shims"
+  local entry
+  for entry in "${path[@]}"; do
+    [[ ${entry} == "${home_dir}/.local/shims" ]] || agent_path="${agent_path}:${entry}"
+  done
+
+  # nono keeps its proxy CA in the login keychain and regenerates it when it
+  # expires, which asks for Touch ID again. Say so ahead of time.
+  local ca_pem
+  ca_pem="$(security find-certificate -c nono-proxy-ca -p 2>/dev/null)"
+  if [[ -n ${ca_pem} ]] && ! print -r -- "${ca_pem}" | openssl x509 -noout -checkend $((14 * 86400)) >/dev/null 2>&1; then
+    print -u2 "agent: nono's proxy CA $(print -r -- "${ca_pem}" | openssl x509 -noout -enddate 2>/dev/null | sed 's/^notAfter=/expires /'). nono regenerates it then and asks to trust the new one."
+  fi
+
+  if [[ -n ${AGENT_DRY_RUN:-} ]]; then
+    print -r -- "# overlay ${overlay}"
+    command cat -- "${overlay}"
+    print -r -- "# environment CLAUDE_CONFIG_DIR=${config_dir}"
+    print -r -- "# environment PATH=${agent_path}"
+    print -r -- "# command"
+    print -r -- "${(q-)cmd[@]}"
+    return 0
+  fi
+
+  # mise-trust-worktrees writes into the trust store, so it must exist for the
+  # mediated command's write grant.
+  mkdir -p -- "${trust_dir}" 2>/dev/null
+
+  # Optional 1Password service-account token, read without echo. Enter skips it
+  # and nono asks the 1Password app (Touch ID) instead. The token goes only into
+  # nono's environment for this one command, never into a file.
+  local token=""
+  if [[ -t 0 && -t 2 ]]; then
+    read -rs "token?1Password service account token (Enter to use the 1Password app): "
+    print -u2
+  fi
+
+  (
+    # macOS shells export XDG_RUNTIME_DIR as an empty string, which nono would
+    # take as a runtime folder.
+    unset XDG_RUNTIME_DIR
+    export CLAUDE_CONFIG_DIR="${config_dir}"
+    export PATH="${agent_path}"
+    if [[ -n ${token} ]]; then
+      OP_SERVICE_ACCOUNT_TOKEN="${token}" command "${cmd[@]}"
+    else
+      command "${cmd[@]}"
+    fi
+  )
+  local rc=$?
+  token=""
+  return "${rc}"
+}
+'''

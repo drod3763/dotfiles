@@ -1,0 +1,179 @@
+#!/usr/bin/env bats
+
+bats_require_minimum_version 1.5.0
+
+load "../../helpers/chezmoi"
+
+# The `agent` launcher (shell_manifest/tool/agent-launcher.toml) starts Claude
+# inside nono. These tests run it in dry-run mode, which prints the overlay
+# profile and the nono command line instead of running them.
+
+setup() {
+  REPO_ROOT="$(git rev-parse --show-toplevel)"
+  TMP="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)"
+  FAKE_HOME="${TMP}/home"
+  APP="${FAKE_HOME}/Projects/app"
+  mkdir -p "${APP}/sub" "${FAKE_HOME}/Desktop" "${FAKE_HOME}/bin" "${FAKE_HOME}/.config/nono/hooks" "${TMP}/bin"
+  git -C "${APP}" init -q
+  # The launcher adds the command policy and session hook only when these exist.
+  printf '#!/bin/sh\n' >"${FAKE_HOME}/bin/mise-trust-worktrees"
+  printf '#!/bin/sh\n' >"${FAKE_HOME}/.config/nono/hooks/mise-trust-worktrees-before.sh"
+  chmod +x "${FAKE_HOME}/bin/mise-trust-worktrees" "${FAKE_HOME}/.config/nono/hooks/mise-trust-worktrees-before.sh"
+  # The manifest entry renders only where nono is installed.
+  printf '#!/bin/sh\nexit 0\n' >"${TMP}/bin/nono"
+  chmod +x "${TMP}/bin/nono"
+  CONFIG="${TMP}/config.toml"
+  printf '[data]\npersonal = true\nshell = "zsh"\n' >"${CONFIG}"
+  FUNCTIONS="${TMP}/functions.zsh"
+  PATH="${TMP}/bin:${PATH}" chezmoi_execute_template --config "${CONFIG}" --source "${REPO_ROOT}/home" \
+    <"${REPO_ROOT}/home/.chezmoitemplates/functions.tmpl" >"${FUNCTIONS}"
+}
+
+# Runs `agent "$@"` in dry-run mode from folder $1, with the fake home.
+agent_in() {
+  local dir="$1"
+  shift
+  (cd "${dir}" && HOME="${FAKE_HOME}" AGENT_DRY_RUN=1 AGENT_CHEZMOI_SOURCE="${SOURCE:-${FAKE_HOME}/.local/share/chezmoi}" \
+    XDG_STATE_HOME="${FAKE_HOME}/Library/Logs" XDG_RUNTIME_DIR="" \
+    zsh -f -c 'source "$1"; shift; agent "$@"' agent "${FUNCTIONS}" "$@")
+}
+
+# The overlay JSON from a dry run's output.
+overlay() {
+  sed -n '/^# overlay /,/^# environment /{/^# /d;p;}' <<<"$1"
+}
+
+@test "GIVEN the manifest EXPECT agent, its alias and the live source export render" {
+  grep -q '^agent() {' "${FUNCTIONS}"
+  PATH="${TMP}/bin:${PATH}" run chezmoi_execute_template --config "${CONFIG}" --source "${REPO_ROOT}/home" \
+    <"${REPO_ROOT}/home/.chezmoitemplates/aliases.tmpl"
+  [[ ${output} == *"alias claude='agent claude'"* ]]
+  PATH="${TMP}/bin:${PATH}" run chezmoi_execute_template --config "${CONFIG}" --source "${REPO_ROOT}/home" \
+    <"${REPO_ROOT}/home/.chezmoitemplates/exports.tmpl"
+  [[ ${output} == *'export AGENT_CHEZMOI_SOURCE='* ]]
+}
+
+@test "GIVEN ~, ~/Desktop or a folder outside ~/Projects EXPECT the launcher refuses" {
+  for dir in "${FAKE_HOME}" "${FAKE_HOME}/Desktop" "${TMP}"; do
+    run --separate-stderr agent_in "${dir}" claude
+    [ "${status}" -eq 1 ]
+    [[ ${stderr} == *"refusing to start"* ]]
+    [ -z "${output}" ]
+  done
+}
+
+@test "GIVEN the live chezmoi source EXPECT the launcher refuses" {
+  SOURCE="${APP}" run --separate-stderr agent_in "${APP}/sub" claude
+  [ "${status}" -eq 1 ]
+  [[ ${stderr} == *"live chezmoi source"* ]]
+}
+
+@test "GIVEN a folder in ~/Projects outside any git repository EXPECT the launcher refuses" {
+  mkdir -p "${FAKE_HOME}/Projects/loose"
+  run --separate-stderr agent_in "${FAKE_HOME}/Projects/loose" claude
+  [ "${status}" -eq 1 ]
+  [[ ${stderr} == *"isn't inside a git repository"* ]]
+}
+
+@test "GIVEN an agent other than claude EXPECT the launcher refuses" {
+  run --separate-stderr agent_in "${APP}" codex
+  [ "${status}" -eq 2 ]
+}
+
+@test "GIVEN a repository EXPECT the nono command line grants its root and runs Claude with nono as the sandbox" {
+  run --separate-stderr agent_in "${APP}/sub" claude -p hi
+  [ "${status}" -eq 0 ]
+  local line
+  line="$(grep '^nono run' <<<"${output}")"
+  [[ ${line} == "nono run -p "*"/claude-agent-launch.json --trust-proxy-ca --proxy-ca-validity 90 --allow ${APP} --allow-cwd -- ${FAKE_HOME}/bin/agent-session-env claude --settings '{\"sandbox\":{\"enabled\":false}}' -p hi" ]]
+  [[ ${output} == *"# environment CLAUDE_CONFIG_DIR=${FAKE_HOME}/.config/agent-sandbox/claude"* ]]
+  [[ ${output} == *"# environment PATH=${FAKE_HOME}/.local/shims:"* ]]
+}
+
+@test "GIVEN a repository EXPECT the overlay denies writes to .git hooks, config and the agent settings" {
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local json
+  json="$(overlay "${output}")"
+  [ "$(jq -r .extends <<<"${json}")" = claude-agent ]
+  for rule in \
+    "(deny file-write* (literal \"${APP}/.git\"))" \
+    "(deny file-write* (subpath \"${APP}/.git/hooks\"))" \
+    "(deny file-write* (literal \"${APP}/.git/config\"))" \
+    "(deny file-write* (literal \"${FAKE_HOME}/.config/agent-sandbox/claude/settings.json\"))"; do
+    jq -e --arg r "${rule}" '.unsafe_macos_seatbelt_rules | index($r)' <<<"${json}" >/dev/null
+  done
+  # Objects and refs stay writable, so commits work.
+  ! jq -e '.unsafe_macos_seatbelt_rules[] | select(test("objects|refs"))' <<<"${json}" >/dev/null
+}
+
+@test "GIVEN a linked worktree EXPECT the guard covers the shared git dir and its worktree config" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
+  run --separate-stderr agent_in "${FAKE_HOME}/Projects/app.wt" claude
+  [ "${status}" -eq 0 ]
+  local json
+  json="$(overlay "${output}")"
+  jq -e --arg r "(deny file-write* (subpath \"${APP}/.git/hooks\"))" '.unsafe_macos_seatbelt_rules | index($r)' <<<"${json}" >/dev/null
+  jq -e --arg r "(deny file-write* (literal \"${APP}/.git/worktrees/app.wt/config.worktree\"))" '.unsafe_macos_seatbelt_rules | index($r)' <<<"${json}" >/dev/null
+}
+
+@test "GIVEN a repository EXPECT mise-trust-worktrees is a mediated command limited to --hook or the root" {
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local json policy
+  json="$(overlay "${output}")"
+  policy="$(jq '.command_policies.commands["mise-trust-worktrees"]' <<<"${json}")"
+  [ "$(jq -r .executable <<<"${policy}")" = "${FAKE_HOME}/bin/mise-trust-worktrees" ]
+  # Writes: mise's trust store, and a private TMPDIR for bash here-strings.
+  jq -e --arg t "${FAKE_HOME}/Library/Logs/mise/trusted-configs" \
+    '.from.session.sandbox | .fs_write == [$t, .environment.set_vars.TMPDIR]' <<<"${policy}" >/dev/null
+  [ "$(jq -r .from.session.invocation_policy.default <<<"${policy}")" = deny ]
+  [ "$(jq -c '[.from.session.invocation_policy.allow[].argv.exact]' <<<"${policy}")" = "$(jq -nc --arg r "${APP}" '[["--hook"], [$r]]')" ]
+  # The agent's environment can't move mise's folders or HOME.
+  [ "$(jq -c .from.session.sandbox.environment.allow_vars <<<"${policy}")" = '["LANG","LC_*","TERM"]' ]
+  [ "$(jq -r .from.session.sandbox.environment.set_vars.HOME <<<"${policy}")" = "${FAKE_HOME}" ]
+  [ "$(jq -r .from.session.sandbox.environment.set_vars.MISE_STATE_DIR <<<"${policy}")" = "${FAKE_HOME}/Library/Logs/mise" ]
+  [ "$(jq -r .session_hooks.before.script <<<"${json}")" = "${FAKE_HOME}/.config/nono/hooks/mise-trust-worktrees-before.sh" ]
+}
+
+@test "GIVEN a repository EXPECT the overlay sets the git environment ~/.zshenv gives agent shells" {
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local vars
+  vars="$(overlay "${output}" | jq '.environment.set_vars')"
+  [ "$(jq -r .GIT_ASKPASS <<<"${vars}")" = /usr/bin/false ]
+  [ "$(jq -r .GIT_TERMINAL_PROMPT <<<"${vars}")" = 0 ]
+  [[ $(jq -r .GIT_SSH_COMMAND <<<"${vars}") == *"IdentityAgent=none"* ]]
+  [ "$(jq -r .NPM_CONFIG_USERCONFIG <<<"${vars}")" = "${FAKE_HOME}/.config/npm/agent.npmrc" ]
+  [ "$(jq -r .GIT_CONFIG_COUNT <<<"${vars}")" = 4 ]
+  [ "$(jq -r '[.GIT_CONFIG_KEY_0, .GIT_CONFIG_VALUE_0] | join("=")' <<<"${vars}")" = "credential.helper=" ]
+  [ "$(jq -r '[.GIT_CONFIG_KEY_1, .GIT_CONFIG_VALUE_1] | join("=")' <<<"${vars}")" = "credential.https://github.com.helper=" ]
+}
+
+@test "GIVEN the github_git route EXPECT agent-session-env points GitHub remotes at it" {
+  run env -i PATH=/usr/bin:/bin GIT_CONFIG_COUNT=4 GITHUB_GIT_BASE_URL=http://127.0.0.1:4321/ GITHUB_GIT_TOKEN=phantom-test \
+    /bin/bash "${REPO_ROOT}/home/bin/executable_agent-session-env" /usr/bin/env
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *"GIT_CONFIG_COUNT=9"* ]]
+  [[ ${output} == *"GIT_CONFIG_KEY_4=url.http://127.0.0.1:4321/.insteadOf"* ]]
+  [[ ${output} == *"GIT_CONFIG_VALUE_5=git@github.com:"* ]]
+  [[ ${output} == *"GIT_CONFIG_KEY_8=http.http://127.0.0.1:4321/.extraHeader"* ]]
+  [[ ${output} == *"GIT_CONFIG_VALUE_8=Authorization: Basic $(printf 'x:phantom-test' | base64)"* ]]
+  # Without the route, nothing is added.
+  run env -i PATH=/usr/bin:/bin GIT_CONFIG_COUNT=4 /bin/bash "${REPO_ROOT}/home/bin/executable_agent-session-env" /usr/bin/env
+  [[ ${output} == *"GIT_CONFIG_COUNT=4"* ]]
+  [[ ${output} != *"GIT_CONFIG_KEY_4"* ]]
+}
+
+@test "GIVEN nono EXPECT it accepts the overlay" {
+  local nono="${NONO_BIN:-}"
+  [[ -n ${nono} ]] || nono="$(PATH="${PATH#"${TMP}/bin:"}" command -v nono || true)"
+  [[ -n ${nono} && ${nono} != "${TMP}/bin/nono" ]] || skip "nono isn't installed (set NONO_BIN to a nono binary)"
+  run --separate-stderr agent_in "${APP}" claude
+  # The real base profile lives in ~/.config/nono; validate against the built-in default.
+  overlay "${output}" | jq '.extends = "default"' >"${TMP}/overlay.json"
+  run "${nono}" profile validate "${TMP}/overlay.json"
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *"Result: valid"* ]]
+}

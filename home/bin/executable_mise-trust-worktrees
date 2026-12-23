@@ -16,9 +16,22 @@
 #                                worktree add`), in the command's cwd.
 #
 # Agents can't run `mise trust` from the sandbox, and shouldn't. Claude Code runs
-# its hooks outside the sandbox, and only content already trusted in the main
-# checkout can be trusted here, so an agent can't widen what mise runs.
+# its hooks outside its own sandbox, and only content already trusted in the
+# main checkout can be trusted here, so an agent can't widen what mise runs.
+# Inside nono (the `agent` launcher), hooks run in the sandbox too. There nono
+# mediates this command: it runs in its own command sandbox that may write only
+# mise's trust store, with fixed HOME, XDG and mise folders, and only with
+# `--hook` or the session's repository as its argument.
 set -euo pipefail
+
+# Inside an agent sandbox, nono runs this script as a mediated command that may
+# write mise's trust store. The agent's PATH must not choose which mise, git or
+# shasum it runs there, so the launcher (`agent`) passes a fixed PATH built from
+# the host's tools in MISE_TRUST_WORKTREES_PATH. Run by hand, PATH is unchanged.
+if [[ -n ${MISE_TRUST_WORKTREES_PATH:-} ]]; then
+  PATH="${MISE_TRUST_WORKTREES_PATH}"
+  export PATH
+fi
 
 dir="."
 if [[ ${1:-} == --hook ]]; then

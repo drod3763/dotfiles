@@ -80,6 +80,7 @@ excludes = [
   "home/.chezmoitemplates/claude_code_settings.json.tmpl",
   # Bash modify script that embeds the JSON above in a heredoc: same prose reflow.
   "home/private_dot_config/claude/modify_settings.json.tmpl",
+  "home/private_dot_config/agent-sandbox/private_claude/modify_settings.json.tmpl",
 ]
 includes = ["*.tmpl"]
 options = [
