@@ -254,11 +254,32 @@ agent() {
     done
     rules+=("(deny file-write* (regex #\"^${root_re}/(.+/)?${rel_re}(/.*)?\$\"))")
   fi
-  # Repositories nested under the root can set their own core.hooksPath. Their
-  # .git/hooks is covered above; a hooks folder elsewhere is found here.
-  local nested nested_hooks
+  # Repositories nested under the root can set their own core.hooksPath, or
+  # keep their git dir somewhere other than <checkout>/.git (a separate git
+  # dir elsewhere under the root). The patterns above cover a nested .git and
+  # its hooks; the git dirs and hooks folder each nested checkout actually
+  # uses are found here.
+  local nested nested_hooks nested_git nested_common
   for nested in "${(@f)$(command find "${root}" \( -path "${root}/.git" -o -name node_modules \) -prune -o -name .git -print -prune 2>/dev/null)}"; do
     [[ -n ${nested} ]] || continue
+    nested_git="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || continue
+    nested_common="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || continue
+    nested_git="${nested_git:A}"
+    nested_common="${nested_common:A}"
+    if [[ ${nested_git}${nested_common} == *[\"\\$'\n']* ]]; then
+      print -u2 "agent: the git dir ${nested_common} has a quote, backslash or newline in it, which the launcher doesn't support."
+      return 1
+    fi
+    rules+=(
+      "(deny file-write* (literal \"${nested_common}/config\"))"
+      "(deny file-write* (literal \"${nested_common}/config.worktree\"))"
+      "(deny file-write* (literal \"${nested_common}/commondir\"))"
+      "(deny file-write* (literal \"${nested_common}/hooks\"))"
+      "(deny file-write* (subpath \"${nested_common}/hooks\"))"
+      "(deny file-write* (literal \"${nested_git}/config.worktree\"))"
+      "(deny file-write* (literal \"${nested_git}/commondir\"))"
+      "(deny file-write* (literal \"${nested_git}/gitdir\"))"
+    )
     nested_hooks="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)" || continue
     nested_hooks="${nested_hooks:A}"
     [[ ${nested_hooks} == "${root}"/* ]] || continue

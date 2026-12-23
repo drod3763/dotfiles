@@ -329,6 +329,21 @@ writable() {
   ! denied "${APP}/.githooks-notes" || { echo "denied: .githooks-notes"; return 1; }
 }
 
+@test "GIVEN a nested repository whose separate git dir is inside the root EXPECT its trusted files are denied" {
+  mkdir -p "${APP}/gitdirs"
+  git init -q --separate-git-dir "${APP}/gitdirs/sep" "${APP}/vendor/sep"
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local path
+  for path in "${APP}/gitdirs/sep/config" "${APP}/gitdirs/sep/config.worktree" "${APP}/gitdirs/sep/commondir" \
+    "${APP}/gitdirs/sep/hooks/pre-commit"; do
+    ! writable "${output}" "${path}" || { echo "writable: ${path}"; return 1; }
+  done
+  for path in "${APP}/gitdirs/sep/objects/ab/cdef" "${APP}/gitdirs/sep/index" "${APP}/gitdirs/sep/refs/heads/main"; do
+    writable "${output}" "${path}" || { echo "not writable: ${path}"; return 1; }
+  done
+}
+
 @test "GIVEN a linked worktree EXPECT the guard covers the shared git dir and its worktree config" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
