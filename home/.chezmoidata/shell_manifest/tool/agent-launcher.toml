@@ -109,6 +109,47 @@ agent() {
 
   local config_dir="${home_dir}/.config/agent-sandbox/claude"
 
+  # nono grants a link's target, so a symlink at a path the profile makes
+  # writable (or at any folder from ~ down to it) would let the session write
+  # wherever it points. chezmoi checks this when it renders the profile, but a
+  # link can show up after that, so check again on every launch. The list is
+  # the Claude config dir, its lock and the cache, plus whatever the installed
+  # profile's allow and allow_file name.
+  local profile="${home_dir}/.config/nono/profiles/claude-agent.json"
+  local -a writable=("${config_dir}" "${config_dir}.lock" "${home_dir}/Library/Caches/claude-cli-nodejs")
+  if [[ -e ${profile} ]]; then
+    local granted
+    if ! granted="$(command jq -r '.filesystem | (.allow // []) + (.allow_file // []) | .[]' "${profile}" 2>/dev/null)"; then
+      print -u2 "agent: couldn't read the writable paths in ${profile}."
+      return 1
+    fi
+    local g
+    for g in "${(@f)granted}"; do
+      case ${g} in
+        '$HOME/'*) writable+=("${home_dir}/${g#\$HOME/}") ;;
+        '~/'*) writable+=("${home_dir}/${g#\~/}") ;;
+        /*) writable+=("${g}") ;;
+      esac
+    done
+  fi
+  local w part walk
+  for w in "${writable[@]}"; do
+    if [[ ${w} == "${home_dir}"/* ]]; then
+      walk="${home_dir}"
+      for part in "${(@s:/:)${w#${home_dir}/}}"; do
+        [[ -z ${part} ]] && continue
+        walk="${walk}/${part}"
+        if [[ -L ${walk} ]]; then
+          print -u2 "agent: ${walk} is a symlink. The session could write wherever it points. Replace it with a real folder or file."
+          return 1
+        fi
+      done
+    elif [[ -L ${w} ]]; then
+      print -u2 "agent: ${w} is a symlink. The session could write wherever it points. Replace it with a real folder or file."
+      return 1
+    fi
+  done
+
   # TODO(https://github.com/drod3763/nono/issues/1): replace these raw Seatbelt
   # rules with deny_write once nono has it. They keep the session from writing
   # git hooks and config (which run or apply outside the sandbox later), from

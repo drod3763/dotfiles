@@ -81,6 +81,34 @@ overlay() {
   [ "${status}" -eq 2 ]
 }
 
+# nono grants a link's target, so a symlinked Claude config dir, its lock or
+# another folder the profile makes writable would let a session write wherever
+# the link points (#142). The launcher checks them, and every folder from ~
+# down to them, each time it starts.
+@test "GIVEN a symlink where the agent config grants writes EXPECT the launcher refuses" {
+  mkdir -p "${TMP}/elsewhere/dir" "${FAKE_HOME}/.config/nono/profiles"
+  printf '{"filesystem":{"allow":["$HOME/extra"],"allow_file":["$HOME/extra.lock"]}}\n' \
+    >"${FAKE_HOME}/.config/nono/profiles/claude-agent.json"
+  local link
+  for link in .config/agent-sandbox/claude .config/agent-sandbox/claude.lock .config/agent-sandbox \
+    Library/Caches/claude-cli-nodejs extra extra.lock; do
+    rm -rf "${FAKE_HOME}/.config/agent-sandbox" "${FAKE_HOME}/Library" "${FAKE_HOME}/extra" "${FAKE_HOME}/extra.lock"
+    mkdir -p "${FAKE_HOME}/.config/agent-sandbox/claude" "${FAKE_HOME}/Library/Caches/claude-cli-nodejs" "${FAKE_HOME}/extra"
+    rm -rf "${FAKE_HOME:?}/${link}"
+    mkdir -p "$(dirname "${FAKE_HOME}/${link}")"
+    ln -s "${TMP}/elsewhere/dir" "${FAKE_HOME}/${link}"
+    run --separate-stderr agent_in "${APP}" claude
+    [ "${status}" -eq 1 ] || { echo "not refused: ${link}"; return 1; }
+    [[ ${stderr} == *"${FAKE_HOME}/${link} is a symlink"* ]]
+    [[ ${output} != *"nono run"* ]]
+  done
+  # Real folders and a missing lock are fine.
+  rm -rf "${FAKE_HOME}/.config/agent-sandbox" "${FAKE_HOME}/Library" "${FAKE_HOME}/extra" "${FAKE_HOME}/extra.lock"
+  mkdir -p "${FAKE_HOME}/.config/agent-sandbox/claude" "${FAKE_HOME}/Library/Caches/claude-cli-nodejs" "${FAKE_HOME}/extra"
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+}
+
 @test "GIVEN a repository EXPECT the nono command line grants its root and runs Claude with nono as the sandbox" {
   run --separate-stderr agent_in "${APP}/sub" claude -p hi
   [ "${status}" -eq 0 ]
