@@ -23,20 +23,19 @@ for tool in nono zsh jq git mise; do
   fi
 done
 
-scratch="${HOME}/Projects/nono-probe-$$"
-work="$(mktemp -d "${TMPDIR:-/tmp}/nono-probe.XXXXXX")"
+# Both folders are new for this run, so cleanup never removes anything else.
+scratch="" work=""
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
-  rm -rf -- "${scratch}" "${work}"
-  if [[ -n ${mtw_tmp:-} ]]; then
-    rm -rf -- "$(dirname "${mtw_tmp}")"
-  fi
+  [[ -z ${scratch} ]] || rm -rf -- "${scratch}"
+  [[ -z ${work} ]] || rm -rf -- "${work}"
 }
 trap cleanup EXIT
+scratch="$(mktemp -d "${HOME}/Projects/nono-probe.XXXXXX")"
+work="$(mktemp -d "${TMPDIR:-/tmp}/nono-probe.XXXXXX")"
 
 # A repository with a trusted mise.toml and a linked worktree whose identical
 # copy isn't trusted yet.
-mkdir -p "${scratch}"
 git -C "${scratch}" init -q
 printf '[env]\nNONO_PROBE = "1"\n' >"${scratch}/mise.toml"
 git -C "${scratch}" add mise.toml
