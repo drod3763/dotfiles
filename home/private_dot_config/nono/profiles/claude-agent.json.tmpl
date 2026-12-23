@@ -86,16 +86,17 @@
 {{- $claudeToken := includeTemplate "onepassword_reference.tmpl" (dict "data" . "item" "agent_claude_token" "field" "credential") -}}
 {{- $githubToken := includeTemplate "onepassword_reference.tmpl" (dict "data" . "item" "agent_github_token" "field" "credential") -}}
 
-{{- /* The folder nono starts in is only readable. It may be ~/Projects or the
-  live chezmoi source, and neither may become writable just because a session
-  started there. The launcher grants the session's own repo with --allow. */
+{{- /* The folder nono starts in gets no access of its own. It may be ~, and
+  even read access there would open secrets the allow list leaves out. The read
+  list covers ~/Projects, and the launcher grants the session's own repo with
+  --allow. A child's "none" inherits the base value, and default sets none. */
 -}}
 {{- $profile := dict
   "extends" "default"
   "meta" (dict
   "name" "claude-agent"
   "description" "Claude Code agents: an allow list of home paths, phantom tokens, filtered network. Managed by chezmoi.")
-  "workdir" (dict "access" "read")
+  "workdir" (dict "access" "none")
   "filesystem" (dict
   "allow" $allow
   "read" $read

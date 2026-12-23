@@ -138,14 +138,16 @@ PY
   [ "${output}" = '[["$HOME/.config/agent-sandbox/claude","$HOME/.config/agent-sandbox/claude.lock","$HOME/Library/Caches/claude-cli-nodejs"],[],[]]' ]
 }
 
-# nono may start in ~/Projects or the live chezmoi source. Neither may become
-# writable just because the session started there: the launcher grants the
-# session's own repo.
-@test "GIVEN the rendered profile EXPECT the launch directory is read-only" {
+# nono may start anywhere, ~ included. Even read access there would open
+# secrets the allow list leaves out (~/.config/gh/hosts.yml, the chezmoi age
+# key), so the launch directory gets no access: the read list covers ~/Projects
+# and the launcher grants the session's own repo. A child's "none" inherits the
+# base profile's value, and nono's default profile sets none.
+@test "GIVEN the rendered profile EXPECT no access to the launch directory" {
   render_profile
-  run jq -r '.workdir.access' "${PROFILE}"
+  run jq -r '[.extends, (.workdir.access // "none")] | join(" ")' "${PROFILE}"
   [ "${status}" -eq 0 ]
-  [ "${output}" = "read" ]
+  [ "${output}" = "default none" ]
 }
 
 # Your own Claude config holds settings.json hooks a later session outside
