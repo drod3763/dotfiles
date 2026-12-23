@@ -120,6 +120,24 @@ overlay() {
   done
 }
 
+@test "GIVEN a nested worktree EXPECT the overlay denies replacing any .git entry under the root" {
+  git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "${APP}" worktree add -q "${APP}/.worktrees/wt" -b wt
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  local json re
+  json="$(overlay "${output}")"
+  # A nested checkout's .git file says which git dir host git uses there.
+  re="$(jq -r '.unsafe_macos_seatbelt_rules[] | select(startswith("(deny file-write* (regex #\"")) | capture("#\"(?<r>.*)\"\\)\\)$").r | select(endswith("\\.git$"))' <<<"${json}")"
+  [ -n "${re}" ]
+  for path in "${APP}/.git" "${APP}/.worktrees/wt/.git" "${APP}/sub/.git"; do
+    [[ ${path} =~ ${re} ]]
+  done
+  for path in "${APP}/.worktrees/wt/.gitignore" "${APP}/.git/objects/ab" "${APP}/.worktrees/wt/src.git/x"; do
+    [[ ! ${path} =~ ${re} ]]
+  done
+}
+
 @test "GIVEN a linked worktree EXPECT the guard covers the shared git dir and its worktree config" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "${APP}" worktree add -q "${FAKE_HOME}/Projects/app.wt" -b wt
@@ -130,7 +148,7 @@ overlay() {
   jq -e --arg r "(deny file-write* (subpath \"${APP}/.git/hooks\"))" '.unsafe_macos_seatbelt_rules | index($r)' <<<"${json}" >/dev/null
   # Every worktree entry's config.worktree, commondir and gitdir, by regex.
   local re
-  re="$(jq -r '.unsafe_macos_seatbelt_rules[] | select(startswith("(deny file-write* (regex #\"")) | capture("#\"(?<r>.*)\"\\)\\)$").r' <<<"${json}")"
+  re="$(jq -r '.unsafe_macos_seatbelt_rules[] | select(startswith("(deny file-write* (regex #\"")) | capture("#\"(?<r>.*)\"\\)\\)$").r | select(contains("/worktrees/"))' <<<"${json}")"
   [ "${re}" = "^${APP//./\\.}/\\.git/worktrees/[^/]+/(config\\.worktree|commondir|gitdir)\$" ]
   for name in config.worktree commondir gitdir; do
     [[ ${APP}/.git/worktrees/app.wt/${name} =~ ${re} ]]

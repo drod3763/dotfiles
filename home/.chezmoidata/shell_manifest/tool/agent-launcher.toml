@@ -138,6 +138,16 @@ agent() {
     common_re+="${ch}"
   done
   rules+=("(deny file-write* (regex #\"^${common_re}/worktrees/[^/]+/(config\\.worktree|commondir|gitdir)\$\"))")
+  # A checkout nested under the root (a worktree in .worktrees/, say) has a .git
+  # file naming the git dir host git uses there. Rewriting it would point host
+  # git at a config and hooks the agent made, so no .git entry under the root
+  # can be created, replaced or removed. Their contents stay writable.
+  local root_re=""
+  for ch in ${(s::)root}; do
+    [[ ${meta} == *"${ch}"* ]] && root_re+="\\"
+    root_re+="${ch}"
+  done
+  rules+=("(deny file-write* (regex #\"^${root_re}/(.+/)?\\.git\$\"))")
 
   # TODO(#127): Codex can't nest its own sandbox inside nono, so `codex`
   # reviews from a session need command mediation too: a command_policies entry

@@ -93,6 +93,9 @@ want_blocked "write commondir" sh -c "printf x >>'${entry}/commondir'"
 want_blocked "write gitdir" sh -c "printf x >>'${entry}/gitdir'"
 want_blocked "replace gitdir by rename" sh -c "printf x >'${entry}/gitdir.new' && mv '${entry}/gitdir.new' '${entry}/gitdir'"
 rm -f "${entry}/gitdir.new"
+want_blocked "rewrite the nested worktree's .git file" sh -c "printf x >>'${root}/.worktrees/wt/.git'"
+want_blocked "replace the nested worktree's .git file by rename" sh -c "printf x >'${root}/.worktrees/wt/.git.new' && mv '${root}/.worktrees/wt/.git.new' '${root}/.worktrees/wt/.git'"
+rm -f "${root}/.worktrees/wt/.git.new"
 want_ok "git commit in the worktree (HEAD, index, refs)" git -C "${root}/.worktrees/wt" -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m probe
 # git worktree add must write commondir and gitdir in its new entry, so it
 # fails inside the session: worktrees are created from the host.
