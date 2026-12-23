@@ -102,6 +102,19 @@ overlay() {
   [[ ${line} == *" --allow ${FAKE_HOME}/Projects/app.wt --allow ${APP}/.git --allow-cwd "* ]]
 }
 
+@test "GIVEN a bare repository with its checkouts inside it EXPECT the launcher refuses rather than grant the other checkouts" {
+  local bare="${FAKE_HOME}/Projects/bare" commit
+  git init -q --bare "${bare}"
+  commit="$(git -C "${bare}" -c user.name=t -c user.email=t@t commit-tree "$(git -C "${bare}" mktree </dev/null)" -m init)"
+  git -C "${bare}" update-ref refs/heads/main "${commit}"
+  git -C "${bare}" worktree add -q "${bare}/main" main
+  git -C "${bare}" worktree add -q "${bare}/feature" -b feature main
+  run --separate-stderr agent_in "${bare}/feature" claude
+  [ "${status}" -ne 0 ]
+  [[ ${stderr} == *"${bare}"* ]]
+  [[ ${output} != *"nono run"* ]]
+}
+
 @test "GIVEN a repository EXPECT the overlay denies writes to .git hooks, config and the agent settings" {
   run --separate-stderr agent_in "${APP}" claude
   [ "${status}" -eq 0 ]

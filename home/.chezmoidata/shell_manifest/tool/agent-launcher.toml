@@ -99,6 +99,22 @@ agent() {
     return 1
   fi
 
+  # From a linked worktree outside the root, the session also gets write access
+  # to the shared git dir (below). That's only safe when no checkout lives
+  # inside it, as in a bare repository holding its worktrees: the grant would
+  # open the other checkouts' working files too.
+  if [[ ${common_dir} != "${root}" && ${common_dir} != "${root}"/* ]]; then
+    local wt_line wt_path
+    for wt_line in "${(@f)$(command git -C "${root}" worktree list --porcelain 2>/dev/null)}"; do
+      [[ ${wt_line} == "worktree "* ]] || continue
+      wt_path="${${wt_line#worktree }:A}"
+      if [[ ${wt_path} == "${common_dir}" || ${wt_path} == "${common_dir}"/* ]]; then
+        print -u2 "agent: the shared git dir ${common_dir} holds a checkout (${wt_path}), so the session can't get write access to it. Use a repository whose .git is a folder outside its worktrees."
+        return 1
+      fi
+    done
+  fi
+
   local config_dir="${home_dir}/.config/agent-sandbox/claude"
 
   # TODO(https://github.com/drod3763/nono/issues/1): replace these raw Seatbelt
