@@ -1,9 +1,8 @@
 # What the rendered agent config may contain, read by agent_config_rules.bats.
 #
 # Adding an entry here is a deliberate review step. CI fails when the config
-# starts running a new command, connecting to a new MCP server or trusting a
-# new plugin source, and it stays red until someone adds the entry in the same
-# PR. Check what the entry can do and who controls it before you add it. An
+# opens the sandbox further, connects to a new MCP server or trusts a new plugin
+# source, and it stays red until someone adds the entry in the same PR. Check what the entry can do and who controls it before you add it. An
 # entry the config no longer uses fails too, so nothing stays approved after
 # it's gone.
 #
@@ -20,10 +19,7 @@ excluded_commands = [
 extra_allow_write = ["~/.config/chezmoi/chezmoi-agent.toml"]
 # The same on macOS only. "<darwin-user-temp-dir>" is the user's temp folder,
 # from getconf DARWIN_USER_TEMP_DIR.
-extra_allow_write_macos = [
-  "~/Library/Caches/treefmt",
-  "<darwin-user-temp-dir>",
-]
+extra_allow_write_macos = ["~/Library/Caches/treefmt", "<darwin-user-temp-dir>"]
 
 [permissions]
 # permissions.allow: tool calls that never prompt.
