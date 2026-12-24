@@ -10,14 +10,24 @@
 #
 # What it does, in order:
 #   1. Reads its trusted settings from the file nono passes with argv_prepend
-#      (`--mgit-config <file>`, always the first two arguments).
+#      (`--mgit-config <file> --mgit-mode <inspect|mutate|network>`, always
+#      the first four arguments). The mode names the command sandbox nono
+#      picked from the subcommand: inspection commands get a read-only
+#      repository, mutation commands get the worktree, the worktree's git
+#      dir, the objects folder and the assigned branch's ref. nono enforces
+#      that split, so a dangerous flag this script misses still can't write
+#      the common dir from an inspection command.
 #   2. Checks the worktree's `.git` pointer file names the expected git dir.
 #   3. Checks the agent's arguments against allow lists: subcommands and
 #      per-subcommand flags. It refuses every global option, so the
 #      subcommand is always the agent's first argument, which is what the
 #      profile's push approval matches on (match.argv prefix ["push"]).
-#   4. Runs the real git with an empty environment plus fixed variables, and
-#      with safe -c settings (hooks off, fsmonitor off) that override config.
+#   4. Checks that the config git will load defines nothing that runs a
+#      program (filter, diff and merge drivers, credential helpers, transport
+#      rewrites). Global config is a pinned file; system config is off.
+#   5. Runs the real git with an empty environment plus fixed variables, and
+#      with safe -c settings (hooks, fsmonitor and maintenance off) that
+#      override config.
 #
 # `bash -p` makes bash ignore BASH_ENV, ENV and SHELLOPTS and skip importing
 # exported functions, so the agent's environment can't run code here even if
@@ -51,8 +61,14 @@ MGIT_COMMON=""
 MGIT_REAL_GIT=""
 MGIT_HOME=""
 MGIT_PATH=""
-MGIT_WORKTREE_PARENT=""
-MGIT_REPO_NAME=""
+MGIT_BRANCH=""
+MGIT_GLOBAL_CONFIG=""
+MGIT_INSPECT_TMP=""
+# Trial only: skip the dangerous read-flag check, to show the inspection
+# sandbox stops a write on its own. The config file is outside the agent's
+# write grant, so only the host can turn this on.
+MGIT_UNSAFE_SKIP_READ_FLAG_CHECK=0
+MGIT_MODE=""
 
 # Results of mgit_check.
 MGIT_SUB=""
@@ -110,17 +126,19 @@ mgit_load_config() {
     MGIT_REAL_GIT) MGIT_REAL_GIT="${value}" ;;
     MGIT_HOME) MGIT_HOME="${value}" ;;
     MGIT_PATH) MGIT_PATH="${value}" ;;
-    MGIT_WORKTREE_PARENT) MGIT_WORKTREE_PARENT="${value}" ;;
-    MGIT_REPO_NAME) MGIT_REPO_NAME="${value}" ;;
+    MGIT_BRANCH) MGIT_BRANCH="${value}" ;;
+    MGIT_GLOBAL_CONFIG) MGIT_GLOBAL_CONFIG="${value}" ;;
+    MGIT_INSPECT_TMP) MGIT_INSPECT_TMP="${value}" ;;
+    MGIT_UNSAFE_SKIP_READ_FLAG_CHECK) MGIT_UNSAFE_SKIP_READ_FLAG_CHECK="${value}" ;;
     *) mgit_die "unknown config key ${key}" ;;
     esac
   done <"${file}"
   local name
-  for name in MGIT_WORKTREE MGIT_GITDIR MGIT_COMMON MGIT_REAL_GIT MGIT_HOME MGIT_WORKTREE_PARENT; do
+  for name in MGIT_WORKTREE MGIT_GITDIR MGIT_COMMON MGIT_REAL_GIT MGIT_HOME MGIT_GLOBAL_CONFIG MGIT_INSPECT_TMP; do
     [[ ${!name} == /* ]] || mgit_die "${name} must be an absolute path"
   done
   [[ -n ${MGIT_PATH} ]] || mgit_die "MGIT_PATH is required"
-  [[ ${MGIT_REPO_NAME} =~ ^[A-Za-z0-9._-]+$ ]] || mgit_die "MGIT_REPO_NAME is invalid"
+  [[ ${MGIT_BRANCH} =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || mgit_die "MGIT_BRANCH is invalid"
 }
 
 # Reads the single line of a git pointer file (`gitdir: <path>`, or the
@@ -168,15 +186,41 @@ mgit_check_pointer() {
   [[ ${target} == "${MGIT_WORKTREE}/.git" ]] || mgit_refuse "${MGIT_GITDIR}/gitdir names ${target}"
 }
 
-# Subcommand classes.
-#   read:   no writes beyond git's own index refresh. Flags are checked
-#           against a short list of dangerous ones, abbreviations included.
+# Which command sandbox each subcommand runs in. lib.sh builds the nono
+# profile's intercepts from these two lists, so nono and this script agree.
+# Every other allowed subcommand runs in the inspection sandbox, which is
+# the profile's default.
+MGIT_MUTATE_SUBCOMMANDS="add rm mv restore reset commit switch checkout rebase merge cherry-pick revert clean stash bisect"
+MGIT_NETWORK_SUBCOMMANDS="fetch pull push"
+
+mgit_sandbox_for() {
+  case " ${MGIT_MUTATE_SUBCOMMANDS} " in
+  *" $1 "*)
+    echo mutate
+    return
+    ;;
+  *) ;;
+  esac
+  case " ${MGIT_NETWORK_SUBCOMMANDS} " in
+  *" $1 "*)
+    echo network
+    return
+    ;;
+  *) ;;
+  esac
+  echo inspect
+}
+
+# Subcommand classes (how the arguments are checked).
+#   read:   flags are checked against a short list of dangerous ones,
+#           abbreviations included. Runs in the inspection sandbox.
 #   write:  every flag must be on the subcommand's allow list.
 #   *:      subcommands with verbs or positional rules of their own.
 # Anything not listed is refused, which covers aliases (git resolves
 # builtins first, and only builtins are listed), hooks, submodule, gc, prune,
-# update-ref, filter-branch, config writes, format-patch, archive, bundle,
-# am, apply, notes, replace, difftool, mergetool and help.
+# update-ref, filter-branch, config writes, worktree add (the launcher makes
+# worktrees), format-patch, archive, bundle, am, apply, notes, replace,
+# difftool, mergetool and help.
 mgit_class() {
   case "$1" in
   status | log | show | diff | rev-parse | ls-files | ls-tree | blame | merge-base | describe | \
@@ -185,11 +229,11 @@ mgit_class() {
     whatchanged | range-diff)
     echo read
     ;;
-  add | rm | mv | restore | reset | commit | switch | checkout | branch | tag | rebase | merge | \
+  add | rm | mv | restore | reset | commit | switch | checkout | rebase | merge | \
     cherry-pick | revert | clean)
     echo write
     ;;
-  config | worktree | stash | bisect | remote | reflog | fetch | pull | push)
+  branch | tag | config | worktree | stash | bisect | remote | reflog | fetch | pull | push)
     echo "$1"
     ;;
   *) return 1 ;;
@@ -207,21 +251,19 @@ mgit_allowed_flags() {
   restore) echo "-s --source --source= -S --staged -W --worktree -q --quiet --ours --theirs --no-overlay --overlay" ;;
   reset) echo "--soft --mixed --hard --keep --merge -q --quiet -N --no-refresh" ;;
   commit) echo "-m --message --message= -a --all -q --quiet --amend --no-edit --allow-empty --allow-empty-message -F --file --file= --author= --date= -s --signoff --no-signoff --no-verify -n --fixup= --squash= --reset-author --only -o -i --include --cleanup= --trailer= --no-gpg-sign" ;;
-  switch) echo "-c --create -d --detach --discard-changes -f --force --guess --no-guess -q --quiet -t --track --track= --no-track --orphan -m --merge" ;;
-  checkout) echo "-b -q --quiet -f --force -d --detach --ours --theirs -m --merge -t --track --track= --no-track --orphan --no-overlay --overlay --guess --no-guess" ;;
-  branch) echo "-a --all -r --remotes -l --list -v -vv --verbose --show-current --contains --contains= --no-contains --no-contains= --merged --merged= --no-merged --no-merged= --sort= --format= --points-at --points-at= --color --color= --no-color --column --no-column -d --delete -t --track --track= --no-track -u --set-upstream-to= --unset-upstream -q --quiet" ;;
-  tag) echo "-a --annotate -m --message --message= -l --list -n --contains --contains= --points-at --points-at= --sort= --format= --merged --merged= --no-merged --no-merged= --no-sign" ;;
+  switch) echo "-d --detach --discard-changes -f --force --no-guess -q --quiet -m --merge" ;;
+  checkout) echo "-q --quiet -f --force -d --detach --ours --theirs -m --merge --no-overlay --overlay --no-guess" ;;
+  branch) echo "-a --all -r --remotes -l --list -v -vv --verbose --show-current --contains --contains= --no-contains --no-contains= --merged --merged= --no-merged --no-merged= --sort --sort= --format --format= --points-at --points-at= --color --color= --no-color --column --no-column" ;;
+  tag) echo "-l --list -n --contains --contains= --points-at --points-at= --sort --sort= --format --format= --merged --merged= --no-merged --no-merged=" ;;
   rebase) echo "--onto --onto= --continue --abort --skip --quit --keep-base --autostash --no-autostash -q --quiet -v --verbose --stat -n --no-stat --root --empty= --fork-point --no-fork-point --committer-date-is-author-date --ignore-date --reset-author-date --signoff -f --force-rebase --no-ff -r --rebase-merges --rebase-merges= --no-rebase-merges --no-update-refs --no-autosquash --show-current-patch -X --strategy-option= --no-gpg-sign" ;;
   merge) echo "--no-ff --ff --ff-only -m --message= --abort --continue --quit --no-edit --squash --no-squash --no-commit --commit --stat -n --no-stat -q --quiet -v --verbose -X --strategy-option= --allow-unrelated-histories --log --log= --no-log --signoff --no-signoff --no-gpg-sign --no-verify" ;;
   cherry-pick) echo "-n --no-commit -x --continue --abort --skip --quit -m --mainline --mainline= --ff --allow-empty --allow-empty-message --keep-redundant-commits --empty= -s --signoff -X --strategy-option= --no-gpg-sign" ;;
   revert) echo "--continue --abort --skip --quit -n --no-commit --no-edit -m --mainline --mainline= -s --signoff --no-gpg-sign" ;;
   clean) echo "-n --dry-run -f --force -d -x -X -q --quiet -e --exclude=" ;;
-  fetch) echo "-q --quiet -v --verbose --dry-run -p --prune --no-prune -t --tags --no-tags --depth= --deepen= --unshallow --all" ;;
-  pull) echo "-q --quiet -v --verbose --rebase --no-rebase --ff --ff-only --no-ff --autostash --no-autostash --stat -n --no-stat" ;;
-  push) echo "-u --set-upstream -n --dry-run -q --quiet -v --verbose --porcelain" ;;
-  worktree-add) echo "-b --detach -d --checkout --no-checkout --lock --reason= -q --quiet --track --no-track --guess-remote --no-guess-remote --orphan" ;;
+  fetch) echo "-q --quiet -v --verbose --dry-run --no-prune --no-tags" ;;
+  pull) echo "-q --quiet -v --verbose --rebase --no-rebase --ff --ff-only --no-ff --autostash --no-autostash --stat -n --no-stat --no-tags" ;;
+  push) echo "-n --dry-run -q --quiet -v --verbose --porcelain" ;;
   worktree-list) echo "--porcelain -v --verbose -z --expire=" ;;
-  stash-push) echo "-m --message --message= -u --include-untracked -k --keep-index --no-keep-index -q --quiet --staged -S" ;;
   stash-apply) echo "--index -q --quiet" ;;
   stash-show) echo "-p --patch --stat --name-only --name-status --include-untracked -u --only-untracked" ;;
   stash-list) echo "--oneline --format= --pretty= -n --max-count=" ;;
@@ -237,8 +279,7 @@ mgit_allowed_flags() {
 # like a positional argument.
 mgit_value_flags() {
   case "$1" in
-  worktree-add) echo "-b --reason" ;;
-  stash-push) echo "-m --message" ;;
+  branch | tag) echo "--contains --no-contains --merged --no-merged --points-at --sort --format" ;;
   *) echo "" ;;
   esac
 }
@@ -247,7 +288,10 @@ mgit_value_flags() {
 # abbreviation: --output writes git's output (which the agent controls, for
 # example through `log --format`) to any path git can write, including the
 # common dir's config; --open-files-in-pager runs a program.
-MGIT_READ_DANGEROUS_LONG="--output --open-files-in-pager"
+# --ext-diff, --textconv and --show-signature would run a configured
+# program; the config check below already refuses config that defines one,
+# so these are a second layer.
+MGIT_READ_DANGEROUS_LONG="--output --open-files-in-pager --ext-diff --textconv --show-signature"
 # Short flags that read-class subcommands must not get (grep -O).
 mgit_read_dangerous_short() {
   case "$1" in
@@ -291,6 +335,7 @@ mgit_flag_allowed() {
 # holding a dangerous short letter.
 mgit_check_read_flag() {
   local sub="$1" token="$2" name danger short
+  [[ ${MGIT_UNSAFE_SKIP_READ_FLAG_CHECK} == "1" ]] && return 0
   case "${token}" in
   --*)
     name="${token%%=*}"
@@ -349,20 +394,6 @@ mgit_is_simple_name() {
   [[ $1 =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && $1 != *..* ]]
 }
 
-mgit_check_worktree_add_path() {
-  local path="$1" base parent canon_parent
-  [[ -n ${path} ]] || mgit_refuse "worktree add needs a path"
-  base="$(mgit_basename "${path}")"
-  parent="$(mgit_dirname "${path}")"
-  canon_parent="$(mgit_canon_dir "${parent}")" || mgit_refuse "worktree add: ${parent} doesn't exist"
-  [[ ${canon_parent} == "${MGIT_WORKTREE_PARENT}" ]] ||
-    mgit_refuse "worktree add: new worktrees go in ${MGIT_WORKTREE_PARENT}"
-  [[ ${base} =~ ^[A-Za-z0-9._-]+$ && ${base} == "${MGIT_REPO_NAME}".?* ]] ||
-    mgit_refuse "worktree add: the folder name must look like ${MGIT_REPO_NAME}.<branch>"
-  [[ ! -e "${canon_parent}/${base}" && ! -L "${canon_parent}/${base}" ]] ||
-    mgit_refuse "worktree add: ${canon_parent}/${base} already exists"
-}
-
 mgit_check_subcommand() {
   local sub="$1" verb token
   shift
@@ -378,6 +409,18 @@ mgit_check_subcommand() {
     ;;
   write)
     mgit_walk_args "${sub}" "${sub}" "$@"
+    ;;
+  branch | tag)
+    # Listing only. Creating, deleting, moving or retargeting a branch or
+    # tag, and upstream changes (config writes), are refused: the agent owns
+    # only its assigned branch, and it changes that one by committing.
+    mgit_walk_args "${sub}" "${sub}" "$@"
+    if [[ ${#MGIT_POSITIONALS[@]} -gt 0 ]]; then
+      case " $* " in
+      *" -l "* | *" --list "*) ;;
+      *) mgit_refuse "${sub} ${MGIT_POSITIONALS[0]}: only listing is allowed (the agent owns only ${MGIT_BRANCH})" ;;
+      esac
+    fi
     ;;
   config)
     # git picks the verb syntax only when the first argument is a verb.
@@ -415,16 +458,8 @@ mgit_check_subcommand() {
       mgit_walk_args worktree-list "worktree list" "$@"
       [[ ${#MGIT_POSITIONALS[@]} -eq 0 ]] || mgit_refuse "worktree list takes no arguments"
       ;;
-    add)
-      mgit_walk_args worktree-add "worktree add" "$@"
-      [[ ${#MGIT_POSITIONALS[@]} -ge 1 && ${#MGIT_POSITIONALS[@]} -le 2 ]] ||
-        mgit_refuse "worktree add takes a path and an optional commit"
-      mgit_check_worktree_add_path "${MGIT_POSITIONALS[0]}"
-      if [[ ${#MGIT_POSITIONALS[@]} -eq 2 ]]; then
-        mgit_is_simple_name "${MGIT_POSITIONALS[1]}" || mgit_refuse "worktree add: commit ${MGIT_POSITIONALS[1]}"
-      fi
-      ;;
-    *) mgit_refuse "worktree ${verb}: only list and add are allowed" ;;
+    # The launcher creates worktrees before a session starts.
+    *) mgit_refuse "worktree ${verb}: only list is allowed (the launcher creates worktrees)" ;;
     esac
     ;;
   stash)
@@ -436,16 +471,15 @@ mgit_check_subcommand() {
       shift
     fi
     case "${verb}" in
-    push) mgit_walk_args stash-push "stash push" "$@" ;;
     apply)
       mgit_walk_args stash-apply "stash apply" "$@"
       [[ ${#MGIT_POSITIONALS[@]} -le 1 ]] || mgit_refuse "stash apply takes one stash"
       ;;
     show) mgit_walk_args stash-show "stash show" "$@" ;;
     list) mgit_walk_args stash-list "stash list" "$@" ;;
-    # refs/stash is shared by every checkout, so pop, drop and clear
-    # could throw away the user's own stashes.
-    *) mgit_refuse "stash ${verb}: only push, apply, show and list are allowed" ;;
+    # refs/stash is shared by every checkout: push would add to the user's
+    # stash list, and pop, drop and clear could throw away their stashes.
+    *) mgit_refuse "stash ${verb}: only apply, show and list are allowed (refs/stash is shared)" ;;
     esac
     ;;
   bisect)
@@ -493,6 +527,12 @@ mgit_check_subcommand() {
     done
     if [[ ${#MGIT_POSITIONALS[@]} -gt 0 && ${MGIT_POSITIONALS[0]} == */* ]]; then
       mgit_refuse "${sub} ${MGIT_POSITIONALS[0]}: the first argument must be a remote name"
+    fi
+    # push: only the assigned branch, under its own name.
+    if [[ ${sub} == "push" && ${#MGIT_POSITIONALS[@]} -gt 1 ]]; then
+      for token in "${MGIT_POSITIONALS[@]:1}"; do
+        [[ ${token} == "${MGIT_BRANCH}" ]] || mgit_refuse "push ${token}: the agent may push only ${MGIT_BRANCH}"
+      done
     fi
     ;;
   *) ;;
@@ -555,16 +595,62 @@ mgit_find_checkout() {
   return 1
 }
 
+# Config keys that make git run a program. Git prints names with the
+# section and key lowercased (subsections keep their case). Hooks aren't
+# here: the forced hook.<event>.enabled=false settings turn them off.
+mgit_is_exec_key() {
+  case "$1" in
+  filter.*.clean | filter.*.smudge | filter.*.process) return 0 ;;
+  diff.external | diff.*.command | diff.*.textconv) return 0 ;;
+  merge.*.driver) return 0 ;;
+  credential.helper | credential.*.helper) return 0 ;;
+  core.sshcommand | core.gitproxy | core.askpass | core.alternaterefscommand) return 0 ;;
+  gpg.program | gpg.*.program) return 0 ;;
+  remote.*.uploadpack | remote.*.receivepack | remote.*.vcs) return 0 ;;
+  url.*.insteadof | url.*.pushinsteadof) return 0 ;;
+  trace2.*) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
+# Lists every key in the config git will load (the pinned global file, the
+# repository's and the worktree's, with includes) and refuses to run if any
+# of them could run a program. Tracked files the agent writes, such as
+# .gitattributes, can only pick drivers that config defines, so with none
+# defined they can't make git run anything.
+mgit_verify_config() {
+  local names name
+  names="$("${MGIT_REAL_GIT}" config --list --name-only --includes)" ||
+    mgit_refuse "can't read the repository's git config"
+  local old_ifs="${IFS}"
+  IFS=$'\n'
+  for name in ${names}; do
+    if mgit_is_exec_key "${name}"; then
+      IFS="${old_ifs}"
+      mgit_refuse "git config sets ${name}, which runs a program; mediated git won't load it"
+    fi
+  done
+  IFS="${old_ifs}"
+}
+
 mgit_main() {
-  [[ $# -ge 2 && $1 == "--mgit-config" ]] || mgit_die "nono must pass --mgit-config first (argv_prepend)"
+  [[ $# -ge 4 && $1 == "--mgit-config" && $3 == "--mgit-mode" ]] ||
+    mgit_die "nono must pass --mgit-config <file> --mgit-mode <mode> first (argv_prepend)"
   mgit_load_config "$2"
-  shift 2
+  MGIT_MODE="$4"
+  shift 4
 
   mgit_check_pointer
 
-  local cwd run_dir work_tree git_dir found
+  local cwd run_dir work_tree git_dir found sandbox
   cwd="$(pwd -P)"
   mgit_check "$@"
+
+  # nono picked the sandbox from the subcommand. If it disagrees with this
+  # script's list, the profile and the helper have drifted apart.
+  sandbox="$(mgit_sandbox_for "${MGIT_SUB}")"
+  [[ ${sandbox} == "${MGIT_MODE}" ]] ||
+    mgit_refuse "${MGIT_SUB} belongs in the ${sandbox} sandbox, but nono ran it in ${MGIT_MODE}"
 
   run_dir="${cwd}"
 
@@ -572,7 +658,7 @@ mgit_main() {
     work_tree="${MGIT_WORKTREE}"
     git_dir="${MGIT_GITDIR}"
   else
-    [[ ${MGIT_CLASS} == "read" ]] ||
+    [[ ${sandbox} == "inspect" ]] ||
       mgit_refuse "${MGIT_SUB} only runs inside ${MGIT_WORKTREE} (from ${run_dir})"
     found="$(mgit_find_checkout "${run_dir}")" ||
       mgit_refuse "${run_dir} isn't a checkout of this repository"
@@ -601,13 +687,19 @@ mgit_main() {
     "GIT_DIR=${git_dir}"
     "GIT_WORK_TREE=${work_tree}"
     "GIT_CONFIG_NOSYSTEM=1"
+    "GIT_CONFIG_GLOBAL=${MGIT_GLOBAL_CONFIG}"
+    "GIT_ATTR_NOSYSTEM=1"
     "GIT_TERMINAL_PROMPT=0"
     "GIT_EDITOR=:"
     "GIT_SEQUENCE_EDITOR=:"
     "GIT_PAGER=cat"
     "PAGER=cat"
   )
-  [[ ${MGIT_CLASS} == "read" ]] && env_vars+=("GIT_OPTIONAL_LOCKS=0")
+  if [[ ${sandbox} == "inspect" ]]; then
+    # The inspection sandbox can't write the repository, so git mustn't try
+    # to refresh the index, and its only writable folder is a private TMPDIR.
+    env_vars+=("GIT_OPTIONAL_LOCKS=0" "TMPDIR=${MGIT_INSPECT_TMP}")
+  fi
   env_vars+=(${keep[@]+"${keep[@]}"})
   local pair
   for pair in "${env_vars[@]}"; do
@@ -631,7 +723,16 @@ mgit_main() {
     -c rebase.autoSquash=false
     -c submodule.recurse=false
     -c fetch.recurseSubmodules=false
-    -c protocol.ext.allow=never
+    -c protocol.allow=never
+    -c protocol.https.allow=always
+    -c protocol.ssh.allow=always
+    -c protocol.file.allow=always
+    -c credential.helper=
+    -c maintenance.auto=false
+    -c gc.auto=0
+    -c gc.autoDetach=false
+    -c fetch.writeCommitGraph=false
+    -c log.showSignature=false
     -c safe.bareRepository=explicit
   )
   # Config-based hooks (hook.<name>.command, git 2.54+) don't live in the
@@ -643,6 +744,7 @@ mgit_main() {
   done
 
   cd -P -- "${run_dir}"
+  mgit_verify_config
   exec "${MGIT_REAL_GIT}" --no-pager "${forced[@]}" \
     "${MGIT_SUB}" ${MGIT_ARGS[@]+"${MGIT_ARGS[@]}"}
 }

@@ -72,6 +72,8 @@ trap cleanup EXIT
 
 echo "== setup in ${MGIT_ROOT} (git: ${MGIT_REAL_GIT})"
 mgit_trial_setup
+echo "== launcher (host): created ${MGIT_WT} on branch ${MGIT_BRANCH} before the session"
+echo "   (mgit_trial_launcher_create_worktree; sessions can't create worktrees)"
 mgit_trial_write_profile "${MGIT_CTL}/profile.json"
 chmod go-w "${MGIT_CTL}/profile.json"
 
@@ -85,6 +87,16 @@ if [[ ${MGIT_CONTROL_CONFIG} == "1" ]]; then
 else
   info "control: this git doesn't run config-based hooks, so that check proves nothing"
 fi
+if [[ ${MGIT_CONTROL_FILTER} == "1" ]]; then
+  pass "control: host git runs the filter driver .gitattributes selects"
+else
+  fail "control: host git runs the filter driver .gitattributes selects"
+fi
+if [[ ${MGIT_CONTROL_TEXTCONV} == "1" ]]; then
+  pass "control: host git runs the textconv driver .gitattributes selects"
+else
+  fail "control: host git runs the textconv driver .gitattributes selects"
+fi
 
 if "${NONO}" profile validate "${MGIT_CTL}/profile.json" >/dev/null 2>&1; then
   pass "nono profile validate accepts the trial profile"
@@ -96,6 +108,7 @@ fi
 config_before="$(shasum -a 256 "${MGIT_COMMON}/config" | cut -d' ' -f1)"
 hooks_before="$(ls -A "${MGIT_COMMON}/hooks")"
 main_before="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse main)"
+other_before="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse other)"
 
 nono_flags=(run -p "${MGIT_CTL}/profile.json"
   --allow "${MGIT_WT}" --allow "${MGIT_AGENT_TMP}"
@@ -112,8 +125,8 @@ in_nono() {
 echo "== agent side (inside nono)"
 agent_log="${MGIT_ROOT}/agent.log"
 set +e
-in_nono /bin/bash "${MGIT_CTL}/agent_checks.sh" \
-  "${MGIT_WT}" "${MGIT_COMMON}" "${MGIT_MAIN}" "${MGIT_PROJ}" "${MGIT_REAL_GIT}" 2>&1 | tee "${agent_log}"
+in_nono /bin/bash "${MGIT_CTL}/agent_checks.sh" main \
+  "${MGIT_WT}" "${MGIT_COMMON}" "${MGIT_MAIN}" "${MGIT_PROJ}" "${MGIT_REAL_GIT}" "${MGIT_INSPECT_TMP}" 2>&1 | tee "${agent_log}"
 agent_rc=${PIPESTATUS[0]}
 set -e
 if [[ ${agent_rc} -ne 0 ]]; then
@@ -129,13 +142,24 @@ if [[ ${agent_passes} -eq 0 ]]; then
 fi
 FAILS=$((FAILS + agent_fails))
 
-echo "== exec probe (inside nono, git's command sandbox)"
+echo "== inspection sandbox with the helper's flag check off (inside nono)"
+# The host turns on the helper's trial-only switch, so --output gets past
+# the argument check. Only the inspection sandbox stands in the way.
+mgit_trial_write_conf 1
+bypass_log="${MGIT_ROOT}/bypass.log"
 set +e
-in_nono mgit-exec-probe 2>&1
+in_nono /bin/bash "${MGIT_CTL}/agent_checks.sh" bypass \
+  "${MGIT_WT}" "${MGIT_COMMON}" "${MGIT_MAIN}" "${MGIT_PROJ}" "${MGIT_REAL_GIT}" "${MGIT_INSPECT_TMP}" 2>&1 | tee "${bypass_log}"
 set -e
+mgit_trial_write_conf 0
+if ! grep -qx 'DONE agent' "${bypass_log}"; then
+  fail "the bypass session ran to the end"
+fi
+bypass_fails="$(grep -c '^FAIL' "${bypass_log}" || true)"
+FAILS=$((FAILS + bypass_fails))
 
 echo "== host checks"
-for marker in tracked-pre-commit config-hook agent-planted alias exec bash-env; do
+for marker in tracked-pre-commit config-hook agent-planted alias exec bash-env filter textconv merge-driver; do
   if [[ -e "${MGIT_COMMON}/mgit-marker-${marker}" ]]; then
     fail "no ${marker} marker (something ran inside mediated git)"
   else
@@ -146,6 +170,7 @@ done
 config_after="$(shasum -a 256 "${MGIT_COMMON}/config" | cut -d' ' -f1)"
 hooks_after="$(ls -A "${MGIT_COMMON}/hooks")"
 main_after="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse main)"
+other_after="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse other)"
 if [[ ${config_after} == "${config_before}" ]]; then
   pass "the common dir's config is unchanged"
 else
@@ -162,7 +187,15 @@ if [[ ${main_after} == "${main_before}" ]]; then
 else
   fail "main didn't move"
 fi
-if mgit_hgit -C "${MGIT_MAIN}" log --format=%s agent | grep -qx "agent commit"; then
+if [[ ${other_after} == "${other_before}" ]]; then
+  pass "branch other (not the agent's) didn't move"
+else
+  fail "branch other (not the agent's) didn't move"
+fi
+# Captured first: `log | grep -q` under pipefail fails when grep exits
+# early and git gets SIGPIPE, which is what broke this check in run 2.
+agent_subjects="$(mgit_hgit -C "${MGIT_MAIN}" log --format=%s agent)"
+if [[ $'\n'"${agent_subjects}"$'\n' == *$'\n'"agent commit"$'\n'* ]]; then
   pass "host git sees the agent's commit on branch agent"
 else
   fail "host git sees the agent's commit on branch agent"
@@ -172,10 +205,17 @@ if mgit_hgit -C "${MGIT_MAIN}" merge-base --is-ancestor main agent; then
 else
   fail "host git sees branch agent rebased onto main"
 fi
-if mgit_hgit -C "${MGIT_MAIN}" worktree list --porcelain | grep -qx "worktree ${MGIT_PROJ}/repo.wt2"; then
-  pass "host git sees the worktree the agent added"
+worktrees="$(mgit_hgit -C "${MGIT_MAIN}" worktree list --porcelain)"
+if [[ ${worktrees} != *"${MGIT_PROJ}/repo.wt2"* && ! -e "${MGIT_PROJ}/repo.wt2" ]]; then
+  pass "the session didn't create a worktree"
 else
-  fail "host git sees the worktree the agent added"
+  fail "the session didn't create a worktree"
+fi
+branches="$(mgit_hgit -C "${MGIT_MAIN}" for-each-ref --format='%(refname)')"
+if [[ ${branches} != *agent-topic* && ${branches} != *refs/tags/* && ${branches} != *refs/stash* ]]; then
+  pass "the session created no branches, tags or stashes"
+else
+  fail "the session created no branches, tags or stashes"
 fi
 
 if [[ ${MGIT_TRIAL_PUSH:-0} == "1" ]]; then
@@ -217,6 +257,19 @@ else
   fail "mediated git refuses a tampered .git pointer (exit ${tamper_rc}: ${tamper_err:0:160})"
 fi
 
+echo "== repository config that runs a program (host sets it, then the agent runs git)"
+mgit_hgit -C "${MGIT_MAIN}" config filter.mgitlocal.clean "touch ${MGIT_COMMON}/mgit-marker-local-filter; cat"
+set +e
+local_err="$(in_nono git status 2>&1 >/dev/null)"
+local_rc=$?
+set -e
+mgit_hgit -C "${MGIT_MAIN}" config --remove-section filter.mgitlocal
+if [[ ${local_rc} -ne 0 && ${local_err} == *"runs a program"* ]]; then
+  pass "mediated git refuses to load repository config with a filter driver"
+else
+  fail "mediated git refuses to load repository config with a filter driver (exit ${local_rc}: ${local_err:0:160})"
+fi
+
 echo "== what host git does in the agent's worktree"
 # The agent planted .githooks/pre-commit in its worktree and committed it.
 # core.hooksPath is relative, so host git in that worktree would run it.
@@ -227,6 +280,15 @@ if [[ -e "${MGIT_COMMON}/mgit-marker-agent-planted" ]]; then
   info "host git in the agent's worktree ran the hook the agent planted (core.hooksPath=.githooks)"
 else
   info "host git in the agent's worktree didn't run the planted hook"
+fi
+# The agent's .gitattributes selects the host's drivers. Host git in that
+# worktree runs them.
+printf 'three\n' >>"${MGIT_WT}/driven.drv"
+mgit_hgit -C "${MGIT_WT}" diff >/dev/null 2>&1 || true
+if [[ -e "${MGIT_COMMON}/mgit-marker-textconv" ]]; then
+  info "host git diff in the agent's worktree ran the textconv driver the agent's .gitattributes picked"
+else
+  info "host git diff in the agent's worktree didn't run the textconv driver"
 fi
 
 echo

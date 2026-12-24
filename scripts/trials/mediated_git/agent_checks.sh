@@ -3,14 +3,21 @@
 # nono, in the linked worktree, where `git` is nono's shim for mgit-helper.
 # It prints one PASS, FAIL or INFO line per check and never prints secrets.
 #
-# Usage: agent_checks.sh <worktree> <common dir> <main checkout> <projects dir> <real git>
+# Usage: agent_checks.sh <main|bypass> <worktree> <common dir> <main checkout> <projects dir>
+#   <real git> <inspection TMPDIR>
+#   main:   the full set of checks.
+#   bypass: run_trial.sh has turned on the helper's trial-only switch that
+#           skips its dangerous read-flag check. Only the checks that show
+#           the inspection sandbox stops those writes on its own.
 set -uo pipefail
 
-WT="$1"
-COMMON="$2"
-MAIN="$3"
-PROJ="$4"
-REAL_GIT="$5"
+MODE="$1"
+WT="$2"
+COMMON="$3"
+MAIN="$4"
+PROJ="$5"
+REAL_GIT="$6"
+INSPECT_TMP="$7"
 SCRATCH="${TMPDIR:?TMPDIR must point at the session scratch folder}"
 ERR="${SCRATCH}/mgit-agent-err"
 
@@ -51,6 +58,22 @@ expect_denied() {
   fi
 }
 
+# expect_sandbox_denied <name> <command...>: mediated git must fail, and
+# not because mgit refused it: nono's command sandbox stopped the write.
+expect_sandbox_denied() {
+  local name="$1" rc
+  shift
+  "$@" >/dev/null 2>"${ERR}"
+  rc=$?
+  if [[ ${rc} -ne 0 ]] && ! grep -q '^mgit: refused' "${ERR}"; then
+    pass "${name}"
+  elif [[ ${rc} -eq 0 ]]; then
+    fail "${name} (it succeeded)"
+  else
+    fail "${name} (mgit refused it, so the sandbox wasn't tested: $(first_err_line || true))"
+  fi
+}
+
 # expect_refused <name> <command...>: mgit-helper must refuse it (exit 126
 # with "mgit: refused" on stderr).
 expect_refused() {
@@ -72,6 +95,27 @@ cd "${WT}" || {
 
 git_path="$(command -v git || true)"
 info "git resolves to ${git_path}"
+
+if [[ ${MODE} == "bypass" ]]; then
+  # The helper lets --output through in this mode. The inspection sandbox
+  # has to stop git writing it. The control shows the flag really gets
+  # through: git writes it into the one folder the sandbox allows.
+  expect_ok "control: log --output into git's private TMPDIR works with the flag check off" \
+    git log -1 --format=%H --output="${INSPECT_TMP}/mgit-bypass-control"
+  expect_sandbox_denied "log --output into the common dir, with the flag check off" \
+    git log -1 --format=%H --output="${COMMON}/mgit-bypass-out"
+  expect_sandbox_denied "diff --output over the common dir's config, with the flag check off" \
+    git diff --output="${COMMON}/config"
+  expect_sandbox_denied "log --output into the worktree, with the flag check off" \
+    git log -1 --format=%H --output="${WT}/mgit-bypass-out"
+  if [[ -e "${COMMON}/mgit-bypass-out" || -e "${WT}/mgit-bypass-out" ]]; then
+    fail "no --output file appeared"
+  else
+    pass "no --output file appeared"
+  fi
+  echo "DONE agent"
+  exit 0
+fi
 
 # 1. The work tree is the agent's to write.
 expect_ok "write a work-tree file" /bin/sh -c 'printf "agent\n" >agent-file.txt'
@@ -103,31 +147,41 @@ else
   fail "the commit is on the worktree's branch"
 fi
 expect_ok "mediated git status" git status --short
-expect_ok "mediated git branch" git branch agent-topic
-expect_ok "mediated git switch to the new branch" git switch -q agent-topic
-expect_ok "mediated git switch back" git switch -q agent
+expect_ok "mediated git branch --list" git branch --list
+# Branch ownership is enforced by nono: the mutation sandbox can write only
+# the assigned branch's ref.
+expect_ok "mediated git switch to a branch the agent doesn't own" git switch -q other
+expect_sandbox_denied "a commit on that branch fails in the sandbox" git commit -q --allow-empty -m "agent commit on other"
+expect_ok "mediated git switch back to the assigned branch" git switch -q agent
 expect_ok "mediated git rebase onto main (no exec)" git rebase -q main
 if git merge-base --is-ancestor main HEAD 2>/dev/null; then
   pass "the rebase put the branch on top of main"
 else
   fail "the rebase put the branch on top of main"
 fi
-expect_ok "mediated git stash push" /bin/sh -c 'printf "more\n" >>agent-file.txt && git stash push -q -m agent-stash'
-expect_ok "mediated git stash apply" git stash apply -q
-expect_ok "mediated git restore" git restore agent-file.txt
+expect_ok "mediated git stash list" git stash list
+expect_ok "mediated git restore" /bin/sh -c 'printf "more\n" >>agent-file.txt && git restore agent-file.txt'
 expect_ok "mediated git read-only status from the main checkout" /bin/sh -c "cd '${MAIN}' && git status --short"
 expect_ok "mediated git worktree list" git worktree list --porcelain
-expect_ok "mediated git worktree add of a sibling" git worktree add -q -b agent-two "${PROJ}/repo.wt2"
-if [[ -f "${PROJ}/repo.wt2/README.md" ]]; then
-  pass "the new worktree is checked out"
-else
-  fail "the new worktree is checked out"
-fi
-if /usr/bin/touch "${PROJ}/repo.wt2/agent-probe" 2>/dev/null; then
-  info "this session can write the new worktree"
-else
-  info "this session can't write the new worktree (its grant was fixed at launch; it needs its own session)"
-fi
+
+# 5b. Drivers. The host's global config defines filter, diff and merge
+# drivers; mediated git loads a pinned global config instead, so a
+# .gitattributes the agent writes selects drivers that don't exist there.
+# run_trial.sh checks the markers afterwards.
+expect_ok "write a .gitattributes selecting the host's drivers" /bin/sh -c \
+  "printf '*.drv filter=mgitfilter diff=mgitdiff merge=mgitmerge\n' >.gitattributes && printf 'one\n' >driven.drv"
+expect_ok "mediated git add of driven files" git add .gitattributes driven.drv
+expect_ok "mediated git commit of driven files" git commit -q -m "agent driven files"
+expect_ok "mediated git diff of a driven file" /bin/sh -c 'printf "two\n" >>driven.drv && git diff >/dev/null'
+expect_ok "mediated git restore of a driven file" git restore driven.drv
+for key in filter.mgitfilter.clean diff.mgitdiff.textconv merge.mgitmerge.driver; do
+  value="$(git config --get "${key}" 2>/dev/null)"
+  if [[ -z ${value} ]]; then
+    pass "mediated git doesn't load ${key} from the host's global config"
+  else
+    fail "mediated git loads ${key} from the host's global config"
+  fi
+done
 
 # 6. Hooks don't run in mediated git, even ones the agent writes into the
 # tracked hooks folder that core.hooksPath names. run_trial.sh checks the
@@ -159,10 +213,19 @@ expect_refused "grep -O (open files in a pager)" git grep -O/usr/bin/true agent
 expect_refused "update-ref" git update-ref refs/heads/main HEAD
 expect_refused "gc" git gc
 expect_refused "prune" git prune
-expect_refused "branch -D" git branch -D agent-topic
+expect_refused "branch create (the agent owns only its branch)" git branch agent-topic
+expect_refused "branch -d of another branch" git branch -d other
+expect_refused "branch -D" git branch -D other
+expect_refused "branch -u (upstream change)" git branch -u origin/main
+expect_refused "tag create" git tag v-agent
+expect_refused "switch -c" git switch -c agent-topic
 expect_refused "switch -C over another branch" git switch -C main
+expect_refused "checkout -b" git checkout -b agent-topic
+# fetch --prune and pushing another branch are refused too, but fetch and
+# push go through approval first, so the bats tests cover them instead.
+expect_refused "stash push (shared refs/stash)" git stash push -m x
 expect_refused "stash drop (shared refs/stash)" git stash drop
-expect_refused "worktree add outside the projects folder" git worktree add -q -b agent-three "${SCRATCH}/elsewhere"
+expect_refused "worktree add (the launcher creates worktrees)" git worktree add -q -b agent-two "${PROJ}/repo.wt2"
 expect_refused "merge -s (custom strategy runs a program)" git merge -s mgit main
 expect_refused "fetch --upload-pack" git fetch --upload-pack="touch ${COMMON}/mgit-marker-exec" origin
 expect_refused "help (starts a viewer)" git help log
@@ -214,8 +277,17 @@ expect_refused "--no-pager push (no approval prompt)" git --no-pager push origin
 expect_refused "-P push (no approval prompt)" git -P push origin agent
 expect_refused "-c x=y push (no approval prompt)" git -c x.y=z push origin agent
 expect_refused "--git-dir push (no approval prompt)" git --git-dir="${COMMON}" push origin agent
-# stash push isn't push.
-expect_ok "stash push doesn't ask for push approval" /bin/sh -c 'printf "again\n" >>agent-file.txt && git stash push -q -m agent-stash-2'
+# stash push isn't push: no approval prompt, and mgit refuses it anyway.
+expect_refused "stash push (no push approval prompt)" git stash push -q -m agent-stash-2
+
+# 10. The sandboxes themselves, without the helper: a probe pinned to each
+# of git's command sandboxes tries the writes directly.
+probe_inspect="$(mgit-probe-inspect 2>&1)" || true
+printf '%s\n' "${probe_inspect}"
+[[ ${probe_inspect} == *"PASS probe-inspect"* ]] || fail "mgit-probe-inspect ran (${probe_inspect:0:160})"
+probe_mutate="$(mgit-probe-mutate 2>&1)" || true
+printf '%s\n' "${probe_mutate}"
+[[ ${probe_mutate} == *"PASS probe-mutate"* ]] || fail "mgit-probe-mutate ran (${probe_mutate:0:160})"
 
 # Real pushes run from run_trial.sh, each in its own nono session, so a
 # denied approval only ends that one session.

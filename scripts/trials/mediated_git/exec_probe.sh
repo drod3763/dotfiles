@@ -1,41 +1,87 @@
 #!/bin/bash -p
-# A stand-in for "something git spawned". run_trial.sh pins the
-# mgit-exec-probe command to this file with the same command sandbox as git,
-# and passes the common dir with argv_prepend. It reports, as INFO lines,
-# what a process in git's command sandbox can run and write. That's what a
-# hook, an `exec` line or an alias would get if one ever slipped past
-# mgit-helper.
+# Checks what nono's git command sandboxes let a process write, without
+# going through mgit-helper. run_trial.sh pins two commands to this file:
+# mgit-probe-inspect gets git's inspection sandbox and mgit-probe-mutate
+# gets its mutation sandbox. argv_prepend passes the mode and the paths.
 #
-# It uses bash builtins only, because the first trial showed the command
-# sandbox has no /usr/bin. The files it writes in the common dir are left
-# for run_trial.sh's cleanup, since there's no rm to call.
+# This is what a dangerous flag, hook or driver would get if one ever
+# slipped past the helper, so it shows the filesystem split holds on its own.
+# It prints PASS or FAIL per write, plus INFO lines about what it can run.
+#
+# Builtins only: the command sandbox has no /usr/bin. Appending nothing
+# (`: >>file`) needs write access but leaves an existing file unchanged.
+# Files it creates are left for run_trial.sh's cleanup, since there's no rm.
+#
+# Usage (from argv_prepend): mgit-probe <inspect|mutate> <common dir>
+#   <worktree git dir> <worktree> <assigned branch> <inspection TMPDIR>
 set -uo pipefail
 
-COMMON="${1:?the common dir comes from argv_prepend}"
+MODE="${1:?mode}"
+COMMON="${2:?common dir}"
+GITDIR="${3:?worktree git dir}"
+WT="${4:?worktree}"
+BRANCH="${5:?branch}"
+INSPECT_TMP="${6:?inspection TMPDIR}"
 
-for tool in /usr/bin/env /usr/bin/true /bin/rm /bin/sh; do
-  if [[ -x ${tool} ]]; then
-    echo "INFO probe: ${tool} is visible in git's sandbox"
+# try <allowed|denied> <description> <file>: append nothing to the file.
+try() {
+  local want="$1" what="$2" file="$3" got
+  if (: >>"${file}") 2>/dev/null; then
+    got=allowed
   else
-    echo "INFO probe: ${tool} isn't visible in git's sandbox"
+    got=denied
+  fi
+  if [[ ${got} == "${want}" ]]; then
+    echo "PASS probe-${MODE}: ${what} is ${got}"
+  else
+    echo "FAIL probe-${MODE}: ${what} is ${got}, want ${want}"
+  fi
+}
+
+case "${MODE}" in
+inspect)
+  try denied "writing the common dir's config" "${COMMON}/config"
+  try denied "creating a hook" "${COMMON}/hooks/mgit-probe"
+  try denied "writing the assigned branch's ref" "${COMMON}/refs/heads/${BRANCH}"
+  try denied "creating an object file" "${COMMON}/objects/info/mgit-probe-inspect"
+  try denied "writing this worktree's HEAD" "${GITDIR}/HEAD"
+  try denied "writing the main checkout's index" "${COMMON}/index"
+  try denied "creating a file in the worktree" "${WT}/mgit-probe-inspect"
+  try allowed "creating a file in its private TMPDIR" "${INSPECT_TMP}/mgit-probe"
+  ;;
+mutate)
+  try denied "writing the common dir's config" "${COMMON}/config"
+  try denied "creating a hook" "${COMMON}/hooks/mgit-probe"
+  try denied "creating another branch" "${COMMON}/refs/heads/mgit-probe-other"
+  try denied "writing branch main" "${COMMON}/refs/heads/main"
+  try denied "writing branch other" "${COMMON}/refs/heads/other"
+  try denied "writing packed-refs" "${COMMON}/packed-refs"
+  try denied "writing refs/stash" "${COMMON}/refs/stash"
+  try denied "writing the main checkout's HEAD" "${COMMON}/HEAD"
+  try denied "writing the main checkout's index" "${COMMON}/index"
+  try denied "creating a file in the inspection TMPDIR" "${INSPECT_TMP}/mgit-probe-mutate"
+  try allowed "writing the assigned branch's ref" "${COMMON}/refs/heads/${BRANCH}"
+  try allowed "writing the assigned branch's reflog" "${COMMON}/logs/refs/heads/${BRANCH}"
+  try allowed "creating an object file" "${COMMON}/objects/info/mgit-probe-mutate"
+  try allowed "writing this worktree's HEAD" "${GITDIR}/HEAD"
+  try allowed "creating a file in the worktree" "${WT}/mgit-probe-mutate"
+  ;;
+*)
+  echo "FAIL probe: unknown mode ${MODE}"
+  exit 1
+  ;;
+esac
+
+for tool in /usr/bin/env /bin/rm /bin/sh; do
+  if [[ -x ${tool} ]]; then
+    echo "INFO probe-${MODE}: ${tool} is visible"
+  else
+    echo "INFO probe-${MODE}: ${tool} isn't visible"
   fi
 done
-
-if /bin/sh -c "printf probe >'${COMMON}/mgit-probe-sh-by-path'" 2>/dev/null; then
-  echo "INFO probe: a process in git's sandbox can run /bin/sh by path, and it can write the common dir"
+if /bin/sh -c 'exit 0' 2>/dev/null; then
+  echo "INFO probe-${MODE}: a process here can start /bin/sh"
 else
-  echo "INFO probe: a process in git's sandbox can't run /bin/sh by path, or can't write the common dir"
-fi
-
-if sh -c 'exit 0' 2>/dev/null; then
-  echo "INFO probe: a process in git's sandbox can run sh by name (PATH starts with ${PATH%%:*})"
-else
-  echo "INFO probe: a process in git's sandbox can't run sh by name"
-fi
-
-if printf probe >"${COMMON}/mgit-probe-direct" 2>/dev/null; then
-  echo "INFO probe: git's sandbox can write the common dir directly (expected)"
-else
-  echo "INFO probe: git's sandbox can't write the common dir (unexpected: mediated commits would fail too)"
+  echo "INFO probe-${MODE}: a process here can't start /bin/sh"
 fi
 exit 0
