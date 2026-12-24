@@ -1,24 +1,89 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /*
-  Worktrunk user config. Only worktree-path is managed here: every other
-  setting in the live file (aliases, hooks, per-project tables) is kept.
+  Worktrunk user config. Only worktree-path and one pre-start hook are
+  managed here: every other setting in the live file (aliases, other hooks,
+  per-project tables) is kept.
 
   Every repo's worktrees go under ~/Projects, including repos that live
   elsewhere (like this chezmoi source), so the Claude Code Bash sandbox can
   write to them (allowWrite covers ~/Projects).
 
+  For this dotfiles repo only, a pre-start hook copies node_modules from the
+  main checkout into each new worktree with `wt step copy-ignored`, so
+  prettier-plugin-go-template works there without an install. Copying runs
+  no package code and downloads nothing, and on APFS the copies are reflinks
+  that use no extra disk. It is a user hook because project hooks in
+  .config/wt.toml wait for approval. It lives under the repo's [projects]
+  entry, and the copy list is set there too (step.copy-ignored.include, which
+  wt uses in place of a repo's .worktreeinclude), so no repo's own files can
+  make this hook copy a .env or other secret. It runs in pre-start, not
+  post-start, so the files are there before anything runs in the new
+  worktree. The repo's pre-start is a pipeline whose first step is the copy
+  alone. A live pre-start table becomes the next step, and a live pipeline
+  keeps its steps after the copy, so the user's own commands start only once
+  the copy is done and keep the stdin worktrunk gives a one-command step. A
+  live pre-start that is a single string is left alone.
+
   A live file that isn't valid TOML makes fromToml fail, so chezmoi stops
   without replacing it. When worktree-path already has the managed value, the
   file is passed through unchanged, so its comments and layout survive.
+  The same holds for the hook.
 */ -}}
 {{- $want := printf "%s/Projects/{{ repo }}.{{ branch | sanitize }}" .chezmoi.homeDir -}}
 {{- $config := dict -}}
 {{- if .chezmoi.stdin -}}
 {{-   $config = fromToml .chezmoi.stdin -}}
 {{- end -}}
-{{- if and .chezmoi.stdin (eq (get $config "worktree-path" | toString) $want) -}}
+{{- $project := "github.com/drod3763/dotfiles" -}}
+{{- $copyCmd := "wt step copy-ignored" -}}
+{{- $include := list "node_modules/" -}}
+{{- $projects := dict -}}
+{{- if kindIs "map" (get $config "projects") -}}
+{{-   $projects = get $config "projects" -}}
+{{- end -}}
+{{- $entry := dict -}}
+{{- if kindIs "map" (get $projects $project) -}}
+{{-   $entry = get $projects $project -}}
+{{- end -}}
+{{- $preStart := get $entry "pre-start" -}}
+{{- $copyStep := dict -}}
+{{- if and (kindIs "map" (get $entry "step")) (kindIs "map" (get (get $entry "step") "copy-ignored")) -}}
+{{-   $copyStep = get (get $entry "step") "copy-ignored" -}}
+{{- end -}}
+{{- $copyStep0 := dict "copy-ignored" $copyCmd -}}
+{{- $hookOK := true -}}
+{{- if kindIs "slice" $preStart -}}
+{{-   $hookOK = and (gt (len $preStart) 0) (eq (first $preStart | toJson) ($copyStep0 | toJson)) -}}
+{{- else if not (kindIs "string" $preStart) -}}
+{{-   $hookOK = false -}}
+{{- end -}}
+{{- $includeOK := eq (get $copyStep "include" | toJson) ($include | toJson) -}}
+{{- if and .chezmoi.stdin $hookOK $includeOK (eq (get $config "worktree-path" | toString) $want) -}}
 {{-   .chezmoi.stdin -}}
 {{- else -}}
 {{-   $_ := set $config "worktree-path" $want -}}
+{{-   if kindIs "slice" $preStart -}}
+{{-     if not $hookOK -}}
+{{-       $_ := set $entry "pre-start" (prepend $preStart $copyStep0) -}}
+{{-     end -}}
+{{-   else if kindIs "map" $preStart -}}
+{{-     $rest := omit $preStart "copy-ignored" -}}
+{{-     if gt (len $rest) 0 -}}
+{{-       $_ := set $entry "pre-start" (list $copyStep0 $rest) -}}
+{{-     else -}}
+{{-       $_ := set $entry "pre-start" (list $copyStep0) -}}
+{{-     end -}}
+{{-   else if not (hasKey $entry "pre-start") -}}
+{{-     $_ := set $entry "pre-start" (list $copyStep0) -}}
+{{-   end -}}
+{{-   $_ := set $copyStep "include" $include -}}
+{{-   $step := dict -}}
+{{-   if kindIs "map" (get $entry "step") -}}
+{{-     $step = get $entry "step" -}}
+{{-   end -}}
+{{-   $_ := set $step "copy-ignored" $copyStep -}}
+{{-   $_ := set $entry "step" $step -}}
+{{-   $_ := set $projects $project $entry -}}
+{{-   $_ := set $config "projects" $projects -}}
 {{-   toToml $config -}}
 {{- end -}}
