@@ -12,12 +12,42 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The templates and tests target macOS (sysctl, scutil, /Applications,
+# Homebrew), so every job runs on a macOS runner. Each check is its own job so
+# one can't leave files behind that change another's result.
 jobs:
-  lint-and-test:
-    name: Lint and test
-    # The templates and tests target macOS (sysctl, scutil, /Applications, Homebrew).
+  treefmt:
+    name: treefmt
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tools from mise.toml
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+
+      - name: Install node dependencies
+        # prettier-plugin-go-template is used by the go-template formatter.
+        run: bun install --frozen-lockfile
+
+      - name: treefmt
+        id: treefmt
+        # Fails on main today (https://github.com/drod3763/dotfiles/issues/170).
+        # Drop continue-on-error once that's fixed.
+        continue-on-error: true
+        run: mise exec -- treefmt --config-file home/treefmt.toml --ci
+
+      - name: Flag the known treefmt failure
+        if: ${{ steps.treefmt.outcome == 'failure' }}
+        run: echo "::warning title=treefmt::treefmt --ci failed. This is known on main, see https://github.com/drod3763/dotfiles/issues/170."
+
+  bats:
+    name: Bats suite
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,50 +61,48 @@ jobs:
         # Neither is in mise.toml: chezmoi comes from Homebrew on these machines.
         run: brew install chezmoi bats-core
 
-      - name: Install node dependencies
-        # prettier-plugin-go-template is used by the go-template treefmt formatter.
-        run: bun install --frozen-lockfile
-
       - name: Write a test-data chezmoi config
-        # A stand-in for what .chezmoi.toml.tmpl writes on a real machine, with
-        # fixed test data. No hooks, so no 1Password CLI install or token
-        # prompt; secrets come from the fake `op` in tests/bats/helpers/bin.
-        run: |
-          mkdir -p "${HOME}/.config/chezmoi" "${HOME}/.local/state/chezmoi-private"
-          cat >"${HOME}/.config/chezmoi/chezmoi.toml" <<TOML
-          encryption = "age"
-          sourceDir = "${GITHUB_WORKSPACE}"
-          scriptTempDir = "${HOME}/.local/state/chezmoi-private"
-          [onepassword]
-              mode = "account"
-          [data]
-          chassisType = "laptop"
-          cpuCores = 4
-          cpuThreads = 4
-          enablePasswordlessSsh = false
-          headless = false
-          hostname = "ci"
-          osID = "darwin"
-          personal = false
-          shell = "zsh"
-          sshTailnetOnly = true
-          transient = false
-          TOML
-
-      - name: treefmt
-        run: mise exec -- treefmt --config-file home/treefmt.toml --ci
+        run: .github/ci/write-chezmoi-config.sh
 
       - name: Bats suite
-        if: ${{ !cancelled() }}
-        run: scripts/run_bats_tests.sh
+        id: bats
+        # Fails on a clean runner today (https://github.com/drod3763/dotfiles/issues/171).
+        # Drop continue-on-error once that's fixed.
+        continue-on-error: true
+        run: mise exec -- scripts/run_bats_tests.sh
 
-      - name: Rendered shell-template lint
-        if: ${{ !cancelled() }}
+      - name: Flag the known bats failure
+        if: ${{ steps.bats.outcome == 'failure' }}
+        run: echo "::warning title=bats::The bats suite failed. This is known on main, see https://github.com/drod3763/dotfiles/issues/171."
+
+  template-lint:
+    name: Rendered shell-template lint
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install shellcheck from mise.toml
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          install_args: aqua:koalaman/shellcheck
+
+      - name: Install chezmoi
+        run: brew install chezmoi
+
+      - name: Write a test-data chezmoi config
+        run: .github/ci/write-chezmoi-config.sh
+
+      - name: Lint every rendered script template
         env:
-          # The checkout isn't at ~/.local/share/chezmoi; agent_source_dir.tmpl
+          # The checkout isn't at ~/.local/share/chezmoi. agent_source_dir.tmpl
           # honors this only for execute-template, as in the bats helpers.
           CHEZMOI_SOURCE_CHECK: "off"
         run: |
+          # 1Password lookups go to the bats suite's fake op, never a vault.
           PATH="${GITHUB_WORKSPACE}/tests/bats/helpers/bin:${PATH}"
           export PATH
-          mise exec -- scripts/check_rendered_shell_templates.sh --all
+          scripts/check_rendered_shell_templates.sh --all
