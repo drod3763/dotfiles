@@ -8,6 +8,8 @@
 #              of the source's (cp -c), then a local fetch for the refs
 #   alternate  clones that borrow the source's objects read-only
 #              (git clone --shared, objects/info/alternates)
+#   jj         Jujutsu workspaces of a colocated repo (jj git init
+#              --colocate once, then jj workspace add per session)
 #
 # For each layout it creates N sessions at once, makes one commit in each,
 # runs maintenance on the source, checks that every session still works,
@@ -15,7 +17,9 @@
 # time for each step, logical size (du) and physical disk use (the volume's
 # free-space change, which is what APFS clones save). Repositories are
 # synthetic and live in a fresh folder under $TMPDIR; it never touches a
-# real repository or your git config.
+# real repository or your git config. jj gets a scratch JJ_CONFIG and a
+# scratch HOME, so it never reads or writes your jj config either (jj keeps
+# repo config under ~/.config/jj/repos, outside the repo).
 #
 # Usage:
 #   scripts/trials/mediated_git/bench_layouts.sh [small|large] [sessions]
@@ -24,7 +28,11 @@
 #   small: MGIT_BENCH_FILES=300   MGIT_BENCH_FILE_KB=4  MGIT_BENCH_COMMITS=20
 #   large: MGIT_BENCH_FILES=20000 MGIT_BENCH_FILE_KB=16 MGIT_BENCH_COMMITS=40
 # Other settings:
-#   MGIT_BENCH_LAYOUTS="worktree clone apfs alternate"
+#   MGIT_BENCH_LAYOUTS="worktree clone apfs alternate jj"
+#   MGIT_BENCH_JJ=/path/to/jj   (default: jj on PATH; the jj layout needs it)
+#   MGIT_BENCH_JJ_KEEP_UNREACHABLE=1   set git.abandon-unreachable-commits =
+#                       false, so jj doesn't rewrite sessions when the host
+#                       deletes the branch they started from
 #   MGIT_BENCH_KEEP=1   keep the folder afterwards
 #
 # The free-space numbers come from df, so anything else writing to the same
@@ -52,7 +60,7 @@ esac
   echo "sessions must be a positive number" >&2
   exit 2
 }
-LAYOUTS="${MGIT_BENCH_LAYOUTS:-worktree clone apfs alternate}"
+LAYOUTS="${MGIT_BENCH_LAYOUTS:-worktree clone apfs alternate jj}"
 
 for tool in git perl df du; do
   command -v "${tool}" >/dev/null 2>&1 || {
@@ -61,6 +69,11 @@ for tool in git perl df du; do
   }
 done
 GIT="$(command -v git)"
+JJ="${MGIT_BENCH_JJ:-$(command -v jj || true)}"
+if [[ " ${LAYOUTS} " == *" jj "* && ! -x ${JJ} ]]; then
+  echo "The jj layout needs jj (set MGIT_BENCH_JJ to its path). Skipping it." >&2
+  LAYOUTS="${LAYOUTS//jj/}"
+fi
 
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/mgit-bench.XXXXXX")"
 ROOT="$(cd -P -- "${ROOT}" && pwd -P)"
@@ -75,11 +88,22 @@ trap cleanup EXIT
 mkdir -p "${ROOT}/home" "${ROOT}/tmp"
 printf '[user]\n\tname = bench\n\temail = bench@example.invalid\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n' \
   >"${ROOT}/home/.gitconfig"
+printf '[user]\nname = "bench"\nemail = "bench@example.invalid"\n[ui]\npaginate = "never"\n' \
+  >"${ROOT}/jj.toml"
+if [[ ${MGIT_BENCH_JJ_KEEP_UNREACHABLE:-0} == "1" ]]; then
+  printf '[git]\nabandon-unreachable-commits = false\n' >>"${ROOT}/jj.toml"
+fi
 
 # git with an empty environment and the benchmark's own HOME.
 bgit() {
   /usr/bin/env -i PATH=/usr/bin:/bin HOME="${ROOT}/home" TMPDIR="${ROOT}/tmp" \
     GIT_CONFIG_NOSYSTEM=1 "${GIT}" "$@"
+}
+
+# jj with the same empty environment and a scratch config file.
+bjj() {
+  /usr/bin/env -i PATH=/usr/bin:/bin HOME="${ROOT}/home" TMPDIR="${ROOT}/tmp" \
+    GIT_CONFIG_NOSYSTEM=1 JJ_CONFIG="${ROOT}/jj.toml" "${JJ}" --quiet "$@"
 }
 
 now_ms() {
@@ -162,35 +186,62 @@ create_session() {
     bgit clone -q --template= --shared --branch base "${src}" "${dst}"
     bgit -C "${dst}" switch -q -c "session-${i}"
     ;;
+  jj)
+    # In a colocated repo, jj 0.48 also makes this a git linked worktree.
+    bjj -R "${src}" workspace add --name "s${i}" -r base "${dst}"
+    ;;
   *) return 1 ;;
   esac
 }
 
 # A little work in a session: change a few files and commit.
 work_session() {
-  local dst="$1" i="$2" f n=0
+  local layout="$1" dst="$2" i="$3" f n=0
   for f in "${dst}"/d00*/f*.txt; do
     printf 'session %s\n' "${i}" >>"${f}"
     n=$((n + 1))
     [[ ${n} -lt 5 ]] || break
   done
-  bgit -C "${dst}" commit -q -a -m "session ${i} work"
+  case "${layout}" in
+  jj) bjj -R "${dst}" commit -m "session ${i} work" ;;
+  *) bgit -C "${dst}" commit -q -a -m "session ${i} work" ;;
+  esac
 }
 
 # Handing a session's branch to the host: worktrees share refs already;
-# clones are fetched into refs/agent/<i> in the source.
+# clones are fetched into refs/agent/<i> in the source; jj sessions create a
+# bookmark, which the colocated repo exports as a git branch.
 handoff_session() {
   local layout="$1" src="$2" dst="$3" i="$4"
   case "${layout}" in
   worktree) bgit -C "${src}" rev-parse -q --verify "refs/heads/session-${i}" >/dev/null ;;
+  jj)
+    bjj -R "${dst}" bookmark create "session-${i}" -r @- &&
+      bgit -C "${src}" rev-parse -q --verify "refs/heads/session-${i}" >/dev/null
+    ;;
   *) bgit -C "${src}" fetch -q --no-tags "${dst}" "session-${i}:refs/agent/session-${i}" ;;
   esac
 }
 
+# A session is intact when its history is complete and its latest commit
+# still has the base commit's change. jj also has to run without a stale
+# working copy.
+session_intact() {
+  local layout="$1" dst="$2"
+  bgit -C "${dst}" fsck --connectivity-only --no-dangling >/dev/null 2>&1 || return 1
+  case "${layout}" in
+  jj) bjj -R "${dst}" file show -r @- 'root:"base-only.txt"' >/dev/null 2>&1 ;;
+  *) bgit -C "${dst}" cat-file -e HEAD:base-only.txt 2>/dev/null ;;
+  esac
+}
+
 cleanup_session() {
-  local layout="$1" src="$2" dst="$3"
+  local layout="$1" src="$2" dst="$3" i="$4"
   case "${layout}" in
   worktree) bgit -C "${src}" worktree remove --force "${dst}" ;;
+  jj)
+    bjj -R "${src}" workspace forget "s${i}" && rm -rf "${dst}"
+    ;;
   *) rm -rf "${dst}" ;;
   esac
 }
@@ -209,7 +260,7 @@ parallel() {
   return "${rc}"
 }
 
-work_one() { work_session "$3" "$4"; }
+work_one() { work_session "$1" "$3" "$4"; }
 
 echo "== ${SIZE}: ${MGIT_BENCH_FILES} files x ${MGIT_BENCH_FILE_KB} KB, ${MGIT_BENCH_COMMITS} commits, ${SESSIONS} sessions"
 git_version="$(bgit --version)"
@@ -220,6 +271,11 @@ for layout in ${LAYOUTS}; do
   src="${ROOT}/${layout}/source"
   mkdir -p "${ROOT}/${layout}"
   make_source "${src}"
+  if [[ ${layout} == "jj" ]]; then
+    # One-time setup, not counted: jj imports the git refs and pins every
+    # commit it sees with refs/jj/keep/*.
+    (cd "${src}" && bjj git init --colocate)
+  fi
 
   free_before="$(free_kb)"
   t0="$(now_ms)"
@@ -243,8 +299,7 @@ for layout in ${LAYOUTS}; do
   t3="$(now_ms)"
   usable=0
   for ((i = 1; i <= SESSIONS; i++)); do
-    if bgit -C "${ROOT}/${layout}/s${i}" fsck --connectivity-only --no-dangling >/dev/null 2>&1 &&
-      bgit -C "${ROOT}/${layout}/s${i}" log --format=%H >/dev/null 2>&1; then
+    if session_intact "${layout}" "${ROOT}/${layout}/s${i}"; then
       usable=$((usable + 1))
     fi
   done
@@ -259,6 +314,7 @@ for layout in ${LAYOUTS}; do
   done
   t5="$(now_ms)"
   parallel cleanup_session "${layout}" "${src}" || echo "${layout}: cleanup failed" >&2
+  [[ ${layout} != "jj" ]] || bgit -C "${src}" worktree prune
   t6="$(now_ms)"
 
   printf '%-10s %9d %9d %9d %9d %9d %11d %11d %8s %8s\n' "${layout}" \
@@ -277,7 +333,12 @@ handoff_ms   making every session's branch visible to the host, one by one
 clean_ms     removing every session at once
 du_kb        logical size of all sessions (du; counts APFS clones in full)
 physical_kb  drop in the volume's free space while creating them
-intact       sessions whose history is still complete (fsck) after the
-             source's gc; an alternate clone loses objects the source pruned
+intact       sessions whose history is complete (fsck) and whose latest
+             commit still has the base commit's change after the source's
+             branch delete and gc. An alternate clone loses objects the
+             source pruned. jj keeps every object (refs/jj/keep/*), but its
+             next import abandons the deleted branch's commit and rebases
+             the sessions off it, and the other workspaces go stale
+             (MGIT_BENCH_JJ_KEEP_UNREACHABLE=1 turns that off)
 handed       sessions whose branch reached the host afterwards
 EOF

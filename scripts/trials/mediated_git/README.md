@@ -16,7 +16,7 @@ scripts/trials/mediated_git/run_trial.sh
 
 It builds a throwaway repository and worktree under `$TMPDIR`, runs the checks inside nono with `--block-net`, prints `PASS`, `FAIL` or `INFO` per check, and deletes everything afterwards. It runs two sessions: the normal one, and a bypass one where the helper skips its read-flag checks so the inspect sandbox alone has to stop `--output` writes. `MGIT_TRIAL_PUSH=1` adds a push through nono's terminal approval, and `MGIT_TRIAL_KEEP=1` keeps the folder.
 
-To compare workspace layouts (linked worktrees, independent clones, APFS copy-on-write clones, clones with an alternate):
+To compare workspace layouts (linked worktrees, independent clones, APFS copy-on-write clones, clones with an alternate, and Jujutsu workspaces of a colocated repo, which needs `jj`):
 
 ```bash
 scripts/trials/mediated_git/bench_layouts.sh small 4
