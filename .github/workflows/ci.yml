@@ -25,6 +25,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history, so the changed-files step can diff against the base.
+          fetch-depth: 0
 
       - name: Install tools from mise.toml
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
@@ -33,16 +35,35 @@ jobs:
         # prettier-plugin-go-template is used by the go-template formatter.
         run: bun install --frozen-lockfile
 
-      - name: treefmt
+      - name: treefmt on the changed files
+        # Blocking: every file this change adds or edits must be formatted.
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
+            BASE_SHA="$(git rev-parse HEAD^)"
+          fi
+          files=()
+          while IFS= read -r -d '' file; do
+            files+=("${file}")
+          done < <(git diff --name-only -z --diff-filter=ACMR "${BASE_SHA}" HEAD)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "No added or changed files to check."
+            exit 0
+          fi
+          mise exec -- treefmt --config-file home/treefmt.toml --ci "${files[@]}"
+
+      - name: treefmt on the whole tree
         id: treefmt
-        # Fails on main today (https://github.com/drod3763/dotfiles/issues/170).
-        # Drop continue-on-error once that's fixed.
+        # Fails on main today (https://github.com/drod3763/dotfiles/issues/170),
+        # so it only warns. Drop continue-on-error once that's fixed.
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: mise exec -- treefmt --config-file home/treefmt.toml --ci
 
       - name: Flag the known treefmt failure
         if: ${{ steps.treefmt.outcome == 'failure' }}
-        run: echo "::warning title=treefmt::treefmt --ci failed. This is known on main, see https://github.com/drod3763/dotfiles/issues/170."
+        run: echo "::warning title=treefmt::treefmt --ci failed on the whole tree. This is known on main, see https://github.com/drod3763/dotfiles/issues/170."
 
   bats:
     name: Bats suite
@@ -65,15 +86,16 @@ jobs:
         run: .github/ci/write-chezmoi-config.sh
 
       - name: Bats suite
-        id: bats
-        # Fails on a clean runner today (https://github.com/drod3763/dotfiles/issues/171).
-        # Drop continue-on-error once that's fixed.
-        continue-on-error: true
-        run: mise exec -- scripts/run_bats_tests.sh
-
-      - name: Flag the known bats failure
-        if: ${{ steps.bats.outcome == 'failure' }}
-        run: echo "::warning title=bats::The bats suite failed. This is known on main, see https://github.com/drod3763/dotfiles/issues/171."
+        # Some tests fail on a clean runner today
+        # (https://github.com/drod3763/dotfiles/issues/171). They're listed in
+        # .github/ci/known-bats-failures.txt; any other failure fails the job.
+        run: |
+          tap="${RUNNER_TEMP}/bats.tap"
+          set +e
+          mise exec -- scripts/run_bats_tests.sh 2>&1 | tee "${tap}"
+          bats_status="${PIPESTATUS[0]}"
+          set -e
+          scripts/ci/check_bats_baseline.sh "${tap}" .github/ci/known-bats-failures.txt "${bats_status}"
 
   template-lint:
     name: Rendered shell-template lint (personal=${{ matrix.personal }})
