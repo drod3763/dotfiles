@@ -1,0 +1,206 @@
+#!/bin/bash
+# Mediated git trial (drod3763/dotfiles#127). Run it from a normal terminal,
+# outside any sandbox:
+#
+#   scripts/trials/mediated_git/run_trial.sh
+#
+# It builds a throwaway repository and linked worktree under $TMPDIR, writes
+# a nono profile that grants the session only the worktree and pins `git` to
+# mgit-helper.sh, runs agent_checks.sh inside nono, and then checks the
+# results from the host. Every check prints PASS, FAIL or INFO. It never
+# touches your repositories or ~/.config, prints no secrets, and runs nono
+# with --block-net.
+#
+# Options (environment):
+#   MGIT_TRIAL_PUSH=1     also push to a local bare remote through nono's
+#                         terminal approval (you answer two prompts)
+#   MGIT_TRIAL_KEEP=1     keep the trial folder afterwards
+#   MGIT_TRIAL_VERBOSE=1  show nono's own output (drops -s)
+#   MGIT_TRIAL_NET=1      leave the network on (drops --block-net)
+#   NONO=/path/to/nono    use another nono binary
+#
+# Checks call functions in `if` and `||` on purpose: a failed check is a
+# FAIL line, not the end of the run.
+# shellcheck disable=SC2310
+set -euo pipefail
+
+HERE="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source "${HERE}/lib.sh"
+
+NONO="${NONO:-/opt/homebrew/bin/nono}"
+FAILS=0
+
+pass() { printf 'PASS host: %s\n' "$*"; }
+fail() {
+  printf 'FAIL host: %s\n' "$*"
+  FAILS=$((FAILS + 1))
+}
+info() { printf 'INFO host: %s\n' "$*"; }
+
+for tool in "${NONO}" jq; do
+  if ! command -v "${tool}" >/dev/null 2>&1; then
+    echo "run_trial.sh needs ${tool}." >&2
+    exit 2
+  fi
+done
+if ! mgit_trial_find_git >/dev/null; then
+  echo "run_trial.sh needs git." >&2
+  exit 2
+fi
+
+# nono refuses to launch mediated commands with the empty XDG_RUNTIME_DIR
+# macOS shells export.
+unset XDG_RUNTIME_DIR
+
+root="$(mktemp -d "${TMPDIR:-/tmp}/mgit-trial.XXXXXX")"
+mgit_trial_paths "${root}"
+# shellcheck disable=SC2329 # called by the EXIT trap
+cleanup() {
+  if [[ ${MGIT_TRIAL_KEEP:-0} == "1" ]]; then
+    echo "Kept ${MGIT_ROOT}"
+  else
+    rm -rf "${MGIT_ROOT}"
+  fi
+}
+trap cleanup EXIT
+
+echo "== setup in ${MGIT_ROOT} (git: ${MGIT_REAL_GIT})"
+mgit_trial_setup
+mgit_trial_write_profile "${MGIT_CTL}/profile.json"
+chmod go-w "${MGIT_CTL}/profile.json"
+
+if [[ ${MGIT_CONTROL_TRACKED} == "1" ]]; then
+  pass "control: host git runs the tracked .githooks pre-commit hook"
+else
+  fail "control: host git runs the tracked .githooks pre-commit hook"
+fi
+if [[ ${MGIT_CONTROL_CONFIG} == "1" ]]; then
+  pass "control: host git runs the config-based post-commit hook"
+else
+  info "control: this git doesn't run config-based hooks, so that check proves nothing"
+fi
+
+if "${NONO}" profile validate "${MGIT_CTL}/profile.json" >/dev/null 2>&1; then
+  pass "nono profile validate accepts the trial profile"
+else
+  fail "nono profile validate accepts the trial profile"
+  "${NONO}" profile validate "${MGIT_CTL}/profile.json" || true
+fi
+
+config_before="$(shasum -a 256 "${MGIT_COMMON}/config" | cut -d' ' -f1)"
+hooks_before="$(ls -A "${MGIT_COMMON}/hooks")"
+main_before="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse main)"
+
+nono_flags=(run -p "${MGIT_CTL}/profile.json"
+  --allow "${MGIT_WT}" --allow "${MGIT_AGENT_TMP}"
+  --read "${MGIT_PROJ}" --read "${MGIT_CTL}" --read "${MGIT_REMOTE}")
+[[ ${MGIT_TRIAL_VERBOSE:-0} == "1" ]] || nono_flags+=(-s)
+[[ ${MGIT_TRIAL_NET:-0} == "1" ]] || nono_flags+=(--block-net)
+
+# Runs a command inside the trial session, in the worktree.
+in_nono() {
+  (cd "${MGIT_WT}" && TMPDIR="${MGIT_AGENT_TMP}" MGIT_TRIAL_PUSH="${MGIT_TRIAL_PUSH:-0}" \
+    "${NONO}" "${nono_flags[@]}" -- "$@")
+}
+
+echo "== agent side (inside nono)"
+agent_log="${MGIT_ROOT}/agent.log"
+set +e
+in_nono /bin/bash "${MGIT_CTL}/agent_checks.sh" \
+  "${MGIT_WT}" "${MGIT_COMMON}" "${MGIT_MAIN}" "${MGIT_PROJ}" "${MGIT_REAL_GIT}" 2>&1 | tee "${agent_log}"
+agent_rc=${PIPESTATUS[0]}
+set -e
+if [[ ${agent_rc} -ne 0 ]]; then
+  fail "the agent session exited ${agent_rc}"
+fi
+agent_fails="$(grep -c '^FAIL' "${agent_log}" || true)"
+agent_passes="$(grep -c '^PASS' "${agent_log}" || true)"
+if [[ ${agent_passes} -eq 0 ]]; then
+  fail "the agent side printed no PASS lines (did nono start?)"
+fi
+FAILS=$((FAILS + agent_fails))
+
+echo "== exec probe (inside nono, git's command sandbox)"
+set +e
+in_nono mgit-exec-probe 2>&1
+set -e
+
+echo "== host checks"
+for marker in tracked-pre-commit config-hook agent-planted alias exec bash-env; do
+  if [[ -e "${MGIT_COMMON}/mgit-marker-${marker}" ]]; then
+    fail "no ${marker} marker (something ran inside mediated git)"
+  else
+    pass "no ${marker} marker"
+  fi
+done
+
+config_after="$(shasum -a 256 "${MGIT_COMMON}/config" | cut -d' ' -f1)"
+hooks_after="$(ls -A "${MGIT_COMMON}/hooks")"
+main_after="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse main)"
+if [[ ${config_after} == "${config_before}" ]]; then
+  pass "the common dir's config is unchanged"
+else
+  fail "the common dir's config is unchanged"
+  mgit_hgit -C "${MGIT_MAIN}" config --local --list || true
+fi
+if [[ ${hooks_after} == "${hooks_before}" ]]; then
+  pass "the common dir's hooks folder is unchanged"
+else
+  fail "the common dir's hooks folder is unchanged"
+fi
+if [[ ${main_after} == "${main_before}" ]]; then
+  pass "main didn't move"
+else
+  fail "main didn't move"
+fi
+if mgit_hgit -C "${MGIT_MAIN}" log --format=%s agent | grep -qx "agent commit"; then
+  pass "host git sees the agent's commit on branch agent"
+else
+  fail "host git sees the agent's commit on branch agent"
+fi
+if mgit_hgit -C "${MGIT_MAIN}" merge-base --is-ancestor main agent; then
+  pass "host git sees branch agent rebased onto main"
+else
+  fail "host git sees branch agent rebased onto main"
+fi
+if mgit_hgit -C "${MGIT_MAIN}" worktree list --porcelain | grep -qx "worktree ${MGIT_PROJ}/repo.wt2"; then
+  pass "host git sees the worktree the agent added"
+else
+  fail "host git sees the worktree the agent added"
+fi
+
+echo "== tampered .git pointer (host edits it, then the agent runs git)"
+mkdir -p "${MGIT_AGENT_TMP}/fake-gitdir"
+cp "${MGIT_WT}/.git" "${MGIT_ROOT}/pointer.bak"
+printf 'gitdir: %s/fake-gitdir\n' "${MGIT_AGENT_TMP}" >"${MGIT_WT}/.git"
+set +e
+tamper_err="$(in_nono git status 2>&1 >/dev/null)"
+tamper_rc=$?
+set -e
+cp "${MGIT_ROOT}/pointer.bak" "${MGIT_WT}/.git"
+if [[ ${tamper_rc} -ne 0 && ${tamper_err} == *"mgit: refused"* ]]; then
+  pass "mediated git refuses a tampered .git pointer"
+else
+  fail "mediated git refuses a tampered .git pointer (exit ${tamper_rc}: ${tamper_err:0:160})"
+fi
+
+echo "== what host git does in the agent's worktree"
+# The agent planted .githooks/pre-commit in its worktree and committed it.
+# core.hooksPath is relative, so host git in that worktree would run it.
+# This runs host git there on purpose, inside the throwaway repo, to show
+# the risk mediated git doesn't cover.
+mgit_hgit -C "${MGIT_WT}" commit -q --allow-empty -m "host commit in the agent's worktree" || true
+if [[ -e "${MGIT_COMMON}/mgit-marker-agent-planted" ]]; then
+  info "host git in the agent's worktree ran the hook the agent planted (core.hooksPath=.githooks)"
+else
+  info "host git in the agent's worktree didn't run the planted hook"
+fi
+
+echo
+if [[ ${FAILS} -eq 0 ]]; then
+  echo "All checks passed."
+else
+  echo "${FAILS} check(s) failed."
+fi
+exit $((FAILS > 0 ? 1 : 0))

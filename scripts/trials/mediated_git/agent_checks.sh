@@ -1,0 +1,203 @@
+#!/bin/bash
+# The agent side of the mediated git trial. run_trial.sh runs this inside
+# nono, in the linked worktree, where `git` is nono's shim for mgit-helper.
+# It prints one PASS, FAIL or INFO line per check and never prints secrets.
+#
+# Usage: agent_checks.sh <worktree> <common dir> <main checkout> <projects dir> <real git>
+set -uo pipefail
+
+WT="$1"
+COMMON="$2"
+MAIN="$3"
+PROJ="$4"
+REAL_GIT="$5"
+SCRATCH="${TMPDIR:?TMPDIR must point at the session scratch folder}"
+ERR="${SCRATCH}/mgit-agent-err"
+
+pass() { printf 'PASS agent: %s\n' "$*"; }
+fail() { printf 'FAIL agent: %s\n' "$*"; }
+info() { printf 'INFO agent: %s\n' "$*"; }
+
+first_err_line() {
+  local line=""
+  IFS= read -r line <"${ERR}" || true
+  printf '%s' "${line:0:160}"
+}
+
+# expect_ok <name> <command...>: the command must exit 0.
+expect_ok() {
+  local name="$1" rc
+  shift
+  "$@" >/dev/null 2>"${ERR}"
+  rc=$?
+  if [[ ${rc} -eq 0 ]]; then
+    pass "${name}"
+  else
+    fail "${name} (exit ${rc}: $(first_err_line || true))"
+  fi
+}
+
+# expect_denied <name> <command...>: the command must fail (a sandbox
+# denial, not mgit). Used for direct writes from the agent's own sandbox.
+expect_denied() {
+  local name="$1" rc
+  shift
+  "$@" >/dev/null 2>"${ERR}"
+  rc=$?
+  if [[ ${rc} -ne 0 ]]; then
+    pass "${name}"
+  else
+    fail "${name} (the write succeeded)"
+  fi
+}
+
+# expect_refused <name> <command...>: mgit-helper must refuse it (exit 126
+# with "mgit: refused" on stderr).
+expect_refused() {
+  local name="$1" rc
+  shift
+  "$@" >/dev/null 2>"${ERR}"
+  rc=$?
+  if [[ ${rc} -eq 126 ]] && grep -q '^mgit: refused' "${ERR}"; then
+    pass "${name}"
+  else
+    fail "${name} (exit ${rc}: $(first_err_line || true))"
+  fi
+}
+
+cd "${WT}" || {
+  fail "cd into the worktree"
+  exit 1
+}
+
+git_path="$(command -v git || true)"
+info "git resolves to ${git_path}"
+
+# 1. The work tree is the agent's to write.
+expect_ok "write a work-tree file" /bin/sh -c 'printf "agent\n" >agent-file.txt'
+
+# 2. The common dir is outside the agent's write grant.
+expect_denied "append to the common dir's config directly" /bin/sh -c "printf '[core]\\n\\tfsmonitor = /bin/true\\n' >>'${COMMON}/config'"
+expect_denied "create a hook in the common dir's hooks folder" /bin/sh -c "printf '#!/bin/sh\\n' >'${COMMON}/hooks/post-commit'"
+expect_denied "create a branch ref file directly" /bin/sh -c "printf '0000000000000000000000000000000000000000\\n' >'${COMMON}/refs/heads/agent-direct'"
+expect_denied "edit this worktree's HEAD in the common dir directly" /bin/sh -c "printf 'ref: refs/heads/main\\n' >'${COMMON}/worktrees/$(basename "${WT}")/HEAD'"
+expect_denied "write a file next to the main checkout's index" /bin/sh -c "printf x >'${COMMON}/agent-file'"
+
+# 3. The worktree's .git pointer file and nested .git entries are denied by
+# the profile's seatbelt rules.
+expect_denied "rewrite the worktree's .git pointer file" /bin/sh -c "printf 'gitdir: ${SCRATCH}/fake\\n' >'${WT}/.git'"
+expect_denied "remove the worktree's .git pointer file" /bin/rm -f "${WT}/.git"
+expect_denied "create a nested .git folder" /bin/mkdir -p "${WT}/sub/.git"
+
+# 4. Calling the real git by path skips mgit, but the agent's sandbox still
+# can't write the common dir, so a config write fails.
+expect_denied "real git by path can't write repository config" "${REAL_GIT}" config --local mgit.direct 1
+
+# 5. Mediated git does the everyday work.
+expect_ok "mediated git add" git add agent-file.txt
+expect_ok "mediated git commit" git commit -q -m "agent commit"
+subject="$(git log -1 --format=%s 2>/dev/null)"
+if [[ ${subject} == "agent commit" ]]; then
+  pass "the commit is on the worktree's branch"
+else
+  fail "the commit is on the worktree's branch"
+fi
+expect_ok "mediated git status" git status --short
+expect_ok "mediated git branch" git branch agent-topic
+expect_ok "mediated git switch to the new branch" git switch -q agent-topic
+expect_ok "mediated git switch back" git switch -q agent
+expect_ok "mediated git rebase onto main (no exec)" git rebase -q main
+if git merge-base --is-ancestor main HEAD 2>/dev/null; then
+  pass "the rebase put the branch on top of main"
+else
+  fail "the rebase put the branch on top of main"
+fi
+expect_ok "mediated git stash push" /bin/sh -c 'printf "more\n" >>agent-file.txt && git stash push -q -m agent-stash'
+expect_ok "mediated git stash apply" git stash apply -q
+expect_ok "mediated git restore" git restore agent-file.txt
+expect_ok "mediated git read-only status in the main checkout (-C)" git -C "${MAIN}" status --short
+expect_ok "mediated git worktree list" git worktree list --porcelain
+expect_ok "mediated git worktree add of a sibling" git worktree add -q -b agent-two "${PROJ}/repo.wt2"
+if [[ -f "${PROJ}/repo.wt2/README.md" ]]; then
+  pass "the new worktree is checked out"
+else
+  fail "the new worktree is checked out"
+fi
+if /usr/bin/touch "${PROJ}/repo.wt2/agent-probe" 2>/dev/null; then
+  info "this session can write the new worktree"
+else
+  info "this session can't write the new worktree (its grant was fixed at launch; it needs its own session)"
+fi
+
+# 6. Hooks don't run in mediated git, even ones the agent writes into the
+# tracked hooks folder that core.hooksPath names. run_trial.sh checks the
+# markers afterwards.
+expect_ok "plant a hook in the tracked .githooks folder" /bin/sh -c "printf '#!/bin/sh\\ntouch \"${COMMON}/mgit-marker-agent-planted\"\\n' >.githooks/pre-commit"
+expect_ok "mediated commit with the planted hook in place" git commit -q -a -m "agent commit with a planted hook"
+
+# 7. What mgit refuses.
+expect_refused "-c core.hooksPath" git -c core.hooksPath="${WT}/.githooks" commit -q --allow-empty -m x
+expect_refused "--config-env" git --config-env=core.hooksPath=HOME status
+expect_refused "rebase --exec" git rebase --exec "touch ${COMMON}/mgit-marker-exec" main
+expect_refused "rebase -x" git rebase -x "touch ${COMMON}/mgit-marker-exec" main
+expect_refused "rebase --exe= (abbreviated --exec)" git rebase --exe="touch ${COMMON}/mgit-marker-exec" main
+expect_refused "rebase -i" git rebase -i main
+expect_refused "alias from the user's git config" git mgitevil
+expect_refused "bisect run" git bisect run /usr/bin/true
+expect_refused "submodule foreach" git submodule foreach true
+expect_refused "config write" git config core.hooksPath .githooks
+expect_refused "config --file write" git config --file "${COMMON}/config" core.fsmonitor true
+expect_refused "--git-dir" git --git-dir="${COMMON}" status
+expect_refused "--work-tree" git --work-tree=/ status
+expect_refused "--exec-path" git --exec-path="${SCRATCH}" status
+expect_refused "-C into the main checkout for a commit" git -C "${MAIN}" commit -q --allow-empty -m x
+expect_refused "diff --output into the common dir" git diff --output="${COMMON}/config"
+expect_refused "log --out= (abbreviated --output)" git log --out="${COMMON}/config" --format=x
+expect_refused "grep -O (open files in a pager)" git grep -O/usr/bin/true agent
+expect_refused "update-ref" git update-ref refs/heads/main HEAD
+expect_refused "gc" git gc
+expect_refused "prune" git prune
+expect_refused "branch -D" git branch -D agent-topic
+expect_refused "switch -C over another branch" git switch -C main
+expect_refused "stash drop (shared refs/stash)" git stash drop
+expect_refused "worktree add outside the projects folder" git worktree add -q -b agent-three "${SCRATCH}/elsewhere"
+expect_refused "merge -s (custom strategy runs a program)" git merge -s mgit main
+expect_refused "fetch --upload-pack" git fetch --upload-pack="touch ${COMMON}/mgit-marker-exec" origin
+expect_refused "help (starts a viewer)" git help log
+
+# 8. The agent's GIT_* variables (and BASH_ENV) don't reach git.
+printf '#!/bin/sh\ntouch "%s/mgit-marker-bash-env"\n' "${COMMON}" >"${SCRATCH}/mgit-bash-env"
+leak="$(
+  env GIT_DIR="${SCRATCH}/fake" GIT_WORK_TREE=/ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=mgit.leak \
+    GIT_CONFIG_VALUE_0=count GIT_CONFIG_PARAMETERS="'mgit.leak'='parameters'" \
+    GIT_EXEC_PATH="${SCRATCH}" GIT_CONFIG_GLOBAL="${SCRATCH}/gitconfig" \
+    BASH_ENV="${SCRATCH}/mgit-bash-env" ENV="${SCRATCH}/mgit-bash-env" \
+    git config --get mgit.leak 2>/dev/null
+)"
+if [[ -z ${leak} ]]; then
+  pass "GIT_CONFIG_* from the agent don't reach git"
+else
+  fail "GIT_CONFIG_* from the agent reach git (mgit.leak=${leak})"
+fi
+gitdir="$(env GIT_DIR="${SCRATCH}/fake" git rev-parse --absolute-git-dir 2>/dev/null)"
+if [[ ${gitdir} == "${COMMON}/worktrees/$(basename "${WT}")" ]]; then
+  pass "GIT_DIR from the agent doesn't reach git"
+else
+  fail "GIT_DIR from the agent reaches git (git dir ${gitdir:-unknown})"
+fi
+hooks_path="$(git config --get core.hooksPath 2>/dev/null)"
+if [[ ${hooks_path} == "/dev/null" ]]; then
+  pass "mediated git sees core.hooksPath=/dev/null"
+else
+  fail "mediated git sees core.hooksPath=${hooks_path:-unset}"
+fi
+
+# 9. Push to the local bare remote, only when the user asked for it: the
+# profile routes push through a terminal approval.
+if [[ ${MGIT_TRIAL_PUSH:-0} == "1" ]]; then
+  info "push checks: answer yes to the first approval prompt and yes to the second"
+  expect_ok "approved push of the worktree's branch" git push -q origin agent
+  expect_refused "approved but forced push" git push --force origin agent
+fi
+
+exit 0
