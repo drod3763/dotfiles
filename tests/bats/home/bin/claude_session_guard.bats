@@ -255,6 +255,11 @@ decide_write() {
   done
   run decide_write "${app}" Write "${FAKE_HOME}/.config/claude/plans/plan.md"
   [ "${output}" = "allow" ]
+  # Claude under the agent launcher keeps its plans in the agent config dir.
+  run decide_write "${app}" Write "${FAKE_HOME}/.config/agent-sandbox/claude/plans/plan.md"
+  [ "${output}" = "allow" ]
+  run decide_write "${app}" Write "${FAKE_HOME}/.config/agent-sandbox/claude/settings.json"
+  [ "${output}" = "deny" ]
   run decide_write "${app}" Write "${FAKE_HOME}/.config/claude/projects/here/memory/note.md"
   [ "${output}" = "allow" ]
   run decide_write "${app}" Write "/tmp/outside-home"

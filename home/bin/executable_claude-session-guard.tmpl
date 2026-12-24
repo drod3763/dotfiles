@@ -27,7 +27,9 @@ SOURCE_TOOLS = {
 }
 # File tools that write. Their targets in ~ are checked below.
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
-CLAUDE_PLANS = ".config/claude/plans"
+# Claude keeps plans under its config dir: ~/.config/claude on the host, and
+# ~/.config/agent-sandbox/claude under the agent launcher (CLAUDE_CONFIG_DIR).
+CLAUDE_PLANS = (".config/claude/plans", ".config/agent-sandbox/claude/plans")
 DATA_VOLUME = "/System/Volumes/Data"
 
 
@@ -105,7 +107,7 @@ if data.get("tool_name") in WRITE_TOOLS:
     tool_input = data.get("tool_input") or {}
     path = next((tool_input[k] for k in ("file_path", "notebook_path") if isinstance(tool_input.get(k), str) and tool_input[k]), "")
     target = resolve(os.path.join(session, os.path.expanduser(path)))
-    roots = [os.path.join(home, d) for d in WORK_DIRS] + [os.path.join(home, CLAUDE_PLANS)]
+    roots = [os.path.join(home, d) for d in WORK_DIRS + list(CLAUDE_PLANS)]
     transcript = data.get("transcript_path")
     if isinstance(transcript, str) and transcript:
         roots.append(os.path.join(os.path.dirname(resolve(transcript)), "memory"))
