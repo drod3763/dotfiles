@@ -25,8 +25,9 @@
 #   NONO=/path/to/nono    use another nono binary
 #
 # Checks call functions in `if` and `||` on purpose: a failed check is a
-# FAIL line, not the end of the run.
-# shellcheck disable=SC2310
+# FAIL line, not the end of the run. Captured host commands are checked by
+# comparing their output.
+# shellcheck disable=SC2310,SC2311
 set -euo pipefail
 
 HERE="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"

@@ -40,8 +40,8 @@
 # arrays are expanded with the ${a[@]+"${a[@]}"} guard under set -u.
 #
 # Functions here fail on purpose to signal "no" (a refused flag, a missing
-# folder), and their callers handle that with `|| mgit_refuse` or `if`.
-# shellcheck disable=SC2310
+# folder), and their callers handle that with `|| mgit_refuse` or `if`, also inside $(...).
+# shellcheck disable=SC2310,SC2311
 set -euo pipefail
 unset CDPATH
 

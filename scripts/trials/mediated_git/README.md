@@ -1,6 +1,12 @@
 # Mediated git trial
 
-A spike for [#127](https://github.com/drod3763/dotfiles/issues/127): agents get write access to their linked worktree only, and every git command goes through `mgit-helper.sh`, which nono runs in git's own command sandbox with write access to the common git dir.
+A spike for [#127](https://github.com/drod3763/dotfiles/issues/127): agents get write access to their linked worktree only, and every git command goes through `mgit-helper.sh`. nono runs it in one of three command sandboxes:
+
+- **inspect** (the default): the repository read-only, plus a private temp folder.
+- **mutate** (add, commit, switch, rebase, ...): the worktree, its own git dir, the object store and the agent's own branch ref.
+- **network** (fetch, pull, push): mutate plus the remote and the agent's remote-tracking ref, behind terminal approval.
+
+The launcher creates the worktree before the session starts. The helper loads only a pinned global config, refuses repo config that runs programs, and turns off hooks, drivers, credential helpers and auto maintenance.
 
 Run it from a normal terminal, outside any sandbox:
 
@@ -8,14 +14,24 @@ Run it from a normal terminal, outside any sandbox:
 scripts/trials/mediated_git/run_trial.sh
 ```
 
-It builds a throwaway repository and worktree under `$TMPDIR`, runs the checks inside nono with `--block-net`, prints `PASS`, `FAIL` or `INFO` per check, and deletes everything afterwards. `MGIT_TRIAL_PUSH=1` adds a push through nono's terminal approval, and `MGIT_TRIAL_KEEP=1` keeps the folder.
+It builds a throwaway repository and worktree under `$TMPDIR`, runs the checks inside nono with `--block-net`, prints `PASS`, `FAIL` or `INFO` per check, and deletes everything afterwards. It runs two sessions: the normal one, and a bypass one where the helper skips its read-flag checks so the inspect sandbox alone has to stop `--output` writes. `MGIT_TRIAL_PUSH=1` adds a push through nono's terminal approval, and `MGIT_TRIAL_KEEP=1` keeps the folder.
 
-| File               | What it is                                                         |
-| ------------------ | ------------------------------------------------------------------ |
-| `mgit-helper.sh`   | The hardened git front end nono pins `git` to                      |
-| `lib.sh`           | Builds the throwaway repo, the helper config and the nono profile |
-| `agent_checks.sh`  | The checks that run inside the session                             |
-| `exec_probe.sh`    | Reports what a process in git's command sandbox can run and write  |
-| `run_trial.sh`     | Runs it all, then checks the results from the host                 |
+To compare workspace layouts (linked worktrees, independent clones, APFS copy-on-write clones, clones with an alternate):
 
-The helper's argument checks, pointer check, hooks and environment handling are also covered without nono by `tests/bats/scripts/trials/mediated_git.bats`.
+```bash
+scripts/trials/mediated_git/bench_layouts.sh small 4
+scripts/trials/mediated_git/bench_layouts.sh large 4
+```
+
+It uses synthetic repositories under `$TMPDIR` and never touches a real one. The size variables are documented at the top of the script.
+
+| File               | What it is                                                                      |
+| ------------------ | ------------------------------------------------------------------------------- |
+| `mgit-helper.sh`   | The hardened git front end nono pins `git` to                                   |
+| `lib.sh`           | Builds the throwaway repo, the helper config and the nono profile              |
+| `agent_checks.sh`  | The checks that run inside the session (normal and bypass)                      |
+| `exec_probe.sh`    | Tries writes from inside the inspect and mutate sandboxes and reports the result |
+| `run_trial.sh`     | Runs it all, then checks the results from the host                              |
+| `bench_layouts.sh` | Times and sizes the workspace layouts                                           |
+
+The helper's argument checks, sandbox routing, config checks, pointer check and environment handling are also covered without nono by `tests/bats/scripts/trials/mediated_git.bats`.
