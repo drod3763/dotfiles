@@ -220,23 +220,38 @@ def unused_marketplaces():
             yield f"allow list entry for marketplace {name!r} is unused"
 
 
+def tidy_nono(value):
+    """Writes op:// references by their onepassword.toml item, and the op the
+    profile resolved, the way the allow list does."""
+    if isinstance(value, dict):
+        return {k: tidy_nono(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [tidy_nono(v) for v in value]
+    if value == os.path.realpath(REPO / "tests/bats/helpers/bin/op"):
+        return "<op>"
+    data = tomllib.loads((REPO / "home/.chezmoidata/onepassword.toml").read_text())["onepassword"]
+    for key in ("agent_claude_token", "agent_github_token"):
+        item = data["items"][key]
+        if value == f"op://{data['vaults'][item['vault']]}/{item['item']}/{item['fields']['credential']}":
+            return f"<op-reference: {key}>"
+    return value
+
+
 def nono_credentials(profile):
     # Work machines get no nono profile.
     if profile != "personal":
         return
     nono = load(profile, "nono.json")
-    routes = nono["network"]["custom_credentials"]
-    captures = nono.get("credential_capture", {})
-    yield from (f"credential {n!r} has no route" for n in nono["network"]["credentials"] if n not in routes)
-    for name, route in routes.items():
-        key = route.get("credential_key", "")
-        if key.startswith("op://"):
-            continue
-        if not key.startswith("cmd://") or key.removeprefix("cmd://") not in captures:
-            yield f"credential route {name!r} doesn't read from op://"
-    for name, capture in captures.items():
-        if not any(arg.startswith("op://") for arg in capture["command"]):
-            yield f"credential capture {name!r} doesn't read from op://"
+    # Compared in full: a route decides which host gets a token, and nono runs
+    # a capture command outside the sandbox.
+    for label, got, want in (
+        ("route", nono["network"]["custom_credentials"], ALLOWED["nono"]["routes"]),
+        ("capture", nono.get("credential_capture", {}), ALLOWED["nono"]["captures"]),
+    ):
+        got = tidy_nono(got)
+        for name in sorted(set(got) | set(want)):
+            if got.get(name) != want.get(name):
+                yield f"credential {label} {name!r} differs from the allow list"
 
 
 def strings(value, path=()):

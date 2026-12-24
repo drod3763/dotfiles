@@ -213,14 +213,26 @@ expect_caught() {
   [[ ${output} == *"plugin 'arcus-build@arcus' comes from an unknown marketplace"* ]] || false
 }
 
-@test "GIVEN the rendered nono profile EXPECT credentials come only from op://" {
+@test "GIVEN the rendered nono profile EXPECT only reviewed credential routes, read from op://" {
   expect_clean nono-credentials
 }
 
 @test "GIVEN a nono credential from anywhere else EXPECT the nono rule catches it" {
-  expect_caught nono-credentials personal/nono.json '.network.custom_credentials.new = {credential_key: "env://TOKEN"}' "route 'new'"
-  expect_caught nono-credentials personal/nono.json '.network.custom_credentials.new = {credential_key: "cmd://missing"}' "route 'new'"
-  expect_caught nono-credentials personal/nono.json '.credential_capture.github_git.command = ["/bin/cat", "/tmp/token"]' "capture 'github_git'"
+  local routes='.network.custom_credentials'
+  expect_caught nono-credentials personal/nono.json "${routes}.new = {credential_key: \"env://TOKEN\"}" "route 'new'"
+  expect_caught nono-credentials personal/nono.json "${routes}.anthropic.credential_key = \"op://other/item/field\"" "route 'anthropic'"
+  expect_caught nono-credentials personal/nono.json "del(${routes}.github_mcp)" "route 'github_mcp'"
+  expect_caught nono-credentials personal/nono.json '.credential_capture.new = {command: ["/bin/cat", "/tmp/token"]}' "capture 'new'"
+}
+
+@test "GIVEN a nono credential sent to another host EXPECT the nono rule catches it" {
+  expect_caught nono-credentials personal/nono.json '.network.custom_credentials.github_api.upstream = "https://example.com"' "route 'github_api'"
+}
+
+@test "GIVEN a nono capture command with another script or program EXPECT the nono rule catches it" {
+  # Only the script changes. The op:// reference and op stay in the arguments.
+  expect_caught nono-credentials personal/nono.json '.credential_capture.github_git.command[2] = "cat /tmp/token"' "capture 'github_git'"
+  expect_caught nono-credentials personal/nono.json '.credential_capture.github_git.command[-1] = "/tmp/op"' "capture 'github_git'"
 }
 
 @test "GIVEN the rendered agent config EXPECT no literal token" {

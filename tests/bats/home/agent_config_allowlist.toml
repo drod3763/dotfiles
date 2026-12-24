@@ -71,6 +71,50 @@ args = [
 ]
 env = {}
 
+# The nono profile's credential routes: which token goes to which host. Each must
+# match in full. "<op-reference: item>" is the op:// reference to that item in
+# onepassword.toml, the only place a credential may come from.
+[nono.routes.anthropic]
+upstream = "https://api.anthropic.com"
+credential_key = "<op-reference: agent_claude_token>"
+env_var = "CLAUDE_CODE_OAUTH_TOKEN"
+inject_header = "Authorization"
+credential_format = "Bearer {}"
+
+[nono.routes.github_api]
+upstream = "https://api.github.com"
+credential_key = "<op-reference: agent_github_token>"
+env_var = "GH_TOKEN"
+phantom_format = "ghp_{}"
+inject_header = "Authorization"
+credential_format = "Bearer {}"
+
+[nono.routes.github_mcp]
+upstream = "https://api.githubcopilot.com"
+credential_key = "<op-reference: agent_github_token>"
+env_var = "GITHUB_MCP_TOKEN"
+inject_header = "Authorization"
+credential_format = "Bearer {}"
+
+[nono.routes.github_git]
+upstream = "https://github.com"
+credential_key = "cmd://github_git"
+env_var = "GITHUB_GIT_TOKEN"
+inject_mode = "basic_auth"
+
+# Commands nono runs outside the sandbox to read a credential. "<op>" is the op
+# the profile resolved.
+[nono.captures.github_git]
+command = [
+  "/bin/sh",
+  "-c",
+  '''token="$("$1" read "$0")" && [ -n "${token}" ] && printf 'x-access-token:%s' "${token}"''',
+  "<op-reference: agent_github_token>",
+  "<op>",
+]
+timeout_secs = 30
+cache_ttl_secs = 3600
+
 [marketplaces]
 # Any GitHub repo of these owners may be a plugin marketplace.
 trusted_github_owners = ["drod3763"]
