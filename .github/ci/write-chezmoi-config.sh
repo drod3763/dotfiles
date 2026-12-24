@@ -2,7 +2,19 @@
 # Writes a chezmoi config for CI: what .chezmoi.toml.tmpl writes on a real
 # machine, with fixed test data. It has no hooks, so chezmoi never installs the
 # 1Password CLI or asks for a service account token.
+#
+# Usage: write-chezmoi-config.sh [personal]
+#   personal  true or false (default false), the profile to render
 set -euo pipefail
+
+personal="${1:-false}"
+case "${personal}" in
+true | false) ;;
+*)
+  echo "Usage: $0 [true|false]" >&2
+  exit 2
+  ;;
+esac
 
 config_dir="${HOME}/.config/chezmoi"
 private_tmp="${HOME}/.local/state/chezmoi-private"
@@ -22,7 +34,7 @@ enablePasswordlessSsh = false
 headless = false
 hostname = "ci"
 osID = "darwin"
-personal = false
+personal = ${personal}
 shell = "zsh"
 sshTailnetOnly = true
 transient = false

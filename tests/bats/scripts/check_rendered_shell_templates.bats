@@ -151,3 +151,14 @@ teardown() {
   [ "${status}" -eq 2 ]
   [[ "${output}" == *"Usage:"* ]]
 }
+
+@test "GIVEN a template that renders empty EXPECT checker skips it without shellcheck" {
+  export MOCK_STAGED_PATHS='home/.chezmoiscripts/macOS/a.sh.tmpl'
+  printf '  \n\n' > "${MOCK_REPO_ROOT}/home/.chezmoiscripts/macOS/a.sh.tmpl"
+
+  run bash "${CHECK_SCRIPT}"
+
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"Skipping home/.chezmoiscripts/macOS/a.sh.tmpl"* ]]
+  [ ! -f "${MOCK_SHELLCHECK_CALLS_FILE}" ]
+}

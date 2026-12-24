@@ -76,9 +76,14 @@ jobs:
         run: echo "::warning title=bats::The bats suite failed. This is known on main, see https://github.com/drod3763/dotfiles/issues/171."
 
   template-lint:
-    name: Rendered shell-template lint
+    name: Rendered shell-template lint (personal=${{ matrix.personal }})
     runs-on: macos-15
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Some scripts render only for one profile, so lint both.
+        personal: ["false", "true"]
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,7 +99,9 @@ jobs:
         run: brew install chezmoi
 
       - name: Write a test-data chezmoi config
-        run: .github/ci/write-chezmoi-config.sh
+        env:
+          PERSONAL: ${{ matrix.personal }}
+        run: .github/ci/write-chezmoi-config.sh "${PERSONAL}"
 
       - name: Lint every rendered script template
         env:
@@ -102,7 +109,15 @@ jobs:
           # honors this only for execute-template, as in the bats helpers.
           CHEZMOI_SOURCE_CHECK: "off"
         run: |
+          # Templates gate sections on lookPath, so put stand-ins for those
+          # tools on PATH. They're never run, only found.
+          stub_dir="${RUNNER_TEMP}/ci-lookpath-stubs"
+          mkdir -p "${stub_dir}"
+          for tool in moshi-hook tldr ya java; do
+            printf '#!/bin/sh\nexit 0\n' >"${stub_dir}/${tool}"
+            chmod +x "${stub_dir}/${tool}"
+          done
           # 1Password lookups go to the bats suite's fake op, never a vault.
-          PATH="${GITHUB_WORKSPACE}/tests/bats/helpers/bin:${PATH}"
+          PATH="${GITHUB_WORKSPACE}/tests/bats/helpers/bin:${stub_dir}:${PATH}"
           export PATH
           scripts/check_rendered_shell_templates.sh --all

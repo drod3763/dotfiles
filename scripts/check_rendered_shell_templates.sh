@@ -94,6 +94,14 @@ for template in "${candidates[@]}"; do
     continue
   fi
 
+  # chezmoi doesn't run a script that renders to whitespace only, so there's
+  # nothing to lint (e.g. a script gated on a profile or a lookPath check).
+  if ! grep -q '[^[:space:]]' "${tmp}"; then
+    echo "Skipping ${template}: it renders empty with this chezmoi data." >&2
+    rm -f "${tmp}"
+    continue
+  fi
+
   if ! shellcheck "${tmp}"; then
     echo "ShellCheck failed for rendered template: ${template}" >&2
     status=1
