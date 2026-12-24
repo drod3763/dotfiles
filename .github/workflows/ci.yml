@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-and-test:
+    name: Lint and test
+    # The templates and tests target macOS (sysctl, scutil, /Applications, Homebrew).
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tools from mise.toml
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+
+      - name: Install chezmoi and bats
+        # Neither is in mise.toml: chezmoi comes from Homebrew on these machines.
+        run: brew install chezmoi bats-core
+
+      - name: Install node dependencies
+        # prettier-plugin-go-template is used by the go-template treefmt formatter.
+        run: bun install --frozen-lockfile
+
+      - name: Write a test-data chezmoi config
+        # A stand-in for what .chezmoi.toml.tmpl writes on a real machine, with
+        # fixed test data. No hooks, so no 1Password CLI install or token
+        # prompt; secrets come from the fake `op` in tests/bats/helpers/bin.
+        run: |
+          mkdir -p "${HOME}/.config/chezmoi" "${HOME}/.local/state/chezmoi-private"
+          cat >"${HOME}/.config/chezmoi/chezmoi.toml" <<TOML
+          encryption = "age"
+          sourceDir = "${GITHUB_WORKSPACE}"
+          scriptTempDir = "${HOME}/.local/state/chezmoi-private"
+          [onepassword]
+              mode = "account"
+          [data]
+          chassisType = "laptop"
+          cpuCores = 4
+          cpuThreads = 4
+          enablePasswordlessSsh = false
+          headless = false
+          hostname = "ci"
+          osID = "darwin"
+          personal = false
+          shell = "zsh"
+          sshTailnetOnly = true
+          transient = false
+          TOML
+
+      - name: treefmt
+        run: mise exec -- treefmt --config-file home/treefmt.toml --ci
+
+      - name: Bats suite
+        if: ${{ !cancelled() }}
+        run: scripts/run_bats_tests.sh
+
+      - name: Rendered shell-template lint
+        if: ${{ !cancelled() }}
+        env:
+          # The checkout isn't at ~/.local/share/chezmoi; agent_source_dir.tmpl
+          # honors this only for execute-template, as in the bats helpers.
+          CHEZMOI_SOURCE_CHECK: "off"
+        run: |
+          PATH="${GITHUB_WORKSPACE}/tests/bats/helpers/bin:${PATH}"
+          export PATH
+          mise exec -- scripts/check_rendered_shell_templates.sh --all

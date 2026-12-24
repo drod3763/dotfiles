@@ -16,7 +16,19 @@ fi
 declare -a candidates=()
 check_all=0
 
-if ! staged_paths="$(git diff --cached --name-only --diff-filter=ACMR)"; then
+# --all lints every script template instead of only the staged ones (for CI,
+# where nothing is staged).
+case "${1:-}" in
+--all) check_all=1 ;;
+"") ;;
+*)
+  echo "Usage: $0 [--all]" >&2
+  exit 2
+  ;;
+esac
+
+staged_paths=""
+if [[ ${check_all} -eq 0 ]] && ! staged_paths="$(git diff --cached --name-only --diff-filter=ACMR)"; then
   echo "Failed to read staged files." >&2
   exit 1
 fi
