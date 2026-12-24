@@ -1,0 +1,133 @@
+# What the rendered agent config may contain, read by agent_config_rules.bats.
+#
+# Adding an entry here is a deliberate review step. CI fails when the config
+# starts running a new command, connecting to a new MCP server or trusting a
+# new plugin source, and it stays red until someone adds the entry in the same
+# PR. Check what the entry can do and who controls it before you add it. An
+# entry the config no longer uses fails too, so nothing stays approved after
+# it's gone.
+#
+# "~" stands for the home directory, and "<1password>" for a value chezmoi
+# reads from 1Password.
+
+[sandbox]
+# Commands Claude runs outside its sandbox.
+excluded_commands = [
+  # The Codex review runner, from the installed plugin.
+  "node ~/.config/claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/review.mjs run *",
+]
+# Writable paths on top of agent_sandbox.work_dirs.
+extra_allow_write = ["~/.config/chezmoi/chezmoi-agent.toml"]
+# The same on macOS only. "<darwin-user-temp-dir>" is the user's temp folder,
+# from getconf DARWIN_USER_TEMP_DIR.
+extra_allow_write_macos = [
+  "~/Library/Caches/treefmt",
+  "<darwin-user-temp-dir>",
+]
+
+[permissions]
+# permissions.allow: tool calls that never prompt.
+allow = []
+# autoMode.allow: tool calls auto mode approves.
+auto_mode_allow = [
+  "$defaults",
+  "Bash(gh api graphql *)",
+  "Bash(gh api repos/*/pulls/*/reviews/*/dismissals *)",
+  "Bash(gh api repos/*/pulls/*/requested_reviewers *)",
+]
+
+# Settings other than hooks that make Claude Code run a command.
+[command_settings]
+statusLine = "bash ~/.config/claude/statusline.sh"
+
+# MCP servers per profile, for Claude and Cursor. Each must match in full, so a
+# changed URL, command or argument needs a review too.
+[mcp.personal.github]
+type = "http"
+url = "https://api.githubcopilot.com/mcp/"
+headersHelper = "~/bin/gh-agent-mcp-headers"
+
+[mcp.work.github]
+type = "http"
+url = "https://api.githubcopilot.com/mcp/"
+headers = { Authorization = "Bearer <1password>" }
+
+[mcp.work.notion]
+type = "http"
+url = "https://mcp.notion.com/mcp"
+
+[mcp.work.azure-devops]
+type = "stdio"
+command = "bunx"
+args = ["-y", "@azure-devops/mcp", "mindbody"]
+
+[mcp.work.launchdarkly]
+type = "stdio"
+command = "bunx"
+args = [
+  "-y",
+  "@launchdarkly/mcp-server",
+  "start",
+  "--scope",
+  "read",
+  "--api-key",
+  "<1password>",
+]
+env = {}
+
+[marketplaces]
+# Any GitHub repo of these owners may be a plugin marketplace.
+trusted_github_owners = ["drod3763"]
+# Marketplaces Claude Code ships with, which the config never defines.
+builtin = ["claude-plugins-official"]
+
+# Every other marketplace, with the exact source it must have.
+[marketplaces.third_party]
+arcus = { source = "git", url = "git@github.com:mindbody/arcus-agentic-resources.git" }
+caveman = { source = "github", repo = "JuliusBrussee/caveman" }
+claude-code-workflows = { source = "github", repo = "wshobson/agents" }
+cloudflare = { source = "github", repo = "cloudflare/skills" }
+karpathy-skills = { source = "github", repo = "forrestchang/andrej-karpathy-skills" }
+team-rocket-tools = { source = "github", repo = "mindbody/team-rocket-tools" }
+worktrunk = { source = "github", repo = "max-sixty/worktrunk" }
+
+# Files under home/ that define MCP servers or configure Codex. A new one isn't
+# covered until agent_config_rules.bats renders and checks it.
+[sources]
+files = [
+  "home/dot_cursor/private_mcp.json.tmpl",
+  "home/private_dot_config/claude/modify_private_dot_claude.json.tmpl",
+]
+
+# Rules main breaks today, each with its issue. "violation" is the message the
+# rule prints, without the profile. Remove an entry when its issue is fixed:
+# one that no longer applies fails the test.
+[[known_exceptions]]
+rule = "mcp-servers"
+profiles = ["personal", "work"]
+violation = "settings.json: enableAllProjectMcpServers approves any server a repo's .mcp.json defines"
+issue = "https://github.com/drod3763/dotfiles/issues/180"
+
+[[known_exceptions]]
+rule = "literal-tokens"
+profiles = ["work"]
+violation = "claude.json: token at mcpServers.github.headers.Authorization"
+issue = "https://github.com/drod3763/dotfiles/issues/181"
+
+[[known_exceptions]]
+rule = "literal-tokens"
+profiles = ["work"]
+violation = "claude.json: token at mcpServers.launchdarkly.args.6"
+issue = "https://github.com/drod3763/dotfiles/issues/181"
+
+[[known_exceptions]]
+rule = "literal-tokens"
+profiles = ["work"]
+violation = "cursor-mcp.json: token at mcpServers.github.headers.Authorization"
+issue = "https://github.com/drod3763/dotfiles/issues/181"
+
+[[known_exceptions]]
+rule = "literal-tokens"
+profiles = ["work"]
+violation = "cursor-mcp.json: token at mcpServers.launchdarkly.args.6"
+issue = "https://github.com/drod3763/dotfiles/issues/181"

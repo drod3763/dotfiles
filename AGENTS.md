@@ -253,6 +253,7 @@ fi
 ## Testing Approach
 
 - Bats suite: `scripts/run_bats_tests.sh` (runs `bats -r tests/bats`; see the `testing` skill). It fails if anything in the real `~/.local/bin` changes during the run, so tests that run scripts writing under `$HOME` must set a temp `HOME`
+- Agent config security rules: `tests/bats/home/agent_config_rules.bats` checks the rendered Claude, Cursor and nono config. A new hook, MCP server, sandbox opening or plugin marketplace fails until it's reviewed and added to `tests/bats/home/agent_config_allowlist.toml`
 - Rendered shell-template lint: `scripts/check_rendered_shell_templates.sh` (also in `.githooks/pre-commit`)
 - Template validation via `chezmoi execute-template`
 - Dry-run with `chezmoi apply --dry-run`
