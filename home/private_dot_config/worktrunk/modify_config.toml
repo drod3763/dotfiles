@@ -8,17 +8,18 @@
   elsewhere (like this chezmoi source), so the Claude Code Bash sandbox can
   write to them (allowWrite covers ~/Projects).
 
-  The pre-start hook copies gitignored files from the main checkout into each
-  new worktree with `wt step copy-ignored --require-include`. The flag makes
-  it copy nothing in a repo without a .worktreeinclude file, and in a repo
-  with one it copies only the ignored files that file lists (this repo lists
-  node_modules/ only). Copying runs no package code and downloads nothing,
-  and on APFS the copies are reflinks that use no extra disk. It is a user
-  hook because project hooks in .config/wt.toml wait for approval. It runs
-  in pre-start, not post-start, so the files are there before anything runs
-  in the new worktree. It is added as the copy-ignored entry of a pre-start
-  table; a live pre-start that is a single string or a pipeline is left
-  alone rather than rewritten.
+  For this dotfiles repo only, a pre-start hook copies node_modules from the
+  main checkout into each new worktree with `wt step copy-ignored`, so
+  prettier-plugin-go-template works there without an install. Copying runs
+  no package code and downloads nothing, and on APFS the copies are reflinks
+  that use no extra disk. It is a user hook because project hooks in
+  .config/wt.toml wait for approval. It lives under the repo's [projects]
+  entry, and the copy list is set there too (step.copy-ignored.include, which
+  wt uses in place of a repo's .worktreeinclude), so no repo's own files can
+  make this hook copy a .env or other secret. It runs in pre-start, not
+  post-start, so the files are there before anything runs in the new
+  worktree. It is added as the copy-ignored entry of a pre-start table; a
+  live pre-start that is a single string or a pipeline is left alone.
 
   A live file that isn't valid TOML makes fromToml fail, so chezmoi stops
   without replacing it. When worktree-path already has the managed value, the
@@ -30,22 +31,46 @@
 {{- if .chezmoi.stdin -}}
 {{-   $config = fromToml .chezmoi.stdin -}}
 {{- end -}}
-{{- $copyCmd := "wt step copy-ignored --require-include" -}}
-{{- $preStart := get $config "pre-start" -}}
+{{- $project := "github.com/drod3763/dotfiles" -}}
+{{- $copyCmd := "wt step copy-ignored" -}}
+{{- $include := list "node_modules/" -}}
+{{- $projects := dict -}}
+{{- if kindIs "map" (get $config "projects") -}}
+{{-   $projects = get $config "projects" -}}
+{{- end -}}
+{{- $entry := dict -}}
+{{- if kindIs "map" (get $projects $project) -}}
+{{-   $entry = get $projects $project -}}
+{{- end -}}
+{{- $preStart := get $entry "pre-start" -}}
+{{- $copyStep := dict -}}
+{{- if and (kindIs "map" (get $entry "step")) (kindIs "map" (get (get $entry "step") "copy-ignored")) -}}
+{{-   $copyStep = get (get $entry "step") "copy-ignored" -}}
+{{- end -}}
 {{- $hookOK := true -}}
 {{- if kindIs "map" $preStart -}}
 {{-   $hookOK = eq (get $preStart "copy-ignored" | toString) $copyCmd -}}
-{{- else if not (hasKey $config "pre-start") -}}
+{{- else if not (hasKey $entry "pre-start") -}}
 {{-   $hookOK = false -}}
 {{- end -}}
-{{- if and .chezmoi.stdin $hookOK (eq (get $config "worktree-path" | toString) $want) -}}
+{{- $includeOK := eq (get $copyStep "include" | toJson) ($include | toJson) -}}
+{{- if and .chezmoi.stdin $hookOK $includeOK (eq (get $config "worktree-path" | toString) $want) -}}
 {{-   .chezmoi.stdin -}}
 {{- else -}}
 {{-   $_ := set $config "worktree-path" $want -}}
 {{-   if kindIs "map" $preStart -}}
 {{-     $_ := set $preStart "copy-ignored" $copyCmd -}}
-{{-   else if not (hasKey $config "pre-start") -}}
-{{-     $_ := set $config "pre-start" (dict "copy-ignored" $copyCmd) -}}
+{{-   else if not (hasKey $entry "pre-start") -}}
+{{-     $_ := set $entry "pre-start" (dict "copy-ignored" $copyCmd) -}}
 {{-   end -}}
+{{-   $_ := set $copyStep "include" $include -}}
+{{-   $step := dict -}}
+{{-   if kindIs "map" (get $entry "step") -}}
+{{-     $step = get $entry "step" -}}
+{{-   end -}}
+{{-   $_ := set $step "copy-ignored" $copyStep -}}
+{{-   $_ := set $entry "step" $step -}}
+{{-   $_ := set $projects $project $entry -}}
+{{-   $_ := set $config "projects" $projects -}}
 {{-   toToml $config -}}
 {{- end -}}

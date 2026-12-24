@@ -1,6 +1,0 @@
-# Ignored files that `wt step copy-ignored --require-include` (a worktrunk
-# pre-start user hook) copies from the main checkout into a new worktree, so
-# tools like prettier-plugin-go-template work there without an install.
-# Only dependency folders belong here: never secrets or local state such as
-# .env files, .claude/settings.local.json, age keys or chezmoi state.
-node_modules/
