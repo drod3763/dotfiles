@@ -18,8 +18,11 @@
   wt uses in place of a repo's .worktreeinclude), so no repo's own files can
   make this hook copy a .env or other secret. It runs in pre-start, not
   post-start, so the files are there before anything runs in the new
-  worktree. It is added as the copy-ignored entry of a pre-start table; a
-  live pre-start that is a single string or a pipeline is left alone.
+  worktree. The repo's pre-start is a pipeline whose first step is the copy
+  alone. A live pre-start table becomes the next step, and a live pipeline
+  keeps its steps after the copy, so the user's own commands start only once
+  the copy is done and keep the stdin worktrunk gives a one-command step. A
+  live pre-start that is a single string is left alone.
 
   A live file that isn't valid TOML makes fromToml fail, so chezmoi stops
   without replacing it. When worktree-path already has the managed value, the
@@ -47,10 +50,11 @@
 {{- if and (kindIs "map" (get $entry "step")) (kindIs "map" (get (get $entry "step") "copy-ignored")) -}}
 {{-   $copyStep = get (get $entry "step") "copy-ignored" -}}
 {{- end -}}
+{{- $copyStep0 := dict "copy-ignored" $copyCmd -}}
 {{- $hookOK := true -}}
-{{- if kindIs "map" $preStart -}}
-{{-   $hookOK = eq (get $preStart "copy-ignored" | toString) $copyCmd -}}
-{{- else if not (hasKey $entry "pre-start") -}}
+{{- if kindIs "slice" $preStart -}}
+{{-   $hookOK = and (gt (len $preStart) 0) (eq (first $preStart | toJson) ($copyStep0 | toJson)) -}}
+{{- else if not (kindIs "string" $preStart) -}}
 {{-   $hookOK = false -}}
 {{- end -}}
 {{- $includeOK := eq (get $copyStep "include" | toJson) ($include | toJson) -}}
@@ -58,10 +62,19 @@
 {{-   .chezmoi.stdin -}}
 {{- else -}}
 {{-   $_ := set $config "worktree-path" $want -}}
-{{-   if kindIs "map" $preStart -}}
-{{-     $_ := set $preStart "copy-ignored" $copyCmd -}}
+{{-   if kindIs "slice" $preStart -}}
+{{-     if not $hookOK -}}
+{{-       $_ := set $entry "pre-start" (prepend $preStart $copyStep0) -}}
+{{-     end -}}
+{{-   else if kindIs "map" $preStart -}}
+{{-     $rest := omit $preStart "copy-ignored" -}}
+{{-     if gt (len $rest) 0 -}}
+{{-       $_ := set $entry "pre-start" (list $copyStep0 $rest) -}}
+{{-     else -}}
+{{-       $_ := set $entry "pre-start" (list $copyStep0) -}}
+{{-     end -}}
 {{-   else if not (hasKey $entry "pre-start") -}}
-{{-     $_ := set $entry "pre-start" (dict "copy-ignored" $copyCmd) -}}
+{{-     $_ := set $entry "pre-start" (list $copyStep0) -}}
 {{-   end -}}
 {{-   $_ := set $copyStep "include" $include -}}
 {{-   $step := dict -}}

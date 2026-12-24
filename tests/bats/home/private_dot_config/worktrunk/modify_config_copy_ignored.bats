@@ -31,18 +31,25 @@ managed_path() {
 @test "GIVEN no live file EXPECT the hook and include list under this repo's projects entry" {
   run render ''
   [ "${status}" -eq 0 ]
-  [[ ${output} == *"[${ENTRY}.pre-start]"* ]] || false
-  [[ ${output} == *"copy-ignored = \"${HOOK}\""* ]] || false
+  [[ ${output} == *"[[${ENTRY}.pre-start]]"*"copy-ignored = \"${HOOK}\""* ]] || false
   [[ ${output} == *"[${ENTRY}.step.copy-ignored]"* ]] || false
   [[ ${output} == *'include = ["node_modules/"]'* ]] || false
   [[ ${output} != *$'\n[pre-start]'* ]] || false
 }
 
-@test "GIVEN a live pre-start table for this repo with another hook EXPECT both hooks" {
-  run render "[${ENTRY}.pre-start]"$'\ninstall = "make deps"\n'
+@test "GIVEN a live pre-start table for this repo EXPECT a pipeline with the copy first and the table next" {
+  run render "[${ENTRY}.pre-start]"$'\ninstall = "make deps"\ncheck = "true"\n'
   [ "${status}" -eq 0 ]
-  [[ ${output} == *"install = "*"make deps"* ]] || false
-  [[ ${output} == *"copy-ignored = \"${HOOK}\""* ]] || false
+  step="[[${ENTRY}.pre-start]]"
+  [[ ${output} == *"${step}"*"copy-ignored = \"${HOOK}\""*"${step}"*"install = "*"make deps"* ]] || false
+  [[ ${output} == *"${step}"*"copy-ignored = \"${HOOK}\""*"${step}"*"check = "* ]] || false
+}
+
+@test "GIVEN a live pipeline for this repo EXPECT the copy step goes first and the steps are kept in order" {
+  step="[[${ENTRY}.pre-start]]"
+  run render "${step}"$'\na = "1"\n\n'"${step}"$'\nb = "2"\n'
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *"${step}"*"copy-ignored = \"${HOOK}\""*"${step}"*'a = "1"'*"${step}"*'b = "2"'* ]] || false
 }
 
 @test "GIVEN a live pre-start string for this repo EXPECT it is kept and the include list is set" {
@@ -65,11 +72,11 @@ managed_path() {
   [ "${status}" -eq 0 ]
   [[ ${output} == *'pre-start = "echo hi"'* ]] || false
   [[ ${output} == *'github.com/someone/other'*'full = true'* ]] || false
-  [[ ${output} == *"[${ENTRY}.pre-start]"* ]] || false
+  [[ ${output} == *"[[${ENTRY}.pre-start]]"* ]] || false
 }
 
 @test "GIVEN a live file with the managed settings EXPECT it passes through unchanged" {
-  live="# my comment"$'\n'"worktree-path = \"$(managed_path)\""$'\n\n'"[${ENTRY}.pre-start]"$'\n'"copy-ignored = \"${HOOK}\""$'\n\n'"[${ENTRY}.step.copy-ignored]"$'\ninclude = ["node_modules/"]\n'
+  live="# my comment"$'\n'"worktree-path = \"$(managed_path)\""$'\n\n'"[[${ENTRY}.pre-start]]"$'\n'"copy-ignored = \"${HOOK}\""$'\n\n'"[${ENTRY}.step.copy-ignored]"$'\ninclude = ["node_modules/"]\n'
   run render "${live}"
   [ "${status}" -eq 0 ]
   [ "${output}" = "${live%$'\n'}" ]
@@ -84,9 +91,10 @@ managed_path() {
 # Renders the user config into a file for real wt runs, with worktrees under
 # the test's own folder, and makes a repo at $1 with $2 as its origin remote,
 # its .worktreeinclude listing .env, and node_modules plus an ignored .env.
+# A third argument keeps a wt.toml the test already rendered.
 wt_fixture() {
   local repo="$1" remote="$2"
-  render '' | sed "s|^worktree-path = .*|worktree-path = \"${BATS_TEST_TMPDIR}/{{ repo }}.{{ branch \| sanitize }}\"|" \
+  [[ -n ${3-} ]] || render '' | sed "s|^worktree-path = .*|worktree-path = \"${BATS_TEST_TMPDIR}/{{ repo }}.{{ branch \| sanitize }}\"|" \
     >"${BATS_TEST_TMPDIR}/wt.toml"
   git init -q -b main "${repo}"
   git -C "${repo}" remote add origin "${remote}"
@@ -118,4 +126,17 @@ wt_fixture() {
   [ "${status}" -eq 0 ]
   [ -f "${BATS_TEST_TMPDIR}/dotfiles.feat/node_modules/prettier/index.js" ]
   [ ! -e "${BATS_TEST_TMPDIR}/dotfiles.feat/.env" ]
+}
+
+@test "GIVEN this repo's one-command pre-start table reads stdin EXPECT it still gets the answer, after the copy" {
+  command -v wt >/dev/null 2>&1 || skip "wt is not installed"
+  # shellcheck disable=SC2016 # expanded by the hook's shell, not here
+  live="[${ENTRY}.pre-start]"$'\n''confirm = "read a && [ \"$a\" = yes ] && test -f node_modules/prettier/index.js && touch confirmed"'$'\n'
+  render "${live}" | sed "s|^worktree-path = .*|worktree-path = \"${BATS_TEST_TMPDIR}/{{ repo }}.{{ branch \| sanitize }}\"|" \
+    >"${BATS_TEST_TMPDIR}/wt.toml"
+  wt_fixture "${BATS_TEST_TMPDIR}/dotfiles" "https://github.com/drod3763/dotfiles.git" keep-config
+  cd "${BATS_TEST_TMPDIR}/dotfiles"
+  run env WORKTRUNK_CONFIG_PATH="${BATS_TEST_TMPDIR}/wt.toml" wt switch --create feat --no-cd <<<"yes"
+  [ "${status}" -eq 0 ]
+  [ -f "${BATS_TEST_TMPDIR}/dotfiles.feat/confirmed" ]
 }
