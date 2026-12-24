@@ -37,6 +37,9 @@ jobs:
 
       - name: treefmt on the changed files
         # Blocking: every file this change adds or edits must be formatted.
+        # The prettier and go-template formatters are left out because bunx
+        # exits 1 under treefmt (https://github.com/drod3763/dotfiles/issues/170);
+        # the whole-tree run below still tries them.
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -51,7 +54,8 @@ jobs:
             echo "No added or changed files to check."
             exit 0
           fi
-          mise exec -- treefmt --config-file home/treefmt.toml --ci "${files[@]}"
+          mise exec -- treefmt --config-file home/treefmt.toml --ci \
+            --formatters nix,toml,toml-template,shfmt,shellcheck "${files[@]}"
 
       - name: treefmt on the whole tree
         id: treefmt
