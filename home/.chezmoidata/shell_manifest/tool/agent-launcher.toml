@@ -11,8 +11,12 @@
 [shell_manifest.entries.agent-launcher]
 priority = 240
 
+# nono is installed on every Mac, but chezmoi renders the claude-agent profile
+# only on personal Macs in 1Password account mode (nono_agent_enabled.tmpl). On
+# work Macs `claude` stays the real binary.
 [shell_manifest.entries.agent-launcher.rules]
 when_os = ["darwin"]
+when_personal = "true"
 when_shell = ["zsh"]
 when_tool = "nono"
 
@@ -89,6 +93,13 @@ agent() {
     print -u2 "agent: the path ${root} has a quote, backslash or newline in it, which the launcher doesn't support."
     return 1
   fi
+  # Reftable keeps every ref and reflog in one shared reftable folder, so the
+  # per-branch grants and denies below can't apply: a sibling worktree couldn't
+  # commit, and other checkouts' branches couldn't be protected.
+  if [[ "$(command git -C "${root}" config --get extensions.refStorage 2>/dev/null)" == reftable ]]; then
+    print -u2 "agent: ${root} uses git's reftable ref storage, which the launcher doesn't support."
+    return 1
+  fi
   git_dir="$(command git -C "${root}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
   common_dir="$(command git -C "${root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
   git_dir="${git_dir:A}"
@@ -115,23 +126,28 @@ agent() {
   # link can show up after that, so check again on every launch. The list is
   # the Claude config dir, its lock and the cache, plus whatever the installed
   # profile's allow and allow_file name.
+  # The overlay extends this profile, so nono can't start without it. chezmoi
+  # renders it only where nono_agent_enabled.tmpl is true (a personal Mac in
+  # 1Password account mode).
   local profile="${home_dir}/.config/nono/profiles/claude-agent.json"
-  local -a writable=("${config_dir}" "${config_dir}.lock" "${home_dir}/Library/Caches/claude-cli-nodejs")
-  if [[ -e ${profile} ]]; then
-    local granted
-    if ! granted="$(command jq -r '.filesystem | (.allow // []) + (.allow_file // []) | .[]' "${profile}" 2>/dev/null)"; then
-      print -u2 "agent: couldn't read the writable paths in ${profile}."
-      return 1
-    fi
-    local g
-    for g in "${(@f)granted}"; do
-      case ${g} in
-        '$HOME/'*) writable+=("${home_dir}/${g#\$HOME/}") ;;
-        '~/'*) writable+=("${home_dir}/${g#\~/}") ;;
-        /*) writable+=("${g}") ;;
-      esac
-    done
+  if [[ ! -e ${profile} ]]; then
+    print -u2 "agent: ${profile} isn't installed. chezmoi renders it on personal Macs in 1Password account mode. Use \`command claude\` to run Claude without nono."
+    return 1
   fi
+  local -a writable=("${config_dir}" "${config_dir}.lock" "${home_dir}/Library/Caches/claude-cli-nodejs")
+  local granted
+  if ! granted="$(command jq -r '.filesystem | (.allow // []) + (.allow_file // []) | .[]' "${profile}" 2>/dev/null)"; then
+    print -u2 "agent: couldn't read the writable paths in ${profile}."
+    return 1
+  fi
+  local g
+  for g in "${(@f)granted}"; do
+    case ${g} in
+      '$HOME/'*) writable+=("${home_dir}/${g#\$HOME/}") ;;
+      '~/'*) writable+=("${home_dir}/${g#\~/}") ;;
+      /*) writable+=("${g}") ;;
+    esac
+  done
   local w part walk
   for w in "${writable[@]}"; do
     if [[ ${w} == "${home_dir}"/* ]]; then

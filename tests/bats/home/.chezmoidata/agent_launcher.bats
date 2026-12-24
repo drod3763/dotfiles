@@ -13,8 +13,11 @@ setup() {
   TMP="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)"
   FAKE_HOME="${TMP}/home"
   APP="${FAKE_HOME}/Projects/app"
-  mkdir -p "${APP}/sub" "${FAKE_HOME}/Desktop" "${FAKE_HOME}/bin" "${FAKE_HOME}/.config/nono/hooks" "${TMP}/bin"
+  mkdir -p "${APP}/sub" "${FAKE_HOME}/Desktop" "${FAKE_HOME}/bin" "${FAKE_HOME}/.config/nono/hooks" "${FAKE_HOME}/.config/nono/profiles" "${TMP}/bin"
   git -C "${APP}" init -q
+  # The launcher extends the installed claude-agent profile and refuses to
+  # start without it.
+  printf '{}\n' >"${FAKE_HOME}/.config/nono/profiles/claude-agent.json"
   # A machine that applied an earlier version may still have these. The
   # launcher must not wire either into the session.
   printf '#!/bin/sh\n' >"${FAKE_HOME}/bin/mise-trust-worktrees"
@@ -52,6 +55,41 @@ overlay() {
   PATH="${TMP}/bin:${PATH}" run chezmoi_execute_template --config "${CONFIG}" --source "${REPO_ROOT}/home" \
     <"${REPO_ROOT}/home/.chezmoitemplates/exports.tmpl"
   [[ ${output} == *'export AGENT_CHEZMOI_SOURCE='* ]]
+}
+
+# nono is installed on every Mac, but chezmoi renders the claude-agent profile
+# only on personal Macs in 1Password account mode. Elsewhere `claude` must stay
+# the real binary.
+@test "GIVEN a work Mac EXPECT neither agent nor its alias render" {
+  printf '[data]\npersonal = false\nshell = "zsh"\n' >"${CONFIG}"
+  PATH="${TMP}/bin:${PATH}" run chezmoi_execute_template --config "${CONFIG}" --source "${REPO_ROOT}/home" \
+    <"${REPO_ROOT}/home/.chezmoitemplates/functions.tmpl"
+  [ "${status}" -eq 0 ]
+  [[ ${output} != *"agent() {"* ]]
+  PATH="${TMP}/bin:${PATH}" run chezmoi_execute_template --config "${CONFIG}" --source "${REPO_ROOT}/home" \
+    <"${REPO_ROOT}/home/.chezmoitemplates/aliases.tmpl"
+  [ "${status}" -eq 0 ]
+  [[ ${output} != *"agent claude"* ]]
+}
+
+@test "GIVEN no installed claude-agent profile EXPECT the launcher refuses with guidance" {
+  rm -f "${FAKE_HOME}/.config/nono/profiles/claude-agent.json"
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 1 ]
+  [[ ${stderr} == *"claude-agent.json isn't installed"* ]]
+  [[ ${stderr} == *"command claude"* ]]
+  [[ ${output} != *"nono run"* ]]
+}
+
+# Reftable keeps every ref and reflog in one shared reftable folder, so the
+# per-branch grants and denies can't apply. The launcher refuses it up front.
+@test "GIVEN a reftable repository EXPECT the launcher refuses" {
+  local rt="${FAKE_HOME}/Projects/rt"
+  git init -q --ref-format=reftable "${rt}"
+  run --separate-stderr agent_in "${rt}" claude
+  [ "${status}" -eq 1 ]
+  [[ ${stderr} == *"reftable"* ]]
+  [[ ${output} != *"nono run"* ]]
 }
 
 @test "GIVEN ~, ~/Desktop or a folder outside ~/Projects EXPECT the launcher refuses" {
