@@ -135,3 +135,30 @@ teardown() {
   [ "${status}" -eq 1 ]
   [[ "${output}" == *"shellcheck is required to lint rendered script templates."* ]]
 }
+
+@test "GIVEN --all with nothing staged EXPECT checker validates all script templates" {
+  export MOCK_GIT_DIFF_FAIL=1
+
+  run bash "${CHECK_SCRIPT}" --all
+
+  [ "${status}" -eq 0 ]
+  [ "$(wc -l < "${MOCK_SHELLCHECK_CALLS_FILE}" | tr -d ' ')" -eq 2 ]
+}
+
+@test "GIVEN an unknown argument EXPECT checker exits with usage error" {
+  run bash "${CHECK_SCRIPT}" --bogus
+
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"Usage:"* ]]
+}
+
+@test "GIVEN a template that renders empty EXPECT checker skips it without shellcheck" {
+  export MOCK_STAGED_PATHS='home/.chezmoiscripts/macOS/a.sh.tmpl'
+  printf '  \n\n' > "${MOCK_REPO_ROOT}/home/.chezmoiscripts/macOS/a.sh.tmpl"
+
+  run bash "${CHECK_SCRIPT}"
+
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"Skipping home/.chezmoiscripts/macOS/a.sh.tmpl"* ]]
+  [ ! -f "${MOCK_SHELLCHECK_CALLS_FILE}" ]
+}

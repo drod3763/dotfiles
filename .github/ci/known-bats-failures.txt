@@ -1,0 +1,18 @@
+# Bats tests that fail on a clean macOS runner on main, tracked in
+# https://github.com/drod3763/dotfiles/issues/171. CI fails on any failure
+# not listed here. Remove a line once its test passes.
+GIVEN setup is rerun EXPECT sshd include is not duplicated
+GIVEN install script executed from stdin EXPECT installer initializes chezmoi with SSH
+GIVEN messy renderable template EXPECT dedented TOML and normalized Go
+GIVEN string with internal spaces EXPECT contents preserved
+GIVEN work profile EXPECT work marketplaces and plugins are active
+GIVEN personal profile EXPECT personal marketplaces and plugins are active
+GIVEN disabled plugin override EXPECT install seed exists without enabled setting
+GIVEN owned marketplace pruning EXPECT project scoped plugin is preserved
+GIVEN project scoped manifest plugin EXPECT installed but not globally enabled
+GIVEN non-personal host EXPECT saml2aws package function is included
+GIVEN personal host EXPECT saml2aws package function is excluded
+GIVEN darwin context EXPECT darwin alias and claude export are included
+GIVEN personal profile EXPECT work-scoped AWS and Tilt exports are excluded
+GIVEN transient context EXPECT resolver excludes host-only package
+GIVEN package uses mise EXPECT resolver routes package away from brew

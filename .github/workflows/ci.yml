@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The templates and tests target macOS (sysctl, scutil, /Applications,
+# Homebrew), so every job runs on a macOS runner. Each check is its own job so
+# one can't leave files behind that change another's result.
+jobs:
+  treefmt:
+    name: treefmt
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history, so the changed-files step can diff against the base.
+          fetch-depth: 0
+
+      - name: Install tools from mise.toml
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+
+      - name: Install node dependencies
+        # prettier-plugin-go-template is used by the go-template formatter.
+        run: bun install --frozen-lockfile
+
+      - name: treefmt on the changed files
+        # Blocking: every file this change adds or edits must be formatted.
+        # The prettier and go-template formatters are left out because bunx
+        # exits 1 under treefmt (https://github.com/drod3763/dotfiles/issues/170);
+        # the whole-tree run below still tries them.
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
+            BASE_SHA="$(git rev-parse HEAD^)"
+          fi
+          files=()
+          while IFS= read -r -d '' file; do
+            files+=("${file}")
+          done < <(git diff --name-only -z --diff-filter=ACMR "${BASE_SHA}" HEAD)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "No added or changed files to check."
+            exit 0
+          fi
+          mise exec -- treefmt --config-file home/treefmt.toml --ci \
+            --formatters nix,toml,toml-template,shfmt,shellcheck "${files[@]}"
+
+      - name: treefmt on the whole tree
+        id: treefmt
+        # Fails on main today (https://github.com/drod3763/dotfiles/issues/170),
+        # so it only warns. Drop continue-on-error once that's fixed.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: mise exec -- treefmt --config-file home/treefmt.toml --ci
+
+      - name: Flag the known treefmt failure
+        if: ${{ steps.treefmt.outcome == 'failure' }}
+        run: echo "::warning title=treefmt::treefmt --ci failed on the whole tree. This is known on main, see https://github.com/drod3763/dotfiles/issues/170."
+
+  bats:
+    name: Bats suite
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tools from mise.toml
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+
+      - name: Install chezmoi and bats
+        # Neither is in mise.toml: chezmoi comes from Homebrew on these machines.
+        run: brew install chezmoi bats-core
+
+      - name: Write a test-data chezmoi config
+        run: scripts/ci/write_chezmoi_config.sh
+
+      - name: Bats suite
+        # Some tests fail on a clean runner today
+        # (https://github.com/drod3763/dotfiles/issues/171). They're listed in
+        # .github/ci/known-bats-failures.txt; any other failure fails the job.
+        run: |
+          tap="${RUNNER_TEMP}/bats.tap"
+          set +e
+          mise exec -- scripts/run_bats_tests.sh 2>&1 | tee "${tap}"
+          bats_status="${PIPESTATUS[0]}"
+          set -e
+          scripts/ci/check_bats_baseline.sh "${tap}" .github/ci/known-bats-failures.txt "${bats_status}"
+
+  template-lint:
+    name: Rendered shell-template lint (personal=${{ matrix.personal }})
+    runs-on: macos-15
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Some scripts render only for one profile, so lint both.
+        personal: ["false", "true"]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install shellcheck from mise.toml
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          install_args: aqua:koalaman/shellcheck
+
+      - name: Install chezmoi
+        run: brew install chezmoi
+
+      - name: Write a test-data chezmoi config
+        env:
+          PERSONAL: ${{ matrix.personal }}
+        run: scripts/ci/write_chezmoi_config.sh "${PERSONAL}"
+
+      - name: Lint every rendered script template
+        env:
+          # The checkout isn't at ~/.local/share/chezmoi. agent_source_dir.tmpl
+          # honors this only for execute-template, as in the bats helpers.
+          CHEZMOI_SOURCE_CHECK: "off"
+        run: |
+          # Templates gate sections on lookPath, so put stand-ins for those
+          # tools on PATH. They're never run, only found.
+          stub_dir="${RUNNER_TEMP}/ci-lookpath-stubs"
+          mkdir -p "${stub_dir}"
+          for tool in moshi-hook tldr ya java; do
+            printf '#!/bin/sh\nexit 0\n' >"${stub_dir}/${tool}"
+            chmod +x "${stub_dir}/${tool}"
+          done
+          # 1Password lookups go to the bats suite's fake op, never a vault.
+          PATH="${GITHUB_WORKSPACE}/tests/bats/helpers/bin:${stub_dir}:${PATH}"
+          export PATH
+          scripts/check_rendered_shell_templates.sh --all

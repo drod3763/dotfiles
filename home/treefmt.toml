@@ -52,6 +52,12 @@ includes = ["*.nix"]
 
 [formatter.toml]
 command = "taplo"
+excludes = [
+  # chezmoi modify templates: Go template source that renders to TOML, not TOML
+  # itself, so taplo can't parse them.
+  "home/private_dot_config/modify_private_dot_bunfig.toml",
+  "home/private_dot_config/worktrunk/modify_config.toml",
+]
 includes = ["*.toml"]
 options = ["format"]
 
