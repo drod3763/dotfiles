@@ -233,6 +233,12 @@ write_moshi_live() {
   [[ "${status}" -eq 0 ]]
 }
 
+@test "GIVEN managed settings on macOS EXPECT agents can write the treefmt cache" {
+  [[ "$(uname -s)" == "Darwin" ]] || skip "the treefmt cache entry is macOS only"
+  run jq -e '.sandbox.filesystem.allowWrite | index("~/Library/Caches/treefmt") != null' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
 @test "GIVEN a live allowRead entry the template doesn't list EXPECT it's replaced by the managed list" {
   live_file="${TEST_TMPDIR}/live.json"
   jq '.sandbox.filesystem.allowRead = ["~/.ssh"]' "${MANAGED_FILE}" >"${live_file}"

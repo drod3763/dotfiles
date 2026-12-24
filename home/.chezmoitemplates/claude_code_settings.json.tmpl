@@ -102,6 +102,7 @@
         "~/.config/chezmoi/chezmoi-agent.toml",
         "~/Projects"
 {{- if eq .chezmoi.os "darwin" }},
+        "~/Library/Caches/treefmt",
         {{ output "getconf" "DARWIN_USER_TEMP_DIR" | trim | toJson }}
 {{- end }}
       ],
