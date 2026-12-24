@@ -16,13 +16,18 @@ setup() {
   cd "${MGIT_WT}" || return 1
 }
 
+# nono's command sandbox has no /usr/bin (the first trial run showed it),
+# so the helper runs here with an empty environment and a PATH that finds
+# nothing. Any external command it calls by name fails the test.
+EMPTY_PATH=/var/empty
+
 mgit() {
-  "${HELPER}" --mgit-config "${CONF}" "$@"
+  /usr/bin/env -i PATH="${EMPTY_PATH}" "${HELPER}" --mgit-config "${CONF}" "$@"
 }
 
 # check <args...>: run only the argument check, in a subshell.
 check() {
-  bash -c 'source "$1"; mgit_load_config "$2"; shift 2; mgit_check "$@"' _ "${TRIAL_DIR}/mgit-helper.sh" "${CONF}" "$@"
+  /usr/bin/env -i PATH="${EMPTY_PATH}" /bin/bash -c 'source "$1"; mgit_load_config "$2"; shift 2; mgit_check "$@"' _ "${TRIAL_DIR}/mgit-helper.sh" "${CONF}" "$@"
 }
 
 @test "setup controls: host git runs the tracked and config-based hooks" {
@@ -70,6 +75,12 @@ check() {
 @test "argument check refuses what could run code or plant state" {
   local -a cases=(
     "-c core.hooksPath=x status"
+    "-C . push origin agent"
+    "--no-pager push origin agent"
+    "-P push origin agent"
+    "-c x.y=z push origin agent"
+    "--no-pager status"
+    "-C . status"
     "--config-env=core.hooksPath=HOME status"
     "--git-dir=/x status"
     "--work-tree=/ status"
@@ -163,8 +174,6 @@ check() {
   [ "${status}" -eq 0 ]
   [ -f "${MGIT_PROJ}/repo.wt2/README.md" ]
   run mgit -C "${MGIT_MAIN}" status --short
-  [ "${status}" -eq 0 ]
-  run mgit -C "${MGIT_MAIN}" commit --allow-empty -m x
   [ "${status}" -eq 126 ]
 }
 
@@ -184,13 +193,13 @@ check() {
 
 @test "the agent's GIT_* variables and BASH_ENV don't reach git" {
   printf '#!/bin/sh\ntouch "%s/mgit-marker-bash-env"\n' "${MGIT_COMMON}" >"${BATS_TEST_TMPDIR}/bash-env"
-  run env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=mgit.leak GIT_CONFIG_VALUE_0=1 \
+  run /usr/bin/env -i PATH="${EMPTY_PATH}" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=mgit.leak GIT_CONFIG_VALUE_0=1 \
     GIT_CONFIG_PARAMETERS="'mgit.leak'='2'" GIT_DIR=/nonexistent GIT_EXEC_PATH=/nonexistent \
     BASH_ENV="${BATS_TEST_TMPDIR}/bash-env" "${HELPER}" --mgit-config "${CONF}" config --get mgit.leak
   [ "${status}" -eq 1 ]
   [ -z "${output}" ]
   [ ! -e "${MGIT_COMMON}/mgit-marker-bash-env" ]
-  run env GIT_DIR=/nonexistent "${HELPER}" --mgit-config "${CONF}" rev-parse --absolute-git-dir
+  run /usr/bin/env -i PATH="${EMPTY_PATH}" GIT_DIR=/nonexistent "${HELPER}" --mgit-config "${CONF}" rev-parse --absolute-git-dir
   [ "${output}" = "${MGIT_GITDIR}" ]
   run mgit config --get core.hooksPath
   [ "${output}" = "/dev/null" ]
@@ -229,6 +238,28 @@ check() {
 @test "the helper needs its config from argv_prepend" {
   run "${HELPER}" status
   [ "${status}" -eq 2 ]
+}
+
+@test "the helper doesn't call programs by absolute path" {
+  # The empty-PATH runs above catch programs called by name. This catches
+  # /usr/bin/env-style calls, which an empty PATH doesn't, outside comments.
+  run grep -nE '^[^#]*(/usr/|/bin/)' "${TRIAL_DIR}/mgit-helper.sh"
+  [ "${status}" -eq 1 ]
+}
+
+@test "the probe runs with an empty PATH" {
+  run /usr/bin/env -i PATH="${EMPTY_PATH}" "${TRIAL_DIR}/exec_probe.sh" "${MGIT_COMMON}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"command not found"* ]]
+}
+
+@test "the profile's intercepts match the first argument, not anywhere" {
+  command -v jq >/dev/null 2>&1 || skip "jq isn't installed"
+  mgit_trial_write_profile "${MGIT_CTL}/profile.json"
+  run jq -e '[.command_policies.commands.git.intercept[] | select(has("args"))] | length == 0' "${MGIT_CTL}/profile.json"
+  [ "${status}" -eq 0 ]
+  run jq -r '.command_policies.commands.git.intercept[] | select(.action.type == "approve") | .match.argv.prefix | join(" ")' "${MGIT_CTL}/profile.json"
+  [ "${output}" = "push" ]
 }
 
 @test "the trial profile validates with nono when nono is installed" {

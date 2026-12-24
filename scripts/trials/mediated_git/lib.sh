@@ -124,6 +124,13 @@ mgit_regex_escape() {
 }
 
 # Writes the nono profile to $1. Needs jq.
+#
+# The intercepts use match.argv prefix rather than args, because args
+# matches anywhere in argv: in the first run, `git stash push` hit the push
+# rule. mgit-helper refuses every global option, so the agent's first
+# argument is always the subcommand. The respond rule for
+# mgit-intercept-probe lets the trial check, without a prompt, that the
+# prefix sees the agent's arguments and not the argv_prepend ones.
 mgit_trial_write_profile() {
   local out="$1" git_prefix wt_regex
   git_prefix="$(dirname -- "$(dirname -- "${MGIT_REAL_GIT}")")"
@@ -167,12 +174,16 @@ mgit_trial_write_profile() {
               sandbox: $base,
               intercept: [
                 {
-                  args: ["worktree", "add"],
+                  match: { argv: { prefix: ["mgit-intercept-probe"] } },
+                  action: { type: "respond", stdout: "mgit-intercepted\n" }
+                },
+                {
+                  match: { argv: { prefix: ["worktree", "add"] } },
                   action: { type: "passthrough" },
                   sandbox: ($base | .fs_write += [$proj])
                 },
                 {
-                  args: ["push"],
+                  match: { argv: { prefix: ["push"] } },
                   action: { type: "approve" },
                   sandbox: ($base | .fs_write += [$remote])
                 }

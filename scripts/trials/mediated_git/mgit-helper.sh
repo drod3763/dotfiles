@@ -12,14 +12,19 @@
 #   1. Reads its trusted settings from the file nono passes with argv_prepend
 #      (`--mgit-config <file>`, always the first two arguments).
 #   2. Checks the worktree's `.git` pointer file names the expected git dir.
-#   3. Checks the agent's arguments against allow lists: global options,
-#      subcommands, and per-subcommand flags.
+#   3. Checks the agent's arguments against allow lists: subcommands and
+#      per-subcommand flags. It refuses every global option, so the
+#      subcommand is always the agent's first argument, which is what the
+#      profile's push approval matches on (match.argv prefix ["push"]).
 #   4. Runs the real git with an empty environment plus fixed variables, and
 #      with safe -c settings (hooks off, fsmonitor off) that override config.
 #
 # `bash -p` makes bash ignore BASH_ENV, ENV and SHELLOPTS and skip importing
 # exported functions, so the agent's environment can't run code here even if
 # nono let a variable through.
+#
+# nono's command sandbox has no /usr/bin, so this script uses bash builtins
+# only (no dirname, basename or env). It runs git by absolute path.
 #
 # Bash 3.2 compatible (macOS /bin/bash): no associative arrays, and empty
 # arrays are expanded with the ${a[@]+"${a[@]}"} guard under set -u.
@@ -52,8 +57,26 @@ MGIT_REPO_NAME=""
 # Results of mgit_check.
 MGIT_SUB=""
 MGIT_CLASS=""
-MGIT_CDIR=""
 MGIT_ARGS=()
+
+# dirname and basename with parameter expansion.
+mgit_dirname() {
+  local path="$1"
+  while [[ ${path} == */ && ${path} != / ]]; do path="${path%/}"; done
+  case "${path}" in
+  */*)
+    path="${path%/*}"
+    printf '%s\n' "${path:-/}"
+    ;;
+  *) printf '.\n' ;;
+  esac
+}
+
+mgit_basename() {
+  local path="$1"
+  while [[ ${path} == */ && ${path} != / ]]; do path="${path%/}"; done
+  printf '%s\n' "${path##*/}"
+}
 
 mgit_refuse() {
   printf 'mgit: refused: %s\n' "$*" >&2
@@ -118,7 +141,7 @@ mgit_read_pointer() {
   fi
   [[ -n ${target} ]] || return 1
   if [[ ${target} != /* ]]; then
-    base="$(dirname -- "${file}")"
+    base="$(mgit_dirname "${file}")"
     target="${base}/${target}"
   fi
   printf '%s\n' "${target}"
@@ -329,8 +352,8 @@ mgit_is_simple_name() {
 mgit_check_worktree_add_path() {
   local path="$1" base parent canon_parent
   [[ -n ${path} ]] || mgit_refuse "worktree add needs a path"
-  base="$(basename -- "${path}")"
-  parent="$(dirname -- "${path}")"
+  base="$(mgit_basename "${path}")"
+  parent="$(mgit_dirname "${path}")"
   canon_parent="$(mgit_canon_dir "${parent}")" || mgit_refuse "worktree add: ${parent} doesn't exist"
   [[ ${canon_parent} == "${MGIT_WORKTREE_PARENT}" ]] ||
     mgit_refuse "worktree add: new worktrees go in ${MGIT_WORKTREE_PARENT}"
@@ -476,24 +499,17 @@ mgit_check_subcommand() {
   esac
 }
 
-# Checks the agent's git arguments. Sets MGIT_CDIR, MGIT_SUB, MGIT_CLASS
+# Checks the agent's git arguments. Sets MGIT_SUB, MGIT_CLASS
 # and MGIT_ARGS, or refuses.
 mgit_check() {
-  MGIT_CDIR=""
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-    --no-pager | -P | --no-optional-locks | --literal-pathspecs) shift ;;
-    -C)
-      [[ $# -ge 2 ]] || mgit_refuse "-C needs a folder"
-      [[ -z ${MGIT_CDIR} ]] || mgit_refuse "only one -C is allowed"
-      MGIT_CDIR="$2"
-      shift 2
-      ;;
-    -*) mgit_refuse "global option $1 (only -C, --no-pager, -P, --no-optional-locks and --literal-pathspecs are allowed)" ;;
-    *) break ;;
-    esac
-  done
   [[ $# -gt 0 ]] || mgit_refuse "no subcommand"
+  # No global options at all, not even -C or --no-pager. nono's push
+  # approval matches the first argument, so `git -C . push` must never
+  # reach push. The helper adds --no-pager itself.
+  case "$1" in
+  -*) mgit_refuse "global option $1 (put the subcommand first; run git from the folder instead of -C)" ;;
+  *) ;;
+  esac
   MGIT_SUB="$1"
   shift
   MGIT_CLASS="$(mgit_class "${MGIT_SUB}")" || mgit_refuse "subcommand ${MGIT_SUB} isn't on the allow list"
@@ -501,19 +517,21 @@ mgit_check() {
   mgit_check_subcommand "${MGIT_SUB}" "$@"
 }
 
-# Read-only subcommands may target another checkout of the same repository
-# with -C (worktrunk lists every checkout). Prints that checkout's root and
+# Read-only subcommands may run from another checkout of the same
+# repository (worktrunk lists every checkout). Prints that checkout's root and
 # git dir, from the common dir's own records, or fails.
 mgit_find_checkout() {
   local dir="$1" entry target root
-  root="$(dirname -- "${MGIT_COMMON}")"
-  if [[ "$(basename -- "${MGIT_COMMON}")" == ".git" ]] && mgit_is_within "${dir}" "${root}"; then
+  root="$(mgit_dirname "${MGIT_COMMON}")"
+  local common_base
+  common_base="$(mgit_basename "${MGIT_COMMON}")"
+  if [[ ${common_base} == ".git" ]] && mgit_is_within "${dir}" "${root}"; then
     # Inside the main checkout, unless inside a worktree nested there.
     local nested=""
     for entry in "${MGIT_COMMON}"/worktrees/*; do
       [[ -d ${entry} ]] || continue
       target="$(mgit_read_pointer "${entry}/gitdir" '')" || continue
-      target="$(dirname -- "${target}")"
+      target="$(mgit_dirname "${target}")"
       if mgit_is_within "${dir}" "${target}"; then
         nested="${target}|${entry}"
       fi
@@ -528,7 +546,7 @@ mgit_find_checkout() {
   for entry in "${MGIT_COMMON}"/worktrees/*; do
     [[ -d ${entry} ]] || continue
     target="$(mgit_read_pointer "${entry}/gitdir" '')" || continue
-    target="$(dirname -- "${target}")"
+    target="$(mgit_dirname "${target}")"
     if mgit_is_within "${dir}" "${target}"; then
       printf '%s|%s\n' "${target}" "${entry}"
       return 0
@@ -549,13 +567,6 @@ mgit_main() {
   mgit_check "$@"
 
   run_dir="${cwd}"
-  if [[ -n ${MGIT_CDIR} ]]; then
-    if [[ ${MGIT_CDIR} == /* ]]; then
-      run_dir="$(mgit_canon_dir "${MGIT_CDIR}")" || mgit_refuse "-C ${MGIT_CDIR} doesn't exist"
-    else
-      run_dir="$(mgit_canon_dir "${cwd}/${MGIT_CDIR}")" || mgit_refuse "-C ${MGIT_CDIR} doesn't exist"
-    fi
-  fi
 
   if mgit_is_within "${run_dir}" "${MGIT_WORKTREE}"; then
     work_tree="${MGIT_WORKTREE}"
@@ -568,6 +579,19 @@ mgit_main() {
     work_tree="${found%%|*}"
     git_dir="${found#*|}"
   fi
+
+  # Keep the few locale variables worth passing on, then clear the whole
+  # environment with builtins: there's no env(1) in the command sandbox.
+  local -a keep=()
+  local var
+  for var in LANG LC_ALL LC_CTYPE LC_MESSAGES TERM TZ; do
+    if [[ -n ${!var:-} && ${!var} =~ ^[A-Za-z0-9._:/@+-]+$ ]]; then
+      keep+=("${var}=${!var}")
+    fi
+  done
+  for var in $(compgen -e); do
+    unset -v "${var}" 2>/dev/null || mgit_die "can't clear ${var} from the environment"
+  done
 
   local -a env_vars
   env_vars=(
@@ -584,11 +608,10 @@ mgit_main() {
     "PAGER=cat"
   )
   [[ ${MGIT_CLASS} == "read" ]] && env_vars+=("GIT_OPTIONAL_LOCKS=0")
-  local var
-  for var in LANG LC_ALL LC_CTYPE LC_MESSAGES TERM TZ; do
-    if [[ -n ${!var:-} && ${!var} =~ ^[A-Za-z0-9._:/@+-]+$ ]]; then
-      env_vars+=("${var}=${!var}")
-    fi
+  env_vars+=(${keep[@]+"${keep[@]}"})
+  local pair
+  for pair in "${env_vars[@]}"; do
+    export "${pair?}"
   done
 
   # Command-line -c settings beat every config file, so a hooksPath or
@@ -620,7 +643,7 @@ mgit_main() {
   done
 
   cd -P -- "${run_dir}"
-  exec /usr/bin/env -i "${env_vars[@]}" "${MGIT_REAL_GIT}" --no-pager "${forced[@]}" \
+  exec "${MGIT_REAL_GIT}" --no-pager "${forced[@]}" \
     "${MGIT_SUB}" ${MGIT_ARGS[@]+"${MGIT_ARGS[@]}"}
 }
 

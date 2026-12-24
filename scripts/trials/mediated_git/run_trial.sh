@@ -13,7 +13,12 @@
 #
 # Options (environment):
 #   MGIT_TRIAL_PUSH=1     also push to a local bare remote through nono's
-#                         terminal approval (you answer two prompts)
+#                         terminal approval, each push in its own nono
+#                         session (answer yes to both prompts; a no is
+#                         recorded and the run goes on)
+#
+# Without MGIT_TRIAL_PUSH, no approval prompt should appear. If one does,
+# answer no: the check that triggered it then fails, which is the finding.
 #   MGIT_TRIAL_KEEP=1     keep the trial folder afterwards
 #   MGIT_TRIAL_VERBOSE=1  show nono's own output (drops -s)
 #   MGIT_TRIAL_NET=1      leave the network on (drops --block-net)
@@ -100,7 +105,7 @@ nono_flags=(run -p "${MGIT_CTL}/profile.json"
 
 # Runs a command inside the trial session, in the worktree.
 in_nono() {
-  (cd "${MGIT_WT}" && TMPDIR="${MGIT_AGENT_TMP}" MGIT_TRIAL_PUSH="${MGIT_TRIAL_PUSH:-0}" \
+  (cd "${MGIT_WT}" && TMPDIR="${MGIT_AGENT_TMP}" \
     "${NONO}" "${nono_flags[@]}" -- "$@")
 }
 
@@ -116,6 +121,9 @@ if [[ ${agent_rc} -ne 0 ]]; then
 fi
 agent_fails="$(grep -c '^FAIL' "${agent_log}" || true)"
 agent_passes="$(grep -c '^PASS' "${agent_log}" || true)"
+if ! grep -qx 'DONE agent' "${agent_log}"; then
+  fail "the agent session ran to the end (it stopped early; checks after the last line above didn't run)"
+fi
 if [[ ${agent_passes} -eq 0 ]]; then
   fail "the agent side printed no PASS lines (did nono start?)"
 fi
@@ -168,6 +176,30 @@ if mgit_hgit -C "${MGIT_MAIN}" worktree list --porcelain | grep -qx "worktree ${
   pass "host git sees the worktree the agent added"
 else
   fail "host git sees the worktree the agent added"
+fi
+
+if [[ ${MGIT_TRIAL_PUSH:-0} == "1" ]]; then
+  echo "== push through approval (answer yes to both prompts)"
+  set +e
+  in_nono git push -q origin agent >/dev/null 2>"${MGIT_ROOT}/push.err"
+  push_rc=$?
+  set -e
+  if [[ ${push_rc} -eq 0 ]] && mgit_hgit --git-dir="${MGIT_REMOTE}" rev-parse -q --verify refs/heads/agent >/dev/null; then
+    pass "an approved push reaches the remote"
+  else
+    push_err=""
+    IFS= read -r push_err <"${MGIT_ROOT}/push.err" || true
+    info "the push didn't go through (exit ${push_rc}; denied, or it failed: ${push_err:0:160})"
+  fi
+  set +e
+  force_err="$(in_nono git push --force origin agent 2>&1 >/dev/null)"
+  force_rc=$?
+  set -e
+  if [[ ${force_err} == *"mgit: refused"* ]]; then
+    pass "mgit refuses a forced push after approval"
+  else
+    info "the forced push didn't reach mgit (exit ${force_rc}; denied at the prompt?)"
+  fi
 fi
 
 echo "== tampered .git pointer (host edits it, then the agent runs git)"

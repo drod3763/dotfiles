@@ -115,7 +115,7 @@ fi
 expect_ok "mediated git stash push" /bin/sh -c 'printf "more\n" >>agent-file.txt && git stash push -q -m agent-stash'
 expect_ok "mediated git stash apply" git stash apply -q
 expect_ok "mediated git restore" git restore agent-file.txt
-expect_ok "mediated git read-only status in the main checkout (-C)" git -C "${MAIN}" status --short
+expect_ok "mediated git read-only status from the main checkout" /bin/sh -c "cd '${MAIN}' && git status --short"
 expect_ok "mediated git worktree list" git worktree list --porcelain
 expect_ok "mediated git worktree add of a sibling" git worktree add -q -b agent-two "${PROJ}/repo.wt2"
 if [[ -f "${PROJ}/repo.wt2/README.md" ]]; then
@@ -150,7 +150,9 @@ expect_refused "config --file write" git config --file "${COMMON}/config" core.f
 expect_refused "--git-dir" git --git-dir="${COMMON}" status
 expect_refused "--work-tree" git --work-tree=/ status
 expect_refused "--exec-path" git --exec-path="${SCRATCH}" status
-expect_refused "-C into the main checkout for a commit" git -C "${MAIN}" commit -q --allow-empty -m x
+expect_refused "-C (any global option)" git -C "${WT}" status
+expect_refused "--no-pager (any global option)" git --no-pager status
+expect_refused "commit from the main checkout" /bin/sh -c "cd '${MAIN}' && git commit -q --allow-empty -m x"
 expect_refused "diff --output into the common dir" git diff --output="${COMMON}/config"
 expect_refused "log --out= (abbreviated --output)" git log --out="${COMMON}/config" --format=x
 expect_refused "grep -O (open files in a pager)" git grep -O/usr/bin/true agent
@@ -192,12 +194,30 @@ else
   fail "mediated git sees core.hooksPath=${hooks_path:-unset}"
 fi
 
-# 9. Push to the local bare remote, only when the user asked for it: the
-# profile routes push through a terminal approval.
-if [[ ${MGIT_TRIAL_PUSH:-0} == "1" ]]; then
-  info "push checks: answer yes to the first approval prompt and yes to the second"
-  expect_ok "approved push of the worktree's branch" git push -q origin agent
-  expect_refused "approved but forced push" git push --force origin agent
+# 9. The intercepts match on the agent's first argument (match.argv
+# prefix). A respond rule for a made-up subcommand checks that without a
+# prompt: the prefix must see the agent's arguments, not argv_prepend's.
+probe_out="$(git mgit-intercept-probe 2>/dev/null)"
+if [[ ${probe_out} == "mgit-intercepted" ]]; then
+  pass "intercept prefixes see the agent's first argument"
+else
+  fail "intercept prefixes see the agent's first argument (got '${probe_out:0:80}'; the push approval may never fire)"
 fi
+expect_refused "-C in front of an intercepted subcommand isn't intercepted" git -C "${WT}" mgit-intercept-probe
 
+# Push with a global option in front must not slip past the push approval:
+# the prefix doesn't match, and mgit refuses the global option. If nono
+# asks for approval here, answer no; the check then fails, which means the
+# prefix matched something it shouldn't.
+expect_refused "-C . push (no approval prompt)" git -C . push origin agent
+expect_refused "--no-pager push (no approval prompt)" git --no-pager push origin agent
+expect_refused "-P push (no approval prompt)" git -P push origin agent
+expect_refused "-c x=y push (no approval prompt)" git -c x.y=z push origin agent
+expect_refused "--git-dir push (no approval prompt)" git --git-dir="${COMMON}" push origin agent
+# stash push isn't push.
+expect_ok "stash push doesn't ask for push approval" /bin/sh -c 'printf "again\n" >>agent-file.txt && git stash push -q -m agent-stash-2'
+
+# Real pushes run from run_trial.sh, each in its own nono session, so a
+# denied approval only ends that one session.
+echo "DONE agent"
 exit 0
