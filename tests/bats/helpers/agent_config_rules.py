@@ -28,12 +28,12 @@ TOKEN = re.compile(
 
 
 def fake_op_secrets():
-    """The secrets the fake op returns. One in the output means that a real
-    apply writes the real token there, whatever its format."""
+    """The secrets the fake op returns, with their labels. One in the output
+    means that a real apply writes the real token there, whatever its format."""
     out = subprocess.run(
         [REPO / "tests/bats/helpers/bin/op", "item", "get", "any"], check=True, capture_output=True, text=True
     ).stdout
-    return [f["value"] for f in json.loads(out)["fields"] if f["label"] not in ("email", "username")]
+    return {f["value"]: f["label"] for f in json.loads(out)["fields"] if f["label"] not in ("email", "username")}
 
 
 SECRETS = fake_op_secrets()
@@ -44,15 +44,16 @@ def load(profile, name):
 
 
 def tidy(value):
-    """Writes the home directory and 1Password values the way the allow list does."""
+    """Writes the home directory and 1Password values the way the allow list
+    does. Each secret keeps its label, so one can't stand in for another."""
     if isinstance(value, dict):
         return {k: tidy(v) for k, v in value.items()}
     if isinstance(value, list):
         return [tidy(v) for v in value]
     if isinstance(value, str):
         value = value.replace(HOME, "~")
-        for secret in SECRETS:
-            value = value.replace(secret, "<1password>")
+        for secret, label in SECRETS.items():
+            value = value.replace(secret, f"<1password: {label}>")
     return value
 
 

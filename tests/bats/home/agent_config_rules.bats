@@ -173,6 +173,11 @@ expect_caught() {
   expect_caught mcp-servers personal/claude.json 'del(.mcpServers.github)' "'github' is unused"
 }
 
+@test "GIVEN a token sent to another MCP server EXPECT the MCP rule catches it" {
+  expect_caught mcp-servers work/claude.json '.mcpServers.launchdarkly.args[6] = "ghp_mock"' "'launchdarkly' differs"
+  expect_caught mcp-servers work/cursor-mcp.json '.mcpServers.github.headers.Authorization = "Bearer ld_mock"' "'github' differs"
+}
+
 @test "GIVEN an MCP URL without https EXPECT the MCP rule catches it" {
   jq '.mcpServers.notion.url = "http://mcp.notion.com/mcp" | .mcpServers["azure-devops"].args += ["http://example.com"]' \
     "${BATS_FILE_TMPDIR}/rendered/work/claude.json" >"${RENDERED}/work/claude.json"

@@ -6,8 +6,8 @@
 # entry the config no longer uses fails too, so nothing stays approved after
 # it's gone.
 #
-# "~" stands for the home directory, and "<1password>" for a value chezmoi
-# reads from 1Password.
+# "~" stands for the home directory, and "<1password: label>" for the value
+# chezmoi reads from the 1Password field with that label.
 
 [sandbox]
 # Commands Claude runs outside its sandbox.
@@ -46,7 +46,7 @@ headersHelper = "~/bin/gh-agent-mcp-headers"
 [mcp.work.github]
 type = "http"
 url = "https://api.githubcopilot.com/mcp/"
-headers = { Authorization = "Bearer <1password>" }
+headers = { Authorization = "Bearer <1password: github mcp pat>" }
 
 [mcp.work.notion]
 type = "http"
@@ -67,7 +67,7 @@ args = [
   "--scope",
   "read",
   "--api-key",
-  "<1password>",
+  "<1password: launchdarkly reader token>",
 ]
 env = {}
 
