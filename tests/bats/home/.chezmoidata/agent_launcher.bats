@@ -306,6 +306,20 @@ writable() {
   done
 }
 
+# A nested reftable repository keeps its refs in one reftable folder the root
+# grant opens, so its outside checkouts' branches can't be protected either.
+@test "GIVEN a nested reftable repository EXPECT the launcher refuses" {
+  local lib="${APP}/vendor/lib"
+  mkdir -p "${lib}"
+  git init -q --ref-format=reftable "${lib}"
+  git -C "${lib}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "${lib}" worktree add -q "${FAKE_HOME}/Projects/lib.wt" -b lwt
+  run --separate-stderr agent_in "${APP}" claude
+  [ "${status}" -eq 1 ]
+  [[ ${stderr} == *"${lib}"*"reftable"* ]]
+  [[ ${output} != *"nono run"* ]]
+}
+
 @test "GIVEN the main checkout and a sibling's packed branch EXPECT packed-refs is denied, and only then" {
   git -C "${APP}" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   run --separate-stderr agent_in "${APP}" claude

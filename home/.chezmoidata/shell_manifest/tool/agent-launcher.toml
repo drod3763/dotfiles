@@ -307,6 +307,12 @@ agent() {
     # Its worktrees outside the root get the same protection as the launch
     # repository's (below), once per shared git dir the root grant opens.
     if [[ ${nested_common} == "${root}"/* && ${inv_commons[(Ie)${nested_common}]} -eq 0 ]]; then
+      # Its refs would sit in one reftable folder the root grant opens, out of
+      # reach of the per-branch denies, as for the launch repository above.
+      if [[ "$(command git -C "${nested:h}" config --get extensions.refStorage 2>/dev/null)" == reftable ]]; then
+        print -u2 "agent: the nested repository ${nested:h} uses git's reftable ref storage, which the launcher doesn't support."
+        return 1
+      fi
       inv_dirs+=("${nested:h}")
       inv_commons+=("${nested_common}")
     fi
