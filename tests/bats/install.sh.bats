@@ -6,7 +6,10 @@ setup() {
 
   TEST_TMPDIR="$(mktemp -d)"
   MOCK_BIN_DIR="${TEST_TMPDIR}/bin"
-  mkdir -p "${MOCK_BIN_DIR}"
+  # install.sh bootstraps chezmoi into ${HOME}/.local/bin, so never run it
+  # against the real home.
+  export HOME="${TEST_TMPDIR}/home"
+  mkdir -p "${MOCK_BIN_DIR}" "${HOME}"
 
   cat > "${MOCK_BIN_DIR}/uname" <<'EOF'
 #!/usr/bin/env bash
@@ -285,15 +288,17 @@ teardown() {
   run bash "${INSTALL_SCRIPT}"
 
   [ "${status}" -eq 0 ]
+  [ -x "${TEST_TMPDIR}/home/.local/bin/chezmoi" ]
   run grep -q '^init --source=' "${MOCK_CHEZMOI_CALLS_FILE}"
   [ "${status}" -eq 0 ]
 }
 
-@test "GIVEN install script executed from stdin EXPECT installer initializes chezmoi with SSH" {
+@test "GIVEN install script executed from stdin EXPECT installer initializes chezmoi over HTTPS" {
   run bash -s -- < "${INSTALL_SCRIPT}"
 
   [ "${status}" -eq 0 ]
-  run grep -q '^init --ssh drod3763$' "${MOCK_CHEZMOI_CALLS_FILE}"
+  # A new machine has no SSH keys yet, so the first clone can't use --ssh.
+  run grep -q '^init drod3763$' "${MOCK_CHEZMOI_CALLS_FILE}"
   [ "${status}" -eq 0 ]
 }
 

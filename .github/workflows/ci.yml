@@ -90,16 +90,7 @@ jobs:
         run: scripts/ci/write_chezmoi_config.sh
 
       - name: Bats suite
-        # Some tests fail on a clean runner today
-        # (https://github.com/drod3763/dotfiles/issues/171). They're listed in
-        # .github/ci/known-bats-failures.txt; any other failure fails the job.
-        run: |
-          tap="${RUNNER_TEMP}/bats.tap"
-          set +e
-          mise exec -- scripts/run_bats_tests.sh 2>&1 | tee "${tap}"
-          bats_status="${PIPESTATUS[0]}"
-          set -e
-          scripts/ci/check_bats_baseline.sh "${tap}" .github/ci/known-bats-failures.txt "${bats_status}"
+        run: mise exec -- scripts/run_bats_tests.sh
 
   template-lint:
     name: Rendered shell-template lint (personal=${{ matrix.personal }})

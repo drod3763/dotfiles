@@ -252,7 +252,7 @@ fi
 
 ## Testing Approach
 
-- Bats suite: `scripts/run_bats_tests.sh` (runs `bats -r tests/bats`; see the `testing` skill)
+- Bats suite: `scripts/run_bats_tests.sh` (runs `bats -r tests/bats`; see the `testing` skill). It fails if anything in the real `~/.local/bin` changes during the run, so tests that run scripts writing under `$HOME` must set a temp `HOME`
 - Rendered shell-template lint: `scripts/check_rendered_shell_templates.sh` (also in `.githooks/pre-commit`)
 - Template validation via `chezmoi execute-template`
 - Dry-run with `chezmoi apply --dry-run`
