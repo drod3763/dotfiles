@@ -1,15 +1,16 @@
 {{- /* How the GitHub MCP server authenticates. Agents can read the MCP
-configs, so on personal machines the connector may reach no further than gh
-and git do in an agent shell:
+  configs, so on personal machines the connector may reach no further than gh
+  and git do in an agent shell:
   agent  personal Mac in 1Password account mode: the agent PAT, read at
-         connect time from ~/.config/gh-agent/token.
+  connect time from ~/.config/gh-agent/token.
   none   any other personal machine, such as a Mac still bootstrapping with a
-         service account: no GitHub server, since the agent PAT isn't there.
-  pat    work machines: the dedicated MCP PAT. */ -}}
+  service account: no GitHub server, since the agent PAT isn't there.
+  pat    work machines: the dedicated MCP PAT. */
+-}}
 {{- if not .personal -}}
-pat
+  pat
 {{- else if and (eq .chezmoi.os "darwin") (eq .chezmoi.config.onepassword.mode "account") -}}
-agent
+  agent
 {{- else -}}
-none
+  none
 {{- end -}}

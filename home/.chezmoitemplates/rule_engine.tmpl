@@ -1,144 +1,144 @@
 {{- $ctx := .context -}}
 {{- $rules := list -}}
 {{- if hasKey . "rules" -}}
-{{- $rules = .rules -}}
+  {{- $rules = .rules -}}
 {{- end -}}
 {{- $valueKey := "values" -}}
 {{- if hasKey . "valueKey" -}}
-{{- $valueKey = .valueKey -}}
+  {{- $valueKey = .valueKey -}}
 {{- end -}}
 {{- $listKeys := list -}}
 {{- if hasKey . "listKeys" -}}
-{{- $listKeys = .listKeys -}}
+  {{- $listKeys = .listKeys -}}
 {{- end -}}
 {{- $mapKeys := list -}}
 {{- if hasKey . "mapKeys" -}}
-{{- $mapKeys = .mapKeys -}}
+  {{- $mapKeys = .mapKeys -}}
 {{- end -}}
 {{- $out := dict -}}
 {{- if hasKey . "seed" -}}
-{{- $out = merge (dict) .seed -}}
+  {{- $out = merge (dict) .seed -}}
 {{- end -}}
 
 {{- range $rules -}}
-{{- $rule := . -}}
-{{- $ok := true -}}
-{{- if and $ok (hasKey $rule "when_os") -}}
-{{- if ne $ctx.chezmoi.os $rule.when_os -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_shell") -}}
-{{- if ne $ctx.shell $rule.when_shell -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_tool") -}}
-{{- if not (lookPath $rule.when_tool) -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_tools") -}}
-{{- range $rule.when_tools -}}
-{{- if not (lookPath .) -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_not_personal") -}}
-{{- if and $rule.when_not_personal $ctx.personal -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_personal") -}}
-{{- if and $rule.when_personal (not $ctx.personal) -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_transient") -}}
-{{- if ne $ctx.transient $rule.when_transient -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_not_transient") -}}
-{{- if and $rule.when_not_transient $ctx.transient -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_stat") -}}
-{{- if not (stat $rule.when_stat) -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_active_cask") -}}
-{{- if not (has $rule.when_active_cask ($ctx.activeCasks | default (list))) -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_not_active_cask") -}}
-{{- if has $rule.when_not_active_cask ($ctx.activeCasks | default (list)) -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_active_casks") -}}
-{{- $matched := false -}}
-{{- range $rule.when_active_casks -}}
-{{- if has . ($ctx.activeCasks | default (list)) -}}
-{{- $matched = true -}}
-{{- end -}}
-{{- end -}}
-{{- if not $matched -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_active_brew") -}}
-{{- if not (has $rule.when_active_brew ($ctx.activeBrews | default (list))) -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_not_active_brew") -}}
-{{- if has $rule.when_not_active_brew ($ctx.activeBrews | default (list)) -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
-{{- if and $ok (hasKey $rule "when_active_brews") -}}
-{{- $matched := false -}}
-{{- range $rule.when_active_brews -}}
-{{- if has . ($ctx.activeBrews | default (list)) -}}
-{{- $matched = true -}}
-{{- end -}}
-{{- end -}}
-{{- if not $matched -}}
-{{- $ok = false -}}
-{{- end -}}
-{{- end -}}
+  {{- $rule := . -}}
+  {{- $ok := true -}}
+  {{- if and $ok (hasKey $rule "when_os") -}}
+    {{- if ne $ctx.chezmoi.os $rule.when_os -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_shell") -}}
+    {{- if ne $ctx.shell $rule.when_shell -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_tool") -}}
+    {{- if not (lookPath $rule.when_tool) -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_tools") -}}
+    {{- range $rule.when_tools -}}
+      {{- if not (lookPath .) -}}
+        {{- $ok = false -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_not_personal") -}}
+    {{- if and $rule.when_not_personal $ctx.personal -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_personal") -}}
+    {{- if and $rule.when_personal (not $ctx.personal) -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_transient") -}}
+    {{- if ne $ctx.transient $rule.when_transient -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_not_transient") -}}
+    {{- if and $rule.when_not_transient $ctx.transient -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_stat") -}}
+    {{- if not (stat $rule.when_stat) -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_active_cask") -}}
+    {{- if not (has $rule.when_active_cask ($ctx.activeCasks | default (list))) -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_not_active_cask") -}}
+    {{- if has $rule.when_not_active_cask ($ctx.activeCasks | default (list)) -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_active_casks") -}}
+    {{- $matched := false -}}
+    {{- range $rule.when_active_casks -}}
+      {{- if has . ($ctx.activeCasks | default (list)) -}}
+        {{- $matched = true -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if not $matched -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_active_brew") -}}
+    {{- if not (has $rule.when_active_brew ($ctx.activeBrews | default (list))) -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_not_active_brew") -}}
+    {{- if has $rule.when_not_active_brew ($ctx.activeBrews | default (list)) -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and $ok (hasKey $rule "when_active_brews") -}}
+    {{- $matched := false -}}
+    {{- range $rule.when_active_brews -}}
+      {{- if has . ($ctx.activeBrews | default (list)) -}}
+        {{- $matched = true -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if not $matched -}}
+      {{- $ok = false -}}
+    {{- end -}}
+  {{- end -}}
 
-{{- if $ok -}}
-{{- if hasKey $rule $valueKey -}}
-{{- $values := (get $rule $valueKey | default (dict)) -}}
-{{- range (keys $values) -}}
-{{- $_ := set $out . (get $values .) -}}
-{{- end -}}
-{{- end -}}
+  {{- if $ok -}}
+    {{- if hasKey $rule $valueKey -}}
+      {{- $values := (get $rule $valueKey | default (dict)) -}}
+      {{- range (keys $values) -}}
+        {{- $_ := set $out . (get $values .) -}}
+      {{- end -}}
+    {{- end -}}
 
-{{- range $listKey := $listKeys -}}
-{{- if hasKey $rule $listKey -}}
-{{- $existing := get $out $listKey | default (list) -}}
-{{- $_ := set $out $listKey (concat $existing (get $rule $listKey)) -}}
-{{- end -}}
-{{- end -}}
+    {{- range $listKey := $listKeys -}}
+      {{- if hasKey $rule $listKey -}}
+        {{- $existing := get $out $listKey | default (list) -}}
+        {{- $_ := set $out $listKey (concat $existing (get $rule $listKey)) -}}
+      {{- end -}}
+    {{- end -}}
 
-{{- range $mapKey := $mapKeys -}}
-{{- if hasKey $rule $mapKey -}}
-{{- $existing := get $out $mapKey | default (dict) -}}
-{{- $incoming := (get $rule $mapKey | default (dict)) -}}
-{{- range (keys $incoming) -}}
-{{- $_ := set $existing . (get $incoming .) -}}
-{{- end -}}
-{{- $_ := set $out $mapKey $existing -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
+    {{- range $mapKey := $mapKeys -}}
+      {{- if hasKey $rule $mapKey -}}
+        {{- $existing := get $out $mapKey | default (dict) -}}
+        {{- $incoming := (get $rule $mapKey | default (dict)) -}}
+        {{- range (keys $incoming) -}}
+          {{- $_ := set $existing . (get $incoming .) -}}
+        {{- end -}}
+        {{- $_ := set $out $mapKey $existing -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
 
 {{- $out | toJson -}}

@@ -2,5 +2,5 @@
 {{ $aliases := merge (dict) ($shellManifest.aliases | default (dict)) -}}
 
 {{ range (keys $aliases | sortAlpha | uniq) -}}
-alias {{ . }}='{{ get $aliases . }}'
+  alias {{ . }}='{{ get $aliases . }}'
 {{ end -}}

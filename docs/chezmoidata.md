@@ -98,6 +98,7 @@ Collision behavior:
    - MAS app: `home/.chezmoidata/shell_manifest/mas/<app>.toml`
    - tap: `home/.chezmoidata/shell_manifest/taps/<tap>.toml`
    - tool/formula: `home/.chezmoidata/shell_manifest/tool/<tool>.toml`
+
    Place the package block at the top of the file.
 
 Example:

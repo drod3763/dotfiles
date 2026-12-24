@@ -74,14 +74,14 @@ Create Azure DevOps tasks from plan file todos and link them to a parent work it
 
 - **Missing plan file**: Prompt user again with available files listed, or exit gracefully
 - **Invalid work item ID**: Validate before proceeding, prompt for correct ID
-- **Azure DevOps API errors**: 
+- **Azure DevOps API errors**:
   - Log specific error messages
   - Continue with remaining tasks
   - Report partial success clearly
-- **Parsing errors**: 
+- **Parsing errors**:
   - Display clear error message about what went wrong
   - Suggest checking file format
-- **Partial failures**: 
+- **Partial failures**:
   - Report which tasks succeeded and which failed
   - Provide actionable error messages
   - Allow user to retry failed operations

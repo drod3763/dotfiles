@@ -9,7 +9,8 @@
   "mas_app_names" (dict)
   "linux_packages" (list)
   "active_config_paths" (list)
-  "inactive_config_paths" (list) -}}
+  "inactive_config_paths" (list)
+-}}
 {{- $ctx := . -}}
 
 {{- $packagesRaw := (.package_catalog.packages | default (dict)) -}}
