@@ -56,7 +56,10 @@ render_template() {
   [ "${status}" -eq 0 ]
   run jq -e '.enabledPlugins."cloudflare@cloudflare" == true' "${plugin_json}"
   [ "${status}" -eq 0 ]
-  run jq -e '.enabledPlugins."marketplace@agentic-tools" == true' "${plugin_json}"
+  # Project scoped, so it's installed but stays out of the global settings.
+  run jq -e '.active_plugins | index("marketplace@agentic-tools") != null' "${plugin_json}"
+  [ "${status}" -eq 0 ]
+  run jq -e '.enabledPlugins."marketplace@agentic-tools" == null' "${plugin_json}"
   [ "${status}" -eq 0 ]
   run jq -e '.enabledPlugins."arcus-build@arcus" == null' "${plugin_json}"
   [ "${status}" -eq 0 ]

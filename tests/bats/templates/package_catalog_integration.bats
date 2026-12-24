@@ -10,8 +10,9 @@ setup() {
   TEST_TMPDIR="$(mktemp -d)"
   MOCK_BIN_DIR="${TEST_TMPDIR}/bin"
   mkdir -p "${MOCK_BIN_DIR}"
-  touch "${MOCK_BIN_DIR}/saml2aws"
-  chmod +x "${MOCK_BIN_DIR}/saml2aws"
+  # Templates gate sections on these being on PATH; they're never run.
+  touch "${MOCK_BIN_DIR}/saml2aws" "${MOCK_BIN_DIR}/claude"
+  chmod +x "${MOCK_BIN_DIR}/saml2aws" "${MOCK_BIN_DIR}/claude"
   export PATH="${MOCK_BIN_DIR}:${PATH}"
 }
 
