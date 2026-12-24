@@ -83,7 +83,7 @@ jobs:
         run: brew install chezmoi bats-core
 
       - name: Write a test-data chezmoi config
-        run: .github/ci/write-chezmoi-config.sh
+        run: scripts/ci/write_chezmoi_config.sh
 
       - name: Bats suite
         # Some tests fail on a clean runner today
@@ -123,7 +123,7 @@ jobs:
       - name: Write a test-data chezmoi config
         env:
           PERSONAL: ${{ matrix.personal }}
-        run: .github/ci/write-chezmoi-config.sh "${PERSONAL}"
+        run: scripts/ci/write_chezmoi_config.sh "${PERSONAL}"
 
       - name: Lint every rendered script template
         env:
