@@ -55,41 +55,102 @@ command = "taplo"
 excludes = [
   # chezmoi modify templates: Go template source that renders to TOML, not TOML
   # itself, so taplo can't parse them.
+  # Covered by tests/bats/home/private_dot_config/npm/npmrc.bats.
   "home/private_dot_config/modify_private_dot_bunfig.toml",
+  # Covered by tests/bats/home/private_dot_config/worktrunk/modify_config_copy_ignored.bats.
   "home/private_dot_config/worktrunk/modify_config.toml",
 ]
 includes = ["*.toml"]
 options = ["format"]
 
+# Runs the prettier that `bun install` put in node_modules, on bun because
+# mise.toml has no node. Don't use bunx: treefmt closes stdin and stdout, and bunx
+# then exits 1 and prints nothing.
 [formatter.prettier]
-command = "bunx"
-includes = ["*.json", "*.jsonc", "*.md", "*.mdc", "*.yaml", "*.yml"]
-options = ["prettier", "--write"]
-
-[formatter.go-template]
-command = "bunx"
+command = "bun"
 excludes = [
-  "home/private_dot_config/git/config.tmpl",
-  # Render-only shell templates: prettier reflows shell runs as prose and breaks
-  # the rendered output. Keep them out of the go-template formatter.
-  "home/private_dot_config/zsh/dot_zshrc.tmpl",
-  "home/.chezmoitemplates/bindkeys.tmpl",
-  # Shell-producing lifecycle scripts: same prose-reflow breakage as above, and
-  # redirects like `>/dev/null 2>&1; then` crash prettier's go-template parser.
+  # chezmoi modify template: Go template source that renders to JSON.
+  # Covered by tests/bats/templates/claude_code_manifest.bats.
+  "home/private_dot_config/claude/plugins/modify_installed_plugins.json",
+  # Third-party extensions, each signed by its _Signature.plist. Reformatting a
+  # file could invalidate the signature. No test covers them.
+  "home/private_Library/private_Application Support/PopClip/Extensions/**",
+  # Cursor's own skills. They nest escaped code fences, which prettier reads as
+  # prose, so it strips the indentation from the code examples. No test covers
+  # them.
+  "home/dot_cursor/skills-cursor/create-rule/SKILL.md",
+  "home/dot_cursor/skills-cursor/create-skill/SKILL.md",
+  # Plain Markdown that still needs one prettier run: agent sandboxes can't write
+  # to .claude/skills. Format both outside a sandbox, then drop these two lines.
+  ".claude/skills/template-formatter/SKILL.md",
+  ".claude/skills/testing/SKILL.md",
+]
+includes = ["*.json", "*.jsonc", "*.md", "*.mdc", "*.yaml", "*.yml"]
+options = ["node_modules/prettier/bin/prettier.cjs", "--write"]
+
+# prettier treats everything outside {{ }} as HTML-like prose: it joins and indents
+# lines. That's harmless where the template trims its whitespace, but it changes
+# the output of the files below. Before removing an exclusion, or adding a new
+# template that isn't listed, compare its render before and after formatting.
+[formatter.go-template]
+command = "bun"
+excludes = [
+  # Lifecycle scripts. Covered by the rendered-template lint,
+  # scripts/check_rendered_shell_templates.sh.
   "*.sh.tmpl",
   # TOML-producing templates: prettier has no TOML parser and reflows the body
   # into invalid output. Handled by [formatter.toml-template] instead.
   "*.toml.tmpl",
-  # JSON-producing template: prettier's go-template parser cannot handle the
-  # interpolated values (e.g. {{ ... | toPrettyJson }} in value position) and
-  # reflows the whole document into an unreadable blob. Hand-maintained.
-  "home/.chezmoitemplates/claude_code_settings.json.tmpl",
-  # Bash modify script that embeds the JSON above in a heredoc: same prose reflow.
+
+  # prettier's plugin can't parse these ("Found invalid node root").
+  # Covered by the rendered-template lint, through the scripts that include it.
+  "home/.chezmoitemplates/sudo_helpers.tmpl",
+  # Covered by tests/bats/home/.chezmoitemplates/private_tmpdir.bats.
+  "home/dot_aws/saml2aws/modify_storageState.json.tmpl",
+  # Covered by tests/bats/home/private_dot_config/claude/modify_dot_claude.bats.
+  "home/private_dot_config/claude/modify_private_dot_claude.json.tmpl",
+  # Covered by tests/bats/home/private_dot_config/claude/modify_settings.bats.
   "home/private_dot_config/claude/modify_settings.json.tmpl",
+  # Covered by tests/bats/home/bin/chezmoi_agent.bats.
+  "home/private_dot_config/git/config.tmpl",
+  # Only rendered, by the whole-tree apply in tests/bats/home/bin/chezmoi_agent.bats.
+  # No test checks its content.
+  "home/private_dot_config/dotnet/dot_nuget/NuGet/private_NuGet.Config.tmpl",
+
+  # These have a comment inside an if block. prettier moves its `-}}` to an indented
+  # line of its own, and the template then no longer parses.
+  # Covered by tests/bats/home/bin/claude_session_guard.bats.
+  "home/.chezmoitemplates/agent_source_dir.tmpl",
+  # Covered by tests/bats/home/dot_cursor/private_mcp_json.bats.
+  "home/dot_cursor/private_mcp.json.tmpl",
+
+  # prettier changes what these render.
+  # Covered by tests/bats/home/private_dot_config/claude/modify_settings.bats.
+  "home/.chezmoitemplates/claude_code_settings.json.tmpl",
+  # Covered by tests/bats/templates/exports.bats and
+  # tests/bats/templates/package_catalog_integration.bats.
+  "home/.chezmoitemplates/exports.tmpl",
+  # Covered by tests/bats/home/private_dot_config/npm/npmrc.bats.
+  "home/.chezmoitemplates/npm_feed_auth.tmpl",
+  "home/.chezmoitemplates/npmrc_settings.tmpl",
+  "home/private_dot_config/npm/executable_npmrc.tmpl",
+  "home/private_dot_config/zsh/private_sections/private_exports.zsh.tmpl",
+  # Covered by tests/bats/home/.chezmoitemplates/private_tmpdir.bats.
+  "home/private_dot_config/aws/modify_private_credentials.tmpl",
+  # Covered by tests/bats/home/bin/claude_session_guard.bats.
+  "home/bin/executable_claude-session-guard.tmpl",
+  # Only rendered, by the whole-tree apply in tests/bats/home/bin/chezmoi_agent.bats.
+  # No test checks their content.
+  "home/.chezmoitemplates/bindkeys.tmpl",
+  "home/.chezmoitemplates/path.tmpl",
+  "home/private_dot_config/zsh/dot_zshrc.tmpl",
+  # No test covers these.
+  "home/dot_bash_profile.tmpl",
+  "home/dot_bashrc.tmpl",
 ]
 includes = ["*.tmpl"]
 options = [
-  "prettier",
+  "node_modules/prettier/bin/prettier.cjs",
   "--plugin",
   "prettier-plugin-go-template",
   "--parser",
@@ -111,10 +172,27 @@ options = ["scripts/format_toml_template.js"]
 
 [formatter.shfmt]
 command = "shfmt"
+excludes = [
+  # Template partial: Go template source that renders to shell.
+  # Covered by tests/bats/home/.chezmoitemplates/private_tmpdir.bats.
+  "home/.chezmoitemplates/private_tmpdir.sh",
+  # Plain-text README for the bash_path_funcs functions. No test covers it.
+  "home/functions/bash_path_funcs/README.bash",
+]
 includes = ["*.sh", "*.bash", "*.envrc", "*.envrc.*"]
 options = ["-s", "-w", "-i", "2"]
 
 [formatter.shellcheck]
 command = "shellcheck"
+excludes = [
+  # Template partial: Go template source that renders to shell.
+  # Covered by tests/bats/home/.chezmoitemplates/private_tmpdir.bats.
+  "home/.chezmoitemplates/private_tmpdir.sh",
+  # Plain-text README for the bash_path_funcs functions. No test covers it.
+  "home/functions/bash_path_funcs/README.bash",
+  # A zsh script, which shellcheck doesn't support. No test covers it; shfmt
+  # still formats it.
+  "scripts/cleanup-zsh-history.sh",
+]
 includes = ["*.sh", "*.bash", "*.envrc", "*.envrc.*"]
 options = []
