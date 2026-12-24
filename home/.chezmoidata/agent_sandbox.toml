@@ -9,7 +9,7 @@ work_dirs = ["Projects"]
 # Read-only paths agent shells and toolchains need. The templates add the live
 # chezmoi source (chezmoi's working tree, wherever its config puts it) too:
 # real chezmoi runs its hooks outside any sandbox, so agents only read it and
-# edit through worktrees under ~/Projects.
+# edit dotfiles in their own clone at ~/Projects/dotfiles.
 read = [
   # zsh reads this first in every shell. It holds the agent-shell setup
   # (GitHub agent token, git rewrites, the chezmoi shim on PATH).
@@ -71,3 +71,57 @@ read = [
 # Secrets inside the read paths above, which stay hidden. Keep this empty
 # where possible: open narrower paths instead, so no secret sits under one.
 deny = []
+
+# Network hosts agents may reach from inside a sandbox. Claude Code's own
+# sandbox lists the same hosts in claude_code_settings.json.tmpl; keep the two
+# in step.
+allowed_domains = [
+  "github.com",
+  "api.github.com",
+  "codeload.github.com",
+  "*.githubusercontent.com",
+  "ghcr.io",
+  "registry.npmjs.org",
+  "pypi.org",
+  "files.pythonhosted.org",
+  "formulae.brew.sh",
+  "*.1password.com",
+]
+
+# What the nono profile (~/.config/nono/profiles/claude-agent.json) adds on top
+# of the lists above. nono wraps the whole Claude process, not only its shell
+# commands, so Claude itself needs a few more paths. Paths are relative to ~.
+[agent_sandbox.nono]
+# Folders Claude's zsh shells and mise read. Not the whole ~/.config/zsh: it
+# holds the shell history (.zsh_history).
+read = [".config/zsh/sections", ".local/share/mise"]
+# Single files. .CFUserTextEncoding tells macOS frameworks the text encoding.
+read_file = [
+  ".config/zsh/.zshrc",
+  ".config/zsh/.p10k.zsh",
+  ".CFUserTextEncoding",
+]
+# Inside nono, GitHub tokens are phantoms the proxy swaps for the real one. The
+# plaintext agent PAT that agent shells outside nono read must stay out of
+# reach, even though the shared read list above opens it.
+deny = [".config/gh-agent"]
+# Moshi's Claude hooks report session events through this socket.
+unix_socket = ["Library/Application Support/Moshi/moshi-hook.sock"]
+# nono's built-in host list for Claude Code (api.anthropic.com and friends).
+network_profile = "claude-code"
+# Where the op that nono's git credential capture runs (outside the sandbox)
+# may resolve to: Homebrew's 1password-cli cask on Apple Silicon and Intel.
+# Agents can't write either. Each ends with / so a sibling folder can't match.
+op_dirs = [
+  "/opt/homebrew/Caskroom/1password-cli/",
+  "/usr/local/Caskroom/1password-cli/",
+]
+# How nono's TLS-intercepting proxy handles its CA. gh is a Go program, and on
+# macOS Go trusts only the system trust store, not SSL_CERT_FILE, so a per-run
+# CA breaks gh inside nono. "trusted" keeps one CA in the login Keychain and
+# trusts it there, at the cost of one prompt the first time. Match the
+# launcher's --trust-proxy-ca --proxy-ca-validity flags.
+proxy_ca_lifecycle = "trusted"
+proxy_ca_validity_days = 90
+# Hosts on top of allowed_domains: the GitHub MCP server and Cloudflare's MCP.
+allow_domain = ["api.githubcopilot.com", "mcp.cloudflare.com"]

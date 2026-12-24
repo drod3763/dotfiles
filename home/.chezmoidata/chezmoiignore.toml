@@ -38,6 +38,16 @@ non_zsh_shell = [".p10k.zsh", ".zshenv", ".zshrc"]
 
 non_bash_shell = [".bashrc", ".bash_profile"]
 
+# The Claude agent nono profile and the agent-sandbox gh config, on machines
+# where agents don't run inside nono (see nono_agent_enabled.tmpl).
+not_nono_agent = [
+  ".config/nono/profiles/claude-agent.json",
+  ".config/agent-sandbox/gh",
+  ".config/agent-sandbox/gh/**",
+  ".config/agent-sandbox/claude",
+  "Library/Caches/claude-cli-nodejs",
+]
+
 not_windows = [".chezmoiscripts/windows/**", "Documents"]
 
 windows = [

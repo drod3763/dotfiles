@@ -1,0 +1,9 @@
+# nono sandboxes the whole agent process: it keeps credentials outside and
+# filters network to an allow list. Installed from the signed release that the
+# personal tap repackages. Its Claude profile is under ~/.config/nono.
+[package_catalog.packages."nono"]
+os = "mac"
+type = "common"
+target_class = "all"
+brew_cask_name = "drod3763/tap/nono"
+config_file_locations = [".config/nono"]

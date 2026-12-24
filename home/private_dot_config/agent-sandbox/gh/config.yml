@@ -1,0 +1,7 @@
+# gh config for agents inside nono (GH_CONFIG_DIR points here). There is no
+# hosts.yml: gh authenticates with the phantom GH_TOKEN that nono swaps for the
+# agent PAT at its proxy, so no real token is ever stored here.
+version: 1
+git_protocol: https
+# Agents can't answer prompts.
+prompt: disabled

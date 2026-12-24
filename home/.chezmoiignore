@@ -20,6 +20,10 @@
     {{- $ignore = concat $ignore (get $ignoreData "non_bash_shell" | default (list)) -}}
 {{- end }}
 
+{{- if not (includeTemplate "nono_agent_enabled.tmpl" .) }}
+    {{- $ignore = concat $ignore (get $ignoreData "not_nono_agent" | default (list)) -}}
+{{- end }}
+
 {{- if ne .chezmoi.os "windows" }}
     {{- $ignore = concat $ignore (get $ignoreData "not_windows" | default (list)) -}}
 {{- else }}
