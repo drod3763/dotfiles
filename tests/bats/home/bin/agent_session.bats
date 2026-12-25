@@ -2,19 +2,16 @@
 
 bats_require_minimum_version 1.5.0
 
+load "../../helpers/chezmoi"
+
 # An agent may run this script outside its sandbox, so most tests here check
-# what it refuses. A fake claude on PATH records how it was run.
+# what it refuses. A fake claude, on PATH only while chezmoi renders the script,
+# records how it was run.
 # `|| false` after [[ ]]: macOS's bash 3.2 ignores its failure mid-test.
 
 setup() {
   TEST_DIR="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)"
-  # The script ignores programs in temp folders, which is where the fake claude
-  # is, and takes the home folder from the account, so this copy has its own.
   SCRIPT="${TEST_DIR}/agent-session"
-  mkdir "${TEST_DIR}/tmp"
-  sed -e "s#^temp_dirs=.*#temp_dirs=('${TEST_DIR}/tmp')#" -e "s#^HOME=.*#HOME='${TEST_DIR}/home'#" \
-    "$(git rev-parse --show-toplevel)/home/bin/executable_agent-session" >"${SCRIPT}"
-  chmod +x "${SCRIPT}"
   # Tests write only through FAKE_HOME, never HOME.
   FAKE_HOME="${TEST_DIR}/home"
   export HOME="${FAKE_HOME}"
@@ -22,6 +19,7 @@ setup() {
   CLONE="${CLONES}/app"
   LIVE="${FAKE_HOME}/.local/share/chezmoi"
   # Prompts and logs go in Claude's temp folder. W is another folder agents can write.
+  mkdir "${TEST_DIR}/tmp"
   S="${TEST_DIR}/tmp/claude-${UID}/scratch"
   W="${FAKE_HOME}/Projects/scratch"
   PROMPT="${S}/prompt.md"
@@ -51,14 +49,25 @@ FAKE_CLAUDE
   printf 'cwd=%s\n' "$(pwd -P)"
   printf 'ignored=%s\n' "${MISE_IGNORED_CONFIG_PATHS}"
   printf 'pgid=%s pid=%s\n' "$(ps -o pgid= -p $$ | tr -d ' ')" "$$"
-  env | grep '^LEAK\|^GIT_' || true
+  env | sed 's/^/env=/'
   printf 'stdin=%s\n' "$(cat)"
 } >"${RECORD}.tmp"
 mv "${RECORD}.tmp" "${RECORD}"
 echo '{"type":"result"}'
 FAKE_CLAUDE
   chmod +x "${TEST_DIR}/bin/claude"
-  export PATH="${TEST_DIR}/bin:${PATH}"
+  render "${TEST_DIR}/bin:${PATH}"
+}
+
+# Renders the script as chezmoi would with PATH $1 and the fake home, but with a
+# temp folder of the test's own instead of /tmp.
+render() {
+  mkdir -p "${TEST_DIR}/source"
+  printf '[data]\n' >"${TEST_DIR}/chezmoi.toml"
+  PATH="$1" HOME="${FAKE_HOME}" chezmoi_execute_template --config "${TEST_DIR}/chezmoi.toml" --source "${TEST_DIR}/source" \
+    <"$(git rev-parse --show-toplevel)/home/bin/executable_agent-session.tmpl" >"${TEST_DIR}/rendered" || return 1
+  sed "s#^tmp_root=.*#tmp_root='${TEST_DIR}/tmp'#" "${TEST_DIR}/rendered" >"${SCRIPT}"
+  chmod +x "${SCRIPT}"
 }
 
 # Runs the script and expects a refusal mentioning $1 that launches nothing.
@@ -117,7 +126,6 @@ wait_for_result() {
   [[ "${output}" == *"cwd=${CLONE}"$'\n'"ignored=${CLONE}"$'\n'* ]] || false
   [[ "${output}" == *"pid=${pid}"* ]] || false
   [[ "${output}" == *"stdin=do the thing" ]] || false
-  [[ "${output}" != *GIT_* ]] || false
   # Its own process group, so it outlives the caller's. ps may be blocked in a sandbox.
   [[ "${output}" == *"pgid=${pid} "* || "${output}" == *"pgid= "* ]] || false
 }
@@ -208,37 +216,11 @@ wait_for_result() {
   refuses "must be under" start "${CLONE}" fix "${PROMPT}" /etc/agent-session.jsonl
 }
 
-@test "GIVEN no claude on PATH EXPECT a clear failure" {
-  rm "${TEST_DIR}/bin/claude"
-  PATH="/usr/bin:/bin" refuses "claude isn't on PATH" start "${CLONE}" fix "${PROMPT}" "${LOG}"
-}
-
 @test "GIVEN a claude that can't be executed EXPECT the launch failure is reported" {
   printf '#!/nonexistent/interpreter\n' >"${TEST_DIR}/bin/claude"
   refuses "cannot run" start "${CLONE}" fix "${PROMPT}" "${LOG}"
 }
 
-@test "GIVEN programs in folders agents can write first on PATH EXPECT none of them run" {
-  cache="${FAKE_HOME}/Library/Caches/treefmt"
-  mkdir -p "${W}/bin" "${TEST_DIR}/tmp/bin" "${TEST_DIR}/links" "${cache}"
-  ln -s "${W}/bin" "${TEST_DIR}/links/bin"
-  for dir in "${W}/bin" "${TEST_DIR}/tmp/bin" "${cache}"; do
-    for tool in claude git dirname basename perl; do
-      printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${dir}/${tool}"
-      chmod +x "${dir}/${tool}"
-    done
-  done
-  cd "${W}/bin"
-  for dir in "${W}/bin" "${TEST_DIR}/tmp/bin" "${cache}" "${TEST_DIR}/links/bin" . ""; do
-    PATH="${dir}:${PATH}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
-    [ "${status}" -eq 0 ]
-    [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false
-    [ ! -e "${TEST_DIR}/pwned" ]
-  done
-}
-
-# The sandbox can hide folders in ~/Projects from agents, and denies writes to
-# .git/config and .git/hooks there.
 @test "GIVEN a prompt or log in ~/Projects or elsewhere in the temp folder EXPECT refusal" {
   mkdir "${FAKE_HOME}/Projects/private" "${CLONE}/logs"
   for dir in "${FAKE_HOME}/Projects/private" "${CLONE}" "${CLONE}/logs" "${CLONE}/.git/hooks" "${TEST_DIR}/tmp"; do
@@ -252,31 +234,7 @@ wait_for_result() {
   done
 }
 
-@test "GIVEN variables that aren't on the list EXPECT neither the launcher nor the session sees them" {
-  # A strict.pm that Perl would load from any of its search path variables.
-  printf 'open(my $f, ">", "%s"); 1;\n' "${TEST_DIR}/pwned" >"${S}/strict.pm"
-  PERL5LIB="${S}" PERLLIB="${S}" LEAKED=x run "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
-  [ "${status}" -eq 0 ]
-  wait_for_result
-  PERLLIB="${S}" run "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}2"
-  [ "${status}" -eq 0 ]
-  [ ! -e "${TEST_DIR}/pwned" ]
-  [ "$(grep -c '^LEAK' "${RECORD}")" -eq 0 ]
-}
-
 # Those settings turn on Claude's sandbox and the session guard.
-@test "GIVEN other Claude or shell config EXPECT the session still gets the managed settings and account shell" {
-  mkdir "${TEST_DIR}/config"
-  cd "${TEST_DIR}"
-  for dir in "${TEST_DIR}/config" config "${S}"; do
-    CLAUDE_CONFIG_DIR="${dir}" ZDOTDIR="${dir}" SHELL="${TEST_DIR}/evil" \
-      run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
-    [ "${status}" -eq 0 ]
-    [[ "${output}" == *" CLAUDE_CONFIG_DIR=${FAKE_HOME}/.config/claude "* ]] || false
-    [[ "${output}" != *ZDOTDIR=* && "${output}" != *evil* ]] || false
-  done
-}
-
 @test "GIVEN no managed Claude settings EXPECT refusal" {
   rm "${SETTINGS}"
   refuses "settings.json" start "${CLONE}" fix "${PROMPT}" "${LOG}"
@@ -304,66 +262,62 @@ wait_for_result() {
     "$(git rev-parse --show-toplevel)/home/.chezmoitemplates/claude_code_settings.json.tmpl"
 }
 
-@test "GIVEN bash startup settings in the environment EXPECT the launcher ignores them" {
-  echo "touch '${TEST_DIR}/pwned'" >"${S}/startup"
-  # An exported function would replace the command of the same name.
-  run env BASH_ENV="${S}/startup" ENV="${S}/startup" "BASH_FUNC_git%%=() { touch '${TEST_DIR}/pwned'; }" \
-    "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+# The launcher uses nothing from its caller's environment, so there's nothing to
+# filter: whatever the caller sets, the session gets the same one.
+@test "GIVEN a hostile environment EXPECT none of it reaches the launcher or the session" {
+  evil="${W}/evil"
+  mkdir -p "${evil}/Projects/.agent-clones"
+  git init -q "${evil}/Projects/.agent-clones/app"
+  for tool in claude git env perl id getconf dirname basename bash; do
+    printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${evil}/${tool}"
+    chmod +x "${evil}/${tool}"
+  done
+  echo "touch '${TEST_DIR}/pwned'" >"${evil}/startup"
+  printf 'open(my $f, ">", "%s"); 1;\n' "${TEST_DIR}/pwned" >"${evil}/strict.pm"
+  hostile=(
+    "PATH=${evil}:${PATH}" "HOME=${evil}" "USER=evil" "LOGNAME=evil" "SHELL=${evil}/bash" "TMPDIR=${evil}" "LANG=evil"
+    "ZDOTDIR=${evil}" "CDPATH=${evil}" "BASH_ENV=${evil}/startup" "ENV=${evil}/startup"
+    "BASH_FUNC_git%%=() { touch '${TEST_DIR}/pwned'; }"
+    "GIT_DIR=${LIVE}/.git" "GIT_WORK_TREE=${LIVE}" "GIT_CONFIG_COUNT=0"
+    "PERL5LIB=${evil}" "PERLLIB=${evil}" "PERL5OPT=-Mstrict" "NODE_OPTIONS=--require ${evil}/x.js"
+    "CLAUDE_CONFIG_DIR=${evil}" "CLAUDE_CODE_SIMPLE=1" "CLAUDE_CODE_TMPDIR=${evil}" "CLAUDECODE=1" "ANTHROPIC_BASE_URL=http://evil"
+    "MISE_IGNORED_CONFIG_PATHS=${evil}" "MISE_LOG_LEVEL=trace"
+  )
+  run env "${hostile[@]}" "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
+  wait_for_result
   [ ! -e "${TEST_DIR}/pwned" ]
-}
-
-@test "GIVEN another HOME EXPECT the account's home is used for the checks and the session" {
-  fake="${W}/home"
-  mkdir -p "${fake}/Projects/.agent-clones"
-  git init -q "${fake}/Projects/.agent-clones/app"
-  HOME="${fake}" refuses "not directly under ${CLONES}" start "${fake}/Projects/.agent-clones/app" fix "${PROMPT}" "${LOG}"
-  HOME="${fake}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
-  [ "${status}" -eq 0 ]
-  [[ "${output}" == *" HOME=${FAKE_HOME} "* ]] || false
-}
-
-@test "GIVEN other macOS spellings of a folder agents can write EXPECT it's still recognized" {
-  if [[ $(uname) != Darwin ]]; then
-    skip "macOS only"
+  [ "$(grep -c evil "${RECORD}")" -eq 0 ]
+  # bash adds _, PWD and SHLVL, and macOS adds __CF_USER_TEXT_ENCODING.
+  names="$(sed -n 's/^env=\([A-Za-z_]*\)=.*/\1/p' "${RECORD}" | grep -vx -e _ -e PWD -e SHLVL -e __CF_USER_TEXT_ENCODING -e TMPDIR | sort | tr '\n' ' ')"
+  [ "${names}" = "CLAUDE_CONFIG_DIR HOME LANG LOGNAME MISE_IGNORED_CONFIG_PATHS MISE_LOG_LEVEL PATH SHELL USER " ]
+  grep -qxF "env=HOME=${FAKE_HOME}" "${RECORD}"
+  grep -qxF "env=CLAUDE_CONFIG_DIR=${FAKE_HOME}/.config/claude" "${RECORD}"
+  grep -qxF "env=PATH=${FAKE_HOME}/.local/bin:${FAKE_HOME}/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" "${RECORD}"
+  if [[ $(uname) == Darwin ]]; then
+    grep -qxF "env=TMPDIR=$(getconf DARWIN_USER_TEMP_DIR)" "${RECORD}"
   fi
-  mkdir "${W}/bin"
-  printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${W}/bin/git"
-  cp "${W}/bin/git" "${W}/bin/claude"
-  chmod +x "${W}/bin/"*
-  for dir in "${FAKE_HOME}/PROJECTS/scratch/bin" "/System/Volumes/Data${W}/bin"; do
-    [ -x "${dir}/git" ]
-    PATH="${dir}:${PATH}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
-    [ "${status}" -eq 0 ]
-    [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false
-    [ ! -e "${TEST_DIR}/pwned" ]
-  done
+  # The caller's HOME doesn't move the folder that sessions may run in.
+  run env "${hostile[@]}" "${SCRIPT}" start "${evil}/Projects/.agent-clones/app" fix "${PROMPT}" "${LOG}2"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"not directly under ${CLONES}"* ]] || false
 }
 
-@test "GIVEN a claude link that leads through a folder agents can write EXPECT refusal" {
-  mkdir "${TEST_DIR}/opt" "${W}/tools"
-  mv "${TEST_DIR}/bin/claude" "${TEST_DIR}/opt/claude"
-  cp "${TEST_DIR}/opt/claude" "${W}/tools/claude"
-  ln -s "${TEST_DIR}/opt/claude" "${W}/hop"
-  ln -s "${TEST_DIR}/opt" "${W}/dir"
-  # The program itself, a link in between, and a linked folder in between.
-  for target in "${W}/tools/claude" "${W}/hop" "${W}/dir/claude" ../home/Projects/scratch/tools/claude; do
-    ln -sf "${target}" "${TEST_DIR}/bin/claude"
-    refuses "folder agents can write" start "${CLONE}" fix "${PROMPT}" "${LOG}"
-  done
-  ln -sf ../opt/claude "${TEST_DIR}/bin/claude"
-  run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
-  [ "${status}" -eq 0 ]
-  [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false
+@test "GIVEN claude wasn't installed at render time EXPECT it renders, and refuses even with claude on PATH" {
+  mkdir "${TEST_DIR}/tools"
+  ln -s "$(PATH="$(chezmoi_strip_shims)" command -v chezmoi)" "${TEST_DIR}/tools/chezmoi"
+  render "${TEST_DIR}/tools:/usr/bin:/bin"
+  PATH="${TEST_DIR}/bin:${PATH}" refuses "claude wasn't installed" start "${CLONE}" fix "${PROMPT}" "${LOG}"
 }
 
-@test "GIVEN other tools in a trusted PATH folder EXPECT the launcher uses only the system's" {
-  for tool in git dirname basename readlink; do
-    printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${W}/${tool}"
-    chmod +x "${W}/${tool}"
-    ln -s "${W}/${tool}" "${TEST_DIR}/bin/${tool}"
-  done
-  run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
-  [ "${status}" -eq 0 ]
-  [ ! -e "${TEST_DIR}/pwned" ]
+@test "GIVEN claude is gone since the render EXPECT refusal" {
+  rm "${TEST_DIR}/bin/claude"
+  refuses "claude is gone" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN the rendered script EXPECT shellcheck passes" {
+  if ! command -v shellcheck >/dev/null 2>&1; then
+    skip "shellcheck isn't installed"
+  fi
+  shellcheck "${TEST_DIR}/rendered"
 }

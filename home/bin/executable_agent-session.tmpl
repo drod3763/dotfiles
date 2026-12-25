@@ -12,6 +12,10 @@
 # run only in clones directly under ~/Projects/.agent-clones, and the prompt and
 # log must be in Claude's temp folder. Otherwise a prompt file could leak a
 # secret, or a log could land in a config folder.
+#
+# Nothing here comes from the caller's environment. chezmoi fills in the home
+# folder and claude's path when it renders this, and the rest is constant or the
+# account's own, so there is no PATH or variable to check.
 # shellcheck disable=SC2310,SC2311 # every $(function) failure is handled with ||
 # -p above: bash skips BASH_ENV and functions from the environment.
 set -euo pipefail
@@ -27,12 +31,18 @@ usage() {
   exit 2
 }
 
-# The caller's git settings (GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*...) are about
-# its own repository, not the clone. The session's shells set up their own.
-for var in "${!GIT_@}"; do
-  unset "${var}"
-done
+# This script uses only the system's programs. CDPATH would redirect cd.
+export PATH=/usr/bin:/bin
 unset CDPATH
+
+# Rendered, like the session guard's: HOME decides where sessions may run and
+# which settings Claude loads, so it can't be the caller's.
+HOME={{ .chezmoi.homeDir | squote }}
+# claude as chezmoi found it, empty if it wasn't installed. Links aren't resolved,
+# because Homebrew's leads to a versioned folder that the next upgrade removes.
+claude={{ lookPath "claude" | squote }}
+[[ ${claude} == /* ]] || die "claude wasn't installed when chezmoi last ran. Install it, then run chezmoi apply."
+[[ -x ${claude} ]] || die "claude is gone from ${claude}. Run chezmoi apply to find it again."
 
 dry_run=0
 if [[ ${1:-} == --dry-run ]]; then
@@ -47,61 +57,13 @@ physical_dir() {
   (cd -P -- "$1" 2>/dev/null && pwd -P)
 }
 
-# The account's home, whatever the caller's HOME says: it decides where sessions
-# may run and which user settings Claude loads.
-HOME="$(/usr/bin/env -i /usr/bin/perl -e 'print +(getpwuid $<)[7]')"
-export HOME
 # Not resolved past ~: a symlink at ~/Projects or .agent-clones would move the
 # only folder sessions may run in, so a clone behind one is refused.
 home="$(physical_dir "${HOME}")" || die "can't resolve HOME"
 projects="${home}/Projects"
 clones="${projects}/.agent-clones"
-# Folders other than ~/Projects that sandboxed commands can write in. Claude's
-# own temp folder is in the first.
-temp_dirs=(/tmp /var/tmp /var/folders)
-
-# Drops PATH folders that sandboxed commands can write, so a program planted in
-# one can't run here or in the session. Relative entries go too.
-# The sandbox's write access (allowWrite in claude_code_settings.json.tmpl) also
-# has a tool cache in ~/Library/Caches. No program belongs in any cache.
-agent_writable=("${projects}" "${home}/Library/Caches" "${home}/.cache")
-for dir in "${temp_dirs[@]}"; do
-  if dir="$(physical_dir "${dir}")"; then
-    agent_writable+=("${dir}")
-  fi
-done
-
-# Whether physical directory $1 is $2 or inside it. Compares the folders
-# themselves, not their paths: macOS also reaches ~/Projects as ~/PROJECTS and
-# through /System/Volumes/Data.
-is_inside() {
-  local dir="$1"
-  while [[ -n ${dir} ]]; do
-    [[ ! ${dir} -ef $2 ]] || return 0
-    dir="${dir%/*}"
-  done
-  return 1
-}
-
-# Whether physical directory $1 is in one of the folders above.
-is_agent_writable() {
-  local root
-  for root in "${agent_writable[@]}"; do
-    is_inside "$1" "${root}" && return 0
-  done
-  return 1
-}
-
-IFS=: read -ra path_dirs <<<"${PATH}"
-safe_path=""
-for entry in "${path_dirs[@]}"; do
-  [[ ${entry} == /* ]] || continue
-  dir="$(physical_dir "${entry}")" || continue
-  is_agent_writable "${dir}" || safe_path+="${safe_path:+:}${dir}"
-done
-[[ -n ${safe_path} ]] || die "no usable folder on PATH"
-# This script itself uses only the system's programs.
-export PATH=/usr/bin:/bin
+# Claude's own temp folder is in here.
+tmp_root=/tmp
 
 # The settings chezmoi manages turn on Claude's sandbox and the session guard, so
 # a session never starts without them.
@@ -123,15 +85,21 @@ settings="${CLAUDE_CONFIG_DIR}/settings.json" guard="${HOME}/bin/claude-session-
   exit !eval { grep { $json->encode($_) eq $guard } @{$s->{hooks}{PreToolUse}} };
 ' "${settings}" "\"${guard}\" || exit 2" ||
   die "${settings} is missing, or doesn't turn on the sandbox and the session guard"
-# Claude starts this shell itself, so it's the account's too.
-SHELL="$(/usr/bin/env -i /usr/bin/perl -e 'print +(getpwuid $<)[8]')"
 
-# The session starts with only these variables, since many others (PERLLIB,
-# NODE_OPTIONS...) can load code. Its shells set up the rest themselves.
-session_env=("PATH=${safe_path}")
-for var in HOME USER LOGNAME SHELL TERM COLORTERM LANG TMPDIR CLAUDE_CONFIG_DIR; do
-  [[ -z ${!var:-} ]] || session_env+=("${var}=${!var}")
-done
+# The session's whole environment. The Keychain login needs USER. SHELL is the
+# account's, since ~/.zshenv is what gives agent shells their own credentials.
+# TMPDIR is the account's too, since the sandbox lets commands write there; Linux
+# has none.
+user="$(id -un)"
+shell="$(/usr/bin/env -i /usr/bin/perl -e 'print +(getpwuid $<)[8]')"
+session_env=(
+  "HOME=${HOME}" "USER=${user}" "LOGNAME=${user}" "SHELL=${shell}" LANG=en_US.UTF-8
+  "PATH=${HOME}/.local/bin:${HOME}/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR}"
+)
+if tmpdir="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; then
+  session_env+=("TMPDIR=${tmpdir}")
+fi
 
 # A leading dash is refused so that a name can't be read as a flag.
 name_re='^[A-Za-z0-9._][A-Za-z0-9._-]*$'
@@ -159,7 +127,7 @@ clone="$(physical_dir "${clone_arg}")" || die "no such clone directory: ${clone_
 [[ ${clone%/*} == "${clones}" ]] || die "not directly under ${clones}: ${clone}"
 # mise splits MISE_IGNORED_CONFIG_PATHS on ':', so the folder name is limited too.
 [[ ${clone##*/} =~ ${name_re} ]] || die "unsupported clone directory name: ${clone##*/}"
-top="$(git -C "${clone}" rev-parse --show-toplevel 2>/dev/null)" || die "not a git work tree: ${clone}"
+top="$(/usr/bin/env -i "HOME=${HOME}" /usr/bin/git -C "${clone}" rev-parse --show-toplevel 2>/dev/null)" || die "not a git work tree: ${clone}"
 [[ ${top} -ef ${clone} ]] || die "not the top of a git work tree: ${clone}"
 
 # Prints file $1's path with its directory's symlinks resolved, if that is in
@@ -168,7 +136,7 @@ top="$(git -C "${clone}" rev-parse --show-toplevel 2>/dev/null)" || die "not a g
 scratch_path() {
   local dir tmp
   dir="$(physical_dir "$(dirname -- "$1")")" || die "no such directory: $(dirname -- "$1")"
-  tmp="$(physical_dir "${temp_dirs[0]}")" || die "can't resolve ${temp_dirs[0]}"
+  tmp="$(physical_dir "${tmp_root}")" || die "can't resolve ${tmp_root}"
   tmp="${tmp}/claude-${UID}"
   [[ ${dir}/ == "${tmp}/"* ]] || die "must be under ${tmp}: $1"
   printf '%s/%s\n' "${dir}" "$(basename -- "$1")"
@@ -180,21 +148,6 @@ prompt="$(scratch_path "${prompt_arg}")" || exit 1
 
 log="$(scratch_path "${log_arg}")" || exit 1
 [[ ! -e ${log} && ! -L ${log} ]] || die "log file already exists: ${log_arg}"
-
-claude="$(PATH="${safe_path}" command -v claude)" || die "claude isn't on PATH"
-[[ ${claude} == /* ]] || die "claude doesn't resolve to an absolute path: ${claude}"
-# Follows claude's links one at a time, since a link in a folder agents can write
-# could be pointed elsewhere later.
-target="${claude}"
-while :; do
-  dir="$(physical_dir "${target%/*}")" || die "claude is a broken link: ${claude}"
-  # Both the folder's real path and the path the link spells out.
-  is_agent_writable "${dir}" || is_agent_writable "${target%/*}" &&
-    die "claude leads through a folder agents can write: ${target}"
-  [[ -L ${target} ]] || break
-  target="$(readlink "${target}")"
-  [[ ${target} == /* ]] || target="${dir}/${target}"
-done
 
 # mise fails on the clone's untrusted config, and trusting it isn't this
 # script's call, so mise ignores it.
