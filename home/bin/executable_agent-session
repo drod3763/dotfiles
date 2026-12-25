@@ -70,11 +70,24 @@ for dir in "${temp_dirs[@]}"; do
     agent_writable+=("${dir}")
   fi
 done
-# Whether physical directory $1 is in one of those.
+
+# Whether physical directory $1 is $2 or inside it. Compares the folders
+# themselves, not their paths: macOS also reaches ~/Projects as ~/PROJECTS and
+# through /System/Volumes/Data.
+is_inside() {
+  local dir="$1"
+  while [[ -n ${dir} ]]; do
+    [[ ! ${dir} -ef $2 ]] || return 0
+    dir="${dir%/*}"
+  done
+  return 1
+}
+
+# Whether physical directory $1 is in one of the folders above.
 is_agent_writable() {
   local root
   for root in "${agent_writable[@]}"; do
-    [[ $1/ != "${root}/"* ]] || return 0
+    is_inside "$1" "${root}" && return 0
   done
   return 1
 }
@@ -151,12 +164,7 @@ prompt="$(scratch_path "${prompt_arg}")" || exit 1
 
 log="$(scratch_path "${log_arg}")" || exit 1
 [[ ! -e ${log} && ! -L ${log} ]] || die "log file already exists: ${log_arg}"
-# -ef also catches other spellings of the clone on a case-insensitive volume.
-dir="${log%/*}"
-while [[ -n ${dir} ]]; do
-  [[ ! ${dir} -ef ${clone} ]] || die "log file is inside the clone: ${log_arg}"
-  dir="${dir%/*}"
-done
+is_inside "${log%/*}" "${clone}" && die "log file is inside the clone: ${log_arg}"
 
 claude="$(command -v claude)" || die "claude isn't on PATH"
 [[ ${claude} == /* ]] || die "claude doesn't resolve to an absolute path: ${claude}"

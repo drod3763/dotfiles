@@ -281,3 +281,21 @@ wait_for_result() {
   [ "${status}" -eq 0 ]
   [[ "${output}" == *" HOME=${HOME} "* ]] || false
 }
+
+@test "GIVEN other macOS spellings of a folder agents can write EXPECT it's still recognized" {
+  if [[ $(uname) != Darwin ]]; then
+    skip "macOS only"
+  fi
+  mkdir "${S}/bin"
+  printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${S}/bin/git"
+  cp "${S}/bin/git" "${S}/bin/claude"
+  chmod +x "${S}/bin/"*
+  for dir in "${HOME}/PROJECTS/scratch/bin" "/System/Volumes/Data${S}/bin"; do
+    [ -x "${dir}/git" ]
+    PATH="${dir}:${PATH}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false
+    [ ! -e "${TEST_DIR}/pwned" ]
+    CLAUDE_CONFIG_DIR="${dir}" refuses "CLAUDE_CONFIG_DIR" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  done
+}
