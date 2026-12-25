@@ -10,8 +10,8 @@
 # One permission rule lets an agent run this outside its Bash sandbox, so it
 # must not do anything else for that agent: Claude's flags are fixed, sessions
 # run only in clones directly under ~/Projects/.agent-clones, and the prompt and
-# log must be where sandboxed commands can already read and write. Otherwise a
-# prompt file could leak a secret, or a log could land in a config folder.
+# log must be in Claude's temp folder. Otherwise a prompt file could leak a
+# secret, or a log could land in a config folder.
 # shellcheck disable=SC2310,SC2311 # every $(function) failure is handled with ||
 # -p above: bash skips BASH_ENV and functions from the environment.
 set -euo pipefail
@@ -161,14 +161,15 @@ clone="$(physical_dir "${clone_arg}")" || die "no such clone directory: ${clone_
 top="$(git -C "${clone}" rev-parse --show-toplevel 2>/dev/null)" || die "not a git work tree: ${clone}"
 [[ ${top} -ef ${clone} ]] || die "not the top of a git work tree: ${clone}"
 
-# Prints file $1's path with its directory's symlinks resolved, if that is
-# somewhere sandboxed commands can use: ~/Projects or Claude's temp folder.
+# Prints file $1's path with its directory's symlinks resolved, if that is in
+# Claude's temp folder. ~/Projects isn't allowed: the sandbox can hide folders in
+# it from agents, and denies writes to some.
 scratch_path() {
   local dir tmp
   dir="$(physical_dir "$(dirname -- "$1")")" || die "no such directory: $(dirname -- "$1")"
   tmp="$(physical_dir "${temp_dirs[0]}")" || die "can't resolve ${temp_dirs[0]}"
   tmp="${tmp}/claude-${UID}"
-  [[ ${dir}/ == "${projects}/"* || ${dir}/ == "${tmp}/"* ]] || die "must be under ${projects} or ${tmp}: $1"
+  [[ ${dir}/ == "${tmp}/"* ]] || die "must be under ${tmp}: $1"
   printf '%s/%s\n' "${dir}" "$(basename -- "$1")"
 }
 
@@ -178,7 +179,6 @@ prompt="$(scratch_path "${prompt_arg}")" || exit 1
 
 log="$(scratch_path "${log_arg}")" || exit 1
 [[ ! -e ${log} && ! -L ${log} ]] || die "log file already exists: ${log_arg}"
-is_inside "${log%/*}" "${clone}" && die "log file is inside the clone: ${log_arg}"
 
 claude="$(PATH="${safe_path}" command -v claude)" || die "claude isn't on PATH"
 [[ ${claude} == /* ]] || die "claude doesn't resolve to an absolute path: ${claude}"
@@ -206,7 +206,7 @@ if ((dry_run)); then
   exit 0
 fi
 
-# Sandboxed processes can write the folders above and could swap in a symlink
+# Sandboxed processes can write in Claude's temp folder and could swap in a symlink
 # after the checks. So this enters each directory, confirms where it landed, and
 # opens the files from there without following links or replacing a file.
 # The prompt goes in on stdin, where it can't be read as a flag. setsid and the

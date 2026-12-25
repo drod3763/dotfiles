@@ -19,12 +19,14 @@ setup() {
   CLONES="${HOME}/Projects/.agent-clones"
   CLONE="${CLONES}/app"
   LIVE="${HOME}/.local/share/chezmoi"
-  S="${HOME}/Projects/scratch"
+  # Prompts and logs go in Claude's temp folder. W is another folder agents can write.
+  S="${TEST_DIR}/tmp/claude-${UID}/scratch"
+  W="${HOME}/Projects/scratch"
   PROMPT="${S}/prompt.md"
   LOG="${S}/run.jsonl"
   ID=0a1b2c3d-1111-2222-3333-444455556666
   FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose --setting-sources user --append-system-prompt"
-  mkdir -p "${S}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin" "${HOME}/.config/claude" "${HOME}/bin"
+  mkdir -p "${S}" "${W}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin" "${HOME}/.config/claude" "${HOME}/bin"
   SETTINGS="${HOME}/.config/claude/settings.json"
   GUARD="${HOME}/bin/claude-session-guard"
   printf '#!/bin/sh\n' >"${GUARD}"
@@ -204,15 +206,6 @@ wait_for_result() {
   refuses "must be under" start "${CLONE}" fix "${PROMPT}" /etc/agent-session.jsonl
 }
 
-@test "GIVEN a log inside the clone EXPECT refusal" {
-  mkdir "${CLONE}/logs"
-  refuses "inside the clone" start "${CLONE}" fix "${PROMPT}" "${CLONE}/run.jsonl"
-  refuses "inside the clone" start "${CLONE}" fix "${PROMPT}" "${CLONE}/logs/run.jsonl"
-  if [[ -d "${CLONES}/APP" ]]; then
-    refuses "inside the clone" start "${CLONE}" fix "${PROMPT}" "${CLONES}/APP/run.jsonl"
-  fi
-}
-
 @test "GIVEN no claude on PATH EXPECT a clear failure" {
   rm "${TEST_DIR}/bin/claude"
   PATH="/usr/bin:/bin" refuses "claude isn't on PATH" start "${CLONE}" fix "${PROMPT}" "${LOG}"
@@ -225,16 +218,16 @@ wait_for_result() {
 
 @test "GIVEN programs in folders agents can write first on PATH EXPECT none of them run" {
   cache="${HOME}/Library/Caches/treefmt"
-  mkdir -p "${S}/bin" "${TEST_DIR}/tmp/bin" "${TEST_DIR}/links" "${cache}"
-  ln -s "${S}/bin" "${TEST_DIR}/links/bin"
-  for dir in "${S}/bin" "${TEST_DIR}/tmp/bin" "${cache}"; do
+  mkdir -p "${W}/bin" "${TEST_DIR}/tmp/bin" "${TEST_DIR}/links" "${cache}"
+  ln -s "${W}/bin" "${TEST_DIR}/links/bin"
+  for dir in "${W}/bin" "${TEST_DIR}/tmp/bin" "${cache}"; do
     for tool in claude git dirname basename perl; do
       printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${dir}/${tool}"
       chmod +x "${dir}/${tool}"
     done
   done
-  cd "${S}/bin"
-  for dir in "${S}/bin" "${TEST_DIR}/tmp/bin" "${cache}" "${TEST_DIR}/links/bin" . ""; do
+  cd "${W}/bin"
+  for dir in "${W}/bin" "${TEST_DIR}/tmp/bin" "${cache}" "${TEST_DIR}/links/bin" . ""; do
     PATH="${dir}:${PATH}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
     [ "${status}" -eq 0 ]
     [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false
@@ -242,13 +235,19 @@ wait_for_result() {
   done
 }
 
-@test "GIVEN a prompt and log in Claude's temp folder EXPECT they're accepted" {
-  mkdir "${TEST_DIR}/tmp/claude-${UID}"
-  cp "${PROMPT}" "${TEST_DIR}/tmp/claude-${UID}/p"
-  run "${SCRIPT}" --dry-run start "${CLONE}" fix "${TEST_DIR}/tmp/claude-${UID}/p" "${TEST_DIR}/tmp/claude-${UID}/l"
-  [ "${status}" -eq 0 ]
-  cp "${PROMPT}" "${TEST_DIR}/tmp/p"
-  refuses "must be under" start "${CLONE}" fix "${TEST_DIR}/tmp/p" "${LOG}"
+# The sandbox can hide folders in ~/Projects from agents, and denies writes to
+# .git/config and .git/hooks there.
+@test "GIVEN a prompt or log in ~/Projects or elsewhere in the temp folder EXPECT refusal" {
+  mkdir "${HOME}/Projects/private" "${CLONE}/logs"
+  for dir in "${HOME}/Projects/private" "${CLONE}" "${CLONE}/logs" "${CLONE}/.git/hooks" "${TEST_DIR}/tmp"; do
+    cp "${PROMPT}" "${dir}/p"
+    refuses "must be under" start "${CLONE}" fix "${dir}/p" "${LOG}"
+    refuses "must be under" start "${CLONE}" fix "${PROMPT}" "${dir}/run.jsonl"
+    ln -s "${dir}" "${S}/link"
+    refuses "must be under" start "${CLONE}" fix "${S}/link/p" "${LOG}"
+    refuses "must be under" start "${CLONE}" fix "${PROMPT}" "${S}/link/run.jsonl"
+    rm "${S}/link"
+  done
 }
 
 @test "GIVEN variables that aren't on the list EXPECT neither the launcher nor the session sees them" {
@@ -311,7 +310,7 @@ wait_for_result() {
 }
 
 @test "GIVEN another HOME EXPECT the account's home is used for the checks and the session" {
-  fake="${S}/home"
+  fake="${W}/home"
   mkdir -p "${fake}/Projects/.agent-clones"
   git init -q "${fake}/Projects/.agent-clones/app"
   HOME="${fake}" refuses "not directly under ${CLONES}" start "${fake}/Projects/.agent-clones/app" fix "${PROMPT}" "${LOG}"
@@ -324,11 +323,11 @@ wait_for_result() {
   if [[ $(uname) != Darwin ]]; then
     skip "macOS only"
   fi
-  mkdir "${S}/bin"
-  printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${S}/bin/git"
-  cp "${S}/bin/git" "${S}/bin/claude"
-  chmod +x "${S}/bin/"*
-  for dir in "${HOME}/PROJECTS/scratch/bin" "/System/Volumes/Data${S}/bin"; do
+  mkdir "${W}/bin"
+  printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${W}/bin/git"
+  cp "${W}/bin/git" "${W}/bin/claude"
+  chmod +x "${W}/bin/"*
+  for dir in "${HOME}/PROJECTS/scratch/bin" "/System/Volumes/Data${W}/bin"; do
     [ -x "${dir}/git" ]
     PATH="${dir}:${PATH}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
     [ "${status}" -eq 0 ]
@@ -338,13 +337,13 @@ wait_for_result() {
 }
 
 @test "GIVEN a claude link that leads through a folder agents can write EXPECT refusal" {
-  mkdir "${TEST_DIR}/opt" "${S}/tools"
+  mkdir "${TEST_DIR}/opt" "${W}/tools"
   mv "${TEST_DIR}/bin/claude" "${TEST_DIR}/opt/claude"
-  cp "${TEST_DIR}/opt/claude" "${S}/tools/claude"
-  ln -s "${TEST_DIR}/opt/claude" "${S}/hop"
-  ln -s "${TEST_DIR}/opt" "${S}/dir"
+  cp "${TEST_DIR}/opt/claude" "${W}/tools/claude"
+  ln -s "${TEST_DIR}/opt/claude" "${W}/hop"
+  ln -s "${TEST_DIR}/opt" "${W}/dir"
   # The program itself, a link in between, and a linked folder in between.
-  for target in "${S}/tools/claude" "${S}/hop" "${S}/dir/claude" ../home/Projects/scratch/tools/claude; do
+  for target in "${W}/tools/claude" "${W}/hop" "${W}/dir/claude" ../home/Projects/scratch/tools/claude; do
     ln -sf "${target}" "${TEST_DIR}/bin/claude"
     refuses "folder agents can write" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   done
@@ -356,9 +355,9 @@ wait_for_result() {
 
 @test "GIVEN other tools in a trusted PATH folder EXPECT the launcher uses only the system's" {
   for tool in git dirname basename readlink; do
-    printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${S}/${tool}"
-    chmod +x "${S}/${tool}"
-    ln -s "${S}/${tool}" "${TEST_DIR}/bin/${tool}"
+    printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${W}/${tool}"
+    chmod +x "${W}/${tool}"
+    ln -s "${W}/${tool}" "${TEST_DIR}/bin/${tool}"
   done
   run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
