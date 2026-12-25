@@ -113,9 +113,11 @@ uuid_re='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
 # claude -p runs a folder's hooks and connects its .mcp.json servers without
 # asking, outside the sandbox, and agents can write those files in a clone. So
 # only user settings load. That also leaves out the clone's CLAUDE.md, which is
-# only text, so the session is told to read it.
+# only text, so the session is told to read it. The user's own MCP servers are left
+# out as well: some start with bunx, which runs a package from the clone's
+# node_modules if it's there, also outside the sandbox.
 args=(-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose)
-args+=(--setting-sources user --append-system-prompt
+args+=(--setting-sources user --strict-mcp-config --append-system-prompt
   "Project instructions aren't loaded automatically in this session. Before you start, read CLAUDE.md and AGENTS.md in the working directory, if they exist, and follow them.")
 case "${action}" in
 start)

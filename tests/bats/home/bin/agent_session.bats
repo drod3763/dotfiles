@@ -24,7 +24,7 @@ setup() {
   PROMPT="${S}/prompt.md"
   LOG="${S}/run.jsonl"
   ID=0a1b2c3d-1111-2222-3333-444455556666
-  FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose --setting-sources user --append-system-prompt"
+  FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose --setting-sources user --strict-mcp-config --append-system-prompt"
   mkdir -p "${S}" "${W}" "${CLONES}" "${LIVE}" "${FAKE_HOME}/.config/claude" "${FAKE_HOME}/bin"
   SETTINGS="${FAKE_HOME}/.config/claude/settings.json"
   GUARD="${FAKE_HOME}/bin/claude-session-guard"
@@ -112,13 +112,15 @@ wait_for_result() {
 }
 
 # claude -p runs a folder's hooks and connects its .mcp.json servers without
-# asking, outside the sandbox. Only user settings may load.
-@test "GIVEN either action EXPECT the clone's own settings, hooks and MCP servers are left out" {
+# asking, outside the sandbox. Only user settings may load. The user's MCP servers
+# are left out too, since bunx would run a clone's copy of one.
+@test "GIVEN either action EXPECT the clone's settings and hooks, and all MCP servers, are left out" {
   for action in "start ${CLONE} fix" "resume ${CLONE} ${ID}"; do
     # shellcheck disable=SC2086 # split into arguments
     run "${SCRIPT}" --dry-run ${action} "${PROMPT}" "${LOG}"
     [ "${status}" -eq 0 ]
-    [[ "${output}" == *" --setting-sources user "* ]] || false
+    [[ "${output}" == *" --setting-sources user --strict-mcp-config "* ]] || false
+    [[ "${output}" != *" --mcp-config"* ]] || false
   done
 }
 
@@ -144,7 +146,7 @@ wait_for_result() {
   wait_for_result
   # One argument follows --append-system-prompt, then the name; nothing else.
   [[ "$(grep '^arg=' "${RECORD}" | cut -d= -f2- | tr '\n' ' ')" == "${FLAGS} "*" -n fix " ]] || false
-  [ "$(grep -c '^arg=' "${RECORD}")" -eq 14 ]
+  [ "$(grep -c '^arg=' "${RECORD}")" -eq 15 ]
   [ "$(grep '^arg=' "${RECORD}" | grep -cF -e --dangerously -e pwned)" -eq 0 ]
   grep -qxF -- "stdin=${text}" "${RECORD}"
   [ ! -e "${TEST_DIR}/pwned" ]
