@@ -33,6 +33,7 @@ setup() {
   jq -n --arg c "\"${GUARD}\" || exit 2" '{sandbox: {enabled: true}, hooks: {PreToolUse: [
     {matcher: "Bash", hooks: [{type: "command", command: "true"}]},
     {matcher: "*", hooks: [{type: "command", command: $c}]}]}}' >"${SETTINGS}"
+  cp "$(git rev-parse --show-toplevel)/home/private_dot_zshenv" "${FAKE_HOME}/.zshenv"
   git init -q "${CLONE}"
   git init -q "${LIVE}"
   echo "do the thing" >"${PROMPT}"
@@ -260,6 +261,22 @@ wait_for_result() {
   cp "${TEST_DIR}/good.json" "${SETTINGS}"
   chmod -x "${GUARD}"
   refuses "session guard" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+}
+
+# ~/.zshenv gives agent shells their own GitHub credentials, and only zsh reads it.
+@test "GIVEN any account shell EXPECT the session uses zsh" {
+  run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" =~ \ SHELL=(/usr)?/bin/zsh\  ]] || false
+  # Fixed at render time, not looked up in the account.
+  grep -qE "^shell='(/usr)?/bin/zsh'$" "${SCRIPT}"
+}
+
+@test "GIVEN no agent credential setup in ~/.zshenv EXPECT refusal" {
+  echo "ZDOTDIR=~/.config/zsh" >"${FAKE_HOME}/.zshenv"
+  refuses ".zshenv" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  rm "${FAKE_HOME}/.zshenv"
+  refuses ".zshenv" resume "${CLONE}" "${ID}" "${PROMPT}" "${LOG}"
 }
 
 @test "GIVEN the settings template EXPECT it registers the guard with the command the launcher looks for" {

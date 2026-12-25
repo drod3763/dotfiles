@@ -90,12 +90,15 @@ settings="${CLAUDE_CONFIG_DIR}/settings.json" guard="${HOME}/bin/claude-session-
 ' "${settings}" "\"${guard}\" || exit 2" ||
   die "${settings} is missing, or doesn't turn on the sandbox and the session guard"
 
-# The session's whole environment. The Keychain login needs USER. SHELL is the
-# account's, since ~/.zshenv is what gives agent shells their own credentials.
-# TMPDIR is the account's too, since the sandbox lets commands write there; Linux
-# has none.
+# ~/.zshenv gives agent shells their own GitHub credentials and hides yours. Only
+# zsh reads it, so sessions use zsh whatever the account's shell is.
+shell={{ findExecutable "zsh" (list "/bin" "/usr/bin") | squote }}
+[[ -x ${shell} ]] || die "zsh isn't installed in /bin or /usr/bin. Install it, then run chezmoi apply."
+grep -qs 'gh-agent/token' "${HOME}/.zshenv" || die "${HOME}/.zshenv doesn't set up agent credentials. Run chezmoi apply."
+
+# The session's whole environment. The Keychain login needs USER. TMPDIR is the
+# account's, since the sandbox lets commands write there; Linux has none.
 user="$(id -un)"
-shell="$(/usr/bin/env -i /usr/bin/perl -e 'print +(getpwuid $<)[8]')"
 session_env=(
   "HOME=${HOME}" "USER=${user}" "LOGNAME=${user}" "SHELL=${shell}" LANG=en_US.UTF-8
   PATH={{ $bin | join ":" | squote }}
