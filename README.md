@@ -116,7 +116,7 @@ Schema reference and onboarding guide:
 - `shell_manifest/taps/*.toml` - one file per Homebrew tap package catalog entry
 - `shell_manifest/tool/*.toml` - tool/formula package entries plus tool-owned shell entries
 - `shell_manifest/**/*.toml` - split shell behavior manifest files (aliases, exports, functions, init)
-- `mcp.toml` - shared MCP server definitions
+- `mcp.toml` - shared MCP server definitions, with pinned npm versions for the stdio servers
 - `onepassword.toml` - centralized item/vault mappings and field identifiers
 
 ## Destination Paths

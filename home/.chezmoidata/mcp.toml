@@ -1,3 +1,24 @@
+# Shared MCP servers for Claude Code and Cursor.
+#
+# Stdio servers run outside the agent sandbox with your credentials, so they're
+# pinned here and started by absolute path. Never start one through bunx, npx or
+# another package runner: those read binaries or config from the working
+# directory, so a repo could supply the code that runs.
+#
+# Each stdio server has an `npm` table: the package, its exact version and the
+# script to run inside the package (the `bin` entry in its package.json). `args`
+# holds only the server's own arguments. mcp_servers.tmpl builds the command.
+#
+# To upgrade: change `version`, open a PR, then run `chezmoi apply`, which
+# installs the new version before it writes the configs. `mise prune` removes the
+# old one; it keeps the pinned one because the global mise config lists it.
+
+[mcp]
+# Node major that runs the stdio servers, also the global mise Node on work
+# machines. The path uses mise's link for the major version, so patch releases
+# need no change here.
+node_major = "24"
+
 [mcp.shared.servers.notion]
 type = "http"
 url = "https://mcp.notion.com/mcp"
@@ -8,18 +29,19 @@ url = "https://api.githubcopilot.com/mcp/"
 
 [mcp.shared.servers.azure-devops]
 type = "stdio"
-command = "bunx"
-args = ["-y", "@azure-devops/mcp", "mindbody"]
+args = ["mindbody"]
+
+[mcp.shared.servers.azure-devops.npm]
+package = "@azure-devops/mcp"
+version = "2.11.1"
+entry = "dist/index.js"
 
 [mcp.shared.servers.launchdarkly]
 type = "stdio"
-command = "bunx"
-args = [
-  "-y",
-  "@launchdarkly/mcp-server",
-  "start",
-  "--scope",
-  "read",
-  "--api-key",
-]
+args = ["start", "--scope", "read", "--api-key"]
 env = {}
+
+[mcp.shared.servers.launchdarkly.npm]
+package = "@launchdarkly/mcp-server"
+version = "0.7.2"
+entry = "bin/mcp-server.js"

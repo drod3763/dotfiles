@@ -17,11 +17,8 @@ if [[ ! -s "${current_file}" ]] || ! jq -e . "${current_file}" >/dev/null 2>&1; 
   printf '{}\n' >"${current_file}"
 fi
 
-{{- $servers := merge (dict) .mcp.shared.servers -}}
+{{- $servers := includeTemplate "mcp_servers.tmpl" . | mustFromJson -}}
 {{- $workDomainItem := .onepassword.items.work_domain -}}
-{{- if .personal -}}
-{{- $servers = dict "github" (get $servers "github") -}}
-{{- end -}}
 {{- $github := merge (dict) (get $servers "github") -}}
 {{- $githubAuth := includeTemplate "github_mcp_auth.tmpl" . -}}
 {{- if eq $githubAuth "agent" -}}

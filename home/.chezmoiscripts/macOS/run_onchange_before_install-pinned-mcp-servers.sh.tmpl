@@ -1,0 +1,62 @@
+{{- /* Personal machines get no stdio MCP servers, so this renders empty there. */ -}}
+{{- if not .personal -}}
+{{- $servers := includeTemplate "mcp_servers.tmpl" . | mustFromJson -}}
+#!/bin/bash
+# Installs the MCP servers pinned in .chezmoidata/mcp.toml, and the Node that
+# runs them, before the configs that point at them are written. Runs again when
+# a pin changes. The name sorts after install-packages, which installs mise.
+
+set -euo pipefail
+
+# mise comes from Homebrew, which may not be on PATH yet on a new machine.
+if ! command -v mise >/dev/null 2>&1; then
+  for brew_bin in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [[ -x "${brew_bin}" ]]; then
+      brew_shellenv="$("${brew_bin}" shellenv)"
+      eval "${brew_shellenv}"
+      break
+    fi
+  done
+fi
+
+if ! command -v mise >/dev/null 2>&1; then
+  echo "mise is required to install the pinned MCP servers but was not found." >&2
+  exit 127
+fi
+
+# The configs hold paths in this folder, so install there whatever the calling
+# shell sets.
+export MISE_DATA_DIR={{ includeTemplate "mise_data_dir.tmpl" . | squote }}
+
+# mise's own installer verifies npm provenance for packages that publish it.
+# These are its defaults, set here so no other config can turn them off.
+export MISE_NPM_PACKAGE_MANAGER=aube
+export MISE_NPM_PROVENANCE=true
+export MISE_PROVENANCE_API_FAILURES_FATAL=true
+
+# mise reads config from the working directory; / has none.
+cd /
+
+mise install {{ printf "node@%s" .mcp.node_major | squote }}
+{{- range .mcp.shared.servers }}
+{{- if hasKey . "npm" }}
+mise install {{ printf "npm:%s@%s" .npm.package .npm.version | squote }}
+{{- end }}
+{{- end }}
+
+# Stop here if mise put something elsewhere, rather than write a config that
+# can't start.
+for installed_file in \
+{{- range $servers }}
+{{- if eq .type "stdio" }}
+  {{ .command | squote }} \
+  {{ index .args 0 | squote }} \
+{{- end }}
+{{- end }}
+  ; do
+  if [[ ! -f "${installed_file}" ]]; then
+    echo "mise finished, but ${installed_file} is missing." >&2
+    exit 1
+  fi
+done
+{{- end }}

@@ -1,8 +1,5 @@
-{{- $servers := merge (dict) .mcp.shared.servers -}}
+{{- $servers := includeTemplate "mcp_servers.tmpl" . | mustFromJson -}}
 {{- $workDomainItem := .onepassword.items.work_domain -}}
-{{- if .personal -}}
-{{- $servers = dict "github" (get $servers "github") -}}
-{{- end -}}
 {{- $github := merge (dict) (get $servers "github") -}}
 {{- if ne (includeTemplate "github_mcp_auth.tmpl" .) "pat" -}}
 {{- /* Cursor can't read a token at connect time, and rendering the agent PAT
