@@ -6,6 +6,7 @@ description: Keep render-only chezmoi templates formatter-clean by comparing ren
 # Template Formatter
 
 ## When To Use
+
 - Any change to render-only templates listed in `tmp/templated_format_render_only.txt`.
 - Any formatter-rule change that affects rendered output (for example `home/treefmt.toml`).
 - Any request to make template source match formatter output without flattening template logic.
@@ -18,6 +19,7 @@ description: Keep render-only chezmoi templates formatter-clean by comparing ren
 > template formatters) because it never renders via `execute-template`.
 
 ## Guardrails
+
 - Never overwrite template logic with rendered output.
 - Keep edits source-level and minimal (whitespace, indentation, trim markers, comment placement).
 - Treat `home/private_dot_config/git/config.tmpl` as TOML-style with `taplo --force`.
@@ -25,6 +27,7 @@ description: Keep render-only chezmoi templates formatter-clean by comparing ren
 - For files with unsupported formatters, report `none` and skip instead of forcing unsafe transforms.
 
 ## Workflow
+
 1. Generate template lists with `.claude/skills/template-formatter/resources/generate_template_format_lists.sh`.
 2. Read render-only list from `tmp/templated_format_render_only.txt`.
 3. For each file, render an original copy into `tmp/rendered_template_compare/original/...` using `chezmoi execute-template --source <repo>`.
@@ -38,6 +41,7 @@ description: Keep render-only chezmoi templates formatter-clean by comparing ren
 7. Re-run the render/diff pass until changed count is zero for all renderable files.
 
 ## Success Criteria
+
 - `tmp/rendered_template_compare/summary.json` shows `changed: false` for all renderable templates.
 - Any non-renderable template (for example prompt-dependent) is explicitly listed with a clear render error.
 - Template behavior remains unchanged (formatting-only source edits).

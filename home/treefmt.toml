@@ -80,10 +80,6 @@ excludes = [
   # them.
   "home/dot_cursor/skills-cursor/create-rule/SKILL.md",
   "home/dot_cursor/skills-cursor/create-skill/SKILL.md",
-  # Plain Markdown that still needs one prettier run: agent sandboxes can't write
-  # to .claude/skills. Format both outside a sandbox, then drop these two lines.
-  ".claude/skills/template-formatter/SKILL.md",
-  ".claude/skills/testing/SKILL.md",
 ]
 includes = ["*.json", "*.jsonc", "*.md", "*.mdc", "*.yaml", "*.yml"]
 options = ["node_modules/prettier/bin/prettier.cjs", "--write"]
