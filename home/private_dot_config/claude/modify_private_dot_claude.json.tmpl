@@ -17,6 +17,7 @@ if [[ ! -s "${current_file}" ]] || ! jq -e . "${current_file}" >/dev/null 2>&1; 
   printf '{}\n' >"${current_file}"
 fi
 
+{{- includeTemplate "mcp_require_installed.tmpl" . -}}
 {{- $servers := includeTemplate "mcp_servers.tmpl" . | mustFromJson -}}
 {{- $workDomainItem := .onepassword.items.work_domain -}}
 {{- $github := merge (dict) (get $servers "github") -}}

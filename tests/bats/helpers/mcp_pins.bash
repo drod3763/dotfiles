@@ -2,6 +2,9 @@
 # scratch home with its own minimal work-machine config, so neither the user's
 # config nor their home leaks in.
 
+# Bash 3.2 (macOS) ignores a failed [[ ]] unless it ends the test, so each one
+# here ends in `|| false`.
+
 mcp_pins_setup() {
   REPO_ROOT="$(git rev-parse --show-toplevel)"
   REAL_CHEZMOI_BIN="$(command -v chezmoi)"

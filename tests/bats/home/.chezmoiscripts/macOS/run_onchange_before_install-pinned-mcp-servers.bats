@@ -43,25 +43,25 @@ create_installed_files() {
 @test "GIVEN a work machine EXPECT exactly the pinned specs installed" {
   create_installed_files
   run run_script
-  [[ "${status}" -eq 0 ]]
+  [[ "${status}" -eq 0 ]] || false
 
   expected="$(mcp_pins | jq -r '"install node@\(.node_major)", (.servers[] | "install npm:\(.package)@\(.version)")' | sort)"
-  [[ "$(cut -d'|' -f1 "${MISE_LOG}" | sort)" == "${expected}" ]]
+  [[ "$(cut -d'|' -f1 "${MISE_LOG}" | sort)" == "${expected}" ]] || false
 }
 
 @test "GIVEN other mise settings in the shell EXPECT the script's own folder and provenance checks" {
   create_installed_files
   run run_script
-  [[ "${status}" -eq 0 ]]
+  [[ "${status}" -eq 0 ]] || false
 
   run cut -d'|' -f2- "${MISE_LOG}"
-  [[ "$(sort -u <<<"${output}")" == "/|$(mise_data_dir)|aube|true|true" ]]
+  [[ "$(sort -u <<<"${output}")" == "/|$(mise_data_dir)|aube|true|true" ]] || false
 }
 
 @test "GIVEN a failed install EXPECT the script to fail" {
   create_installed_files
   MISE_EXIT=1 run run_script
-  [[ "${status}" -ne 0 ]]
+  [[ "${status}" -ne 0 ]] || false
 }
 
 @test "GIVEN an install that leaves an entry script missing EXPECT the script to fail and name it" {
@@ -69,8 +69,8 @@ create_installed_files() {
   entry="$(render dot_cursor/private_mcp.json.tmpl false | jq -r '.mcpServers.launchdarkly.args[0]')"
   rm "${entry}"
   run run_script
-  [[ "${status}" -eq 1 ]]
-  [[ "${output}" == *"${entry} is missing"* ]]
+  [[ "${status}" -eq 1 ]] || false
+  [[ "${output}" == *"${entry} is missing"* ]] || false
 }
 
 @test "GIVEN a changed pin EXPECT the script content to change so chezmoi reruns it" {
@@ -81,13 +81,13 @@ create_installed_files() {
 
 @test "GIVEN a personal machine EXPECT an empty script, which chezmoi skips" {
   run --separate-stderr render "${TEMPLATE}" true
-  [[ "${status}" -eq 0 ]]
-  [[ -z "${output//[[:space:]]/}" ]]
+  [[ "${status}" -eq 0 ]] || false
+  [[ -z "${output//[[:space:]]/}" ]] || false
 }
 
 # chezmoi runs before_ scripts in name order, and install-packages installs mise.
 @test "GIVEN the script names EXPECT the packages script to run first" {
-  [[ -f "${REPO_ROOT}/home/${SCRIPTS}/run_onchange_before_install-packages.sh.tmpl" ]]
+  [[ -f "${REPO_ROOT}/home/${SCRIPTS}/run_onchange_before_install-packages.sh.tmpl" ]] || false
   first="$(printf '%s\n' install-pinned-mcp-servers.sh install-packages.sh | LC_ALL=C sort | head -n1)"
-  [[ "${first}" == install-packages.sh ]]
+  [[ "${first}" == install-packages.sh ]] || false
 }

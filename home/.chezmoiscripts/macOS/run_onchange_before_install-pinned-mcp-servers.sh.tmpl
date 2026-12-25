@@ -4,7 +4,12 @@
 #!/bin/bash
 # Installs the MCP servers pinned in .chezmoidata/mcp.toml, and the Node that
 # runs them, before the configs that point at them are written. Runs again when
-# a pin changes. The name sorts after install-packages, which installs mise.
+# a pin changes or an installed file is missing. The name sorts after
+# install-packages, which installs mise.
+{{- /* The time makes the content new on every apply until the files are back. */ -}}
+{{- if includeTemplate "mcp_missing_files.tmpl" . | mustFromJson }}
+# Files missing at {{ now | date "2006-01-02T15:04:05.000000000Z07:00" }}
+{{- end }}
 
 set -euo pipefail
 

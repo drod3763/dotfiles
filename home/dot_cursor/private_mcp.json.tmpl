@@ -1,3 +1,4 @@
+{{- includeTemplate "mcp_require_installed.tmpl" . -}}
 {{- $servers := includeTemplate "mcp_servers.tmpl" . | mustFromJson -}}
 {{- $workDomainItem := .onepassword.items.work_domain -}}
 {{- $github := merge (dict) (get $servers "github") -}}

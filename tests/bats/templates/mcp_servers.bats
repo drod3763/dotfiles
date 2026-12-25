@@ -33,7 +33,7 @@ servers_of() {
       command: "\($installs)/node/\($node)/bin/node",
       args: (["\($installs)/npm-\(.package | ltrimstr("@") | gsub("/"; "-"))/\(.version)/node_modules/\(.package)/\(.entry)"] + .args)
     })')"
-  [[ "$(jq length <<<"${expected}")" -eq 2 ]]
+  [[ "$(jq length <<<"${expected}")" -eq 2 ]] || false
 
   for app in "${CURSOR}" "${CLAUDE}"; do
     # LaunchDarkly's API key is added last, from 1Password; the pins don't hold it.
@@ -86,14 +86,14 @@ servers_of() {
   for override in "${bad[@]}"; do
     run --separate-stderr render "${CURSOR}" false "${override}"
     echo "${override}: ${stderr}"
-    [[ "${status}" -ne 0 ]]
-    [[ "${stderr}" == *mcp.toml:* ]]
+    [[ "${status}" -ne 0 ]] || false
+    [[ "${stderr}" == *mcp.toml:* ]] || false
   done
 }
 
 @test "GIVEN a work machine EXPECT the global mise config lists the pins so prune keeps them" {
   run --separate-stderr render private_dot_config/mise/mise.toml.tmpl false
-  [[ "${status}" -eq 0 ]]
+  [[ "${status}" -eq 0 ]] || false
 
   while IFS= read -r line; do
     grep -Fqx -- "${line}" <<<"${output}"

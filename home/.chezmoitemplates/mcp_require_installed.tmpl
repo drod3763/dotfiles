@@ -1,0 +1,19 @@
+{{- /* Stops a real apply from pointing an app at MCP servers that aren't there.
+A full apply installs them first, but a targeted one (and `chezmoi edit`, which
+applies the edited file) skips scripts. Commands that write nothing still
+render, and so does chezmoi-agent, which only writes to a scratch home. */ -}}
+{{- $writes := false -}}
+{{- $dryRun := false -}}
+{{- range .chezmoi.args -}}
+{{-   if has . (list "apply" "update" "edit" "init") -}}
+{{-     $writes = true -}}
+{{-   else if or (hasPrefix "--dry-run" .) (regexMatch "^-[a-zA-Z]*n[a-zA-Z]*$" .) -}}
+{{-     $dryRun = true -}}
+{{-   end -}}
+{{- end -}}
+{{- if and $writes (not $dryRun) (not (index . "chezmoiAgent")) -}}
+{{-   $missing := includeTemplate "mcp_missing_files.tmpl" . | mustFromJson -}}
+{{-   if $missing -}}
+{{-     fail (printf "The pinned MCP servers aren't installed (no %s). Run a full `chezmoi apply`, which installs them first." (first $missing)) -}}
+{{-   end -}}
+{{- end -}}
