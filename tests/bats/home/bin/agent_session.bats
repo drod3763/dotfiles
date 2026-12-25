@@ -138,15 +138,28 @@ wait_for_result() {
   [[ "${output}" == *"pgid=${pid} "* || "${output}" == *"pgid= "* ]] || false
 }
 
+# By default, Claude runs commands unsandboxed when its sandbox can't start.
+@test "GIVEN either action EXPECT claude is told to exit if its sandbox can't start" {
+  for action in "start ${CLONE} fix" "resume ${CLONE} ${ID}"; do
+    rm -f "${RECORD}" "${LOG}"
+    # shellcheck disable=SC2086 # split into arguments
+    run "${SCRIPT}" ${action} "${PROMPT}" "${LOG}"
+    [ "${status}" -eq 0 ]
+    wait_for_result
+    value="$(grep -A1 -xF 'arg=--settings' "${RECORD}" | sed -n '2s/^arg=//p')"
+    jq -e '. == {sandbox: {enabled: true, failIfUnavailable: true}}' <<<"${value}"
+  done
+}
+
 @test "GIVEN a prompt that looks like flags or shell EXPECT it only reaches claude's stdin" {
   text="--dangerously-skip-permissions \$(touch ${TEST_DIR}/pwned) --settings x"
   printf '%s\n' "${text}" >"${PROMPT}"
   run "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
   wait_for_result
-  # One argument follows --append-system-prompt, then the name; nothing else.
+  # The system prompt, --settings and its value, then the name; nothing else.
   [[ "$(grep '^arg=' "${RECORD}" | cut -d= -f2- | tr '\n' ' ')" == "${FLAGS} "*" -n fix " ]] || false
-  [ "$(grep -c '^arg=' "${RECORD}")" -eq 15 ]
+  [ "$(grep -c '^arg=' "${RECORD}")" -eq 17 ]
   [ "$(grep '^arg=' "${RECORD}" | grep -cF -e --dangerously -e pwned)" -eq 0 ]
   grep -qxF -- "stdin=${text}" "${RECORD}"
   [ ! -e "${TEST_DIR}/pwned" ]

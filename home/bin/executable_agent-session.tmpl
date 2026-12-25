@@ -119,6 +119,9 @@ uuid_re='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
 args=(-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose)
 args+=(--setting-sources user --strict-mcp-config --append-system-prompt
   "Project instructions aren't loaded automatically in this session. Before you start, read CLAUDE.md and AGENTS.md in the working directory, if they exist, and follow them.")
+# If the sandbox can't start (on Linux, without bubblewrap), Claude would run
+# commands without it. This makes it exit instead.
+args+=(--settings '{"sandbox":{"enabled":true,"failIfUnavailable":true}}')
 case "${action}" in
 start)
   [[ ${id} =~ ${name_re} ]] || die "invalid name (letters, digits, '.', '_' and '-', not starting with '-'): ${id}"
