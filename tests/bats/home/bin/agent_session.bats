@@ -7,8 +7,13 @@ bats_require_minimum_version 1.5.0
 # `|| false` after [[ ]]: macOS's bash 3.2 ignores its failure mid-test.
 
 setup() {
-  SCRIPT="$(git rev-parse --show-toplevel)/home/bin/executable_agent-session"
   TEST_DIR="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)"
+  # The script ignores programs in temp folders, which is where the fake claude
+  # is, so this copy has a temp folder of its own.
+  SCRIPT="${TEST_DIR}/agent-session"
+  mkdir "${TEST_DIR}/tmp"
+  sed "s#^temp_dirs=.*#temp_dirs=('${TEST_DIR}/tmp')#" \
+    "$(git rev-parse --show-toplevel)/home/bin/executable_agent-session" >"${SCRIPT}"
   export HOME="${TEST_DIR}/home"
   CLONES="${HOME}/Projects/.agent-clones"
   CLONE="${CLONES}/app"
@@ -205,4 +210,31 @@ wait_for_result() {
 @test "GIVEN a claude that can't be executed EXPECT the launch failure is reported" {
   printf '#!/nonexistent/interpreter\n' >"${TEST_DIR}/bin/claude"
   refuses "cannot run" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN programs in folders agents can write first on PATH EXPECT none of them run" {
+  mkdir -p "${S}/bin" "${TEST_DIR}/tmp/bin" "${TEST_DIR}/links"
+  ln -s "${S}/bin" "${TEST_DIR}/links/bin"
+  for dir in "${S}/bin" "${TEST_DIR}/tmp/bin"; do
+    for tool in claude git dirname basename perl; do
+      printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${dir}/${tool}"
+      chmod +x "${dir}/${tool}"
+    done
+  done
+  cd "${S}/bin"
+  for dir in "${S}/bin" "${TEST_DIR}/tmp/bin" "${TEST_DIR}/links/bin" . ""; do
+    PATH="${dir}:${PATH}" run bash "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false
+    [ ! -e "${TEST_DIR}/pwned" ]
+  done
+}
+
+@test "GIVEN a prompt and log in Claude's temp folder EXPECT they're accepted" {
+  mkdir "${TEST_DIR}/tmp/claude-${UID}"
+  cp "${PROMPT}" "${TEST_DIR}/tmp/claude-${UID}/p"
+  run bash "${SCRIPT}" --dry-run start "${CLONE}" fix "${TEST_DIR}/tmp/claude-${UID}/p" "${TEST_DIR}/tmp/claude-${UID}/l"
+  [ "${status}" -eq 0 ]
+  cp "${PROMPT}" "${TEST_DIR}/tmp/p"
+  refuses "must be under" start "${CLONE}" fix "${TEST_DIR}/tmp/p" "${LOG}"
 }

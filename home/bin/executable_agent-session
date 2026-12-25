@@ -31,7 +31,7 @@ usage() {
 for var in "${!GIT_@}"; do
   unset "${var}"
 done
-unset CDPATH
+unset CDPATH PERL5OPT PERL5LIB
 
 dry_run=0
 if [[ ${1:-} == --dry-run ]]; then
@@ -40,6 +40,41 @@ if [[ ${1:-} == --dry-run ]]; then
 fi
 [[ $# -eq 5 ]] || usage
 action="$1" clone_arg="$2" id="$3" prompt_arg="$4" log_arg="$5"
+
+# Prints directory $1 with every symlink resolved.
+physical_dir() {
+  (cd -P -- "$1" 2>/dev/null && pwd -P)
+}
+
+# Not resolved past ~: a symlink at ~/Projects or .agent-clones would move the
+# only folder sessions may run in, so a clone behind one is refused.
+home="$(physical_dir "${HOME}")" || die "can't resolve HOME"
+projects="${home}/Projects"
+clones="${projects}/.agent-clones"
+# Folders other than ~/Projects that sandboxed commands can write in. Claude's
+# own temp folder is in the first.
+temp_dirs=(/tmp /var/tmp /var/folders)
+
+# Drops PATH folders that sandboxed commands can write, so a program planted in
+# one can't run here or in the session. Relative entries go too.
+agent_writable=("${projects}")
+for dir in "${temp_dirs[@]}"; do
+  if dir="$(physical_dir "${dir}")"; then
+    agent_writable+=("${dir}")
+  fi
+done
+IFS=: read -ra path_dirs <<<"${PATH}"
+safe_path=""
+for entry in "${path_dirs[@]}"; do
+  [[ ${entry} == /* ]] || continue
+  dir="$(physical_dir "${entry}")" || continue
+  for root in "${agent_writable[@]}"; do
+    [[ ${dir}/ != "${root}/"* ]] || continue 2
+  done
+  safe_path+="${safe_path:+:}${dir}"
+done
+[[ -n ${safe_path} ]] || die "no usable folder on PATH"
+export PATH="${safe_path}"
 
 # A leading dash is refused so that a name can't be read as a flag.
 name_re='^[A-Za-z0-9._][A-Za-z0-9._-]*$'
@@ -63,17 +98,6 @@ resume)
 *) usage ;;
 esac
 
-# Prints directory $1 with every symlink resolved.
-physical_dir() {
-  (cd -P -- "$1" 2>/dev/null && pwd -P)
-}
-
-# Not resolved past ~: a symlink at ~/Projects or .agent-clones would move the
-# only folder sessions may run in, so a clone behind one is refused.
-home="$(physical_dir "${HOME}")" || die "can't resolve HOME"
-projects="${home}/Projects"
-clones="${projects}/.agent-clones"
-
 clone="$(physical_dir "${clone_arg}")" || die "no such clone directory: ${clone_arg}"
 [[ ${clone%/*} == "${clones}" ]] || die "not directly under ${clones}: ${clone}"
 # mise splits MISE_IGNORED_CONFIG_PATHS on ':', so the folder name is limited too.
@@ -86,7 +110,7 @@ top="$(git -C "${clone}" rev-parse --show-toplevel 2>/dev/null)" || die "not a g
 scratch_path() {
   local dir tmp
   dir="$(physical_dir "$(dirname -- "$1")")" || die "no such directory: $(dirname -- "$1")"
-  tmp="$(physical_dir /tmp)" || die "can't resolve /tmp"
+  tmp="$(physical_dir "${temp_dirs[0]}")" || die "can't resolve ${temp_dirs[0]}"
   tmp="${tmp}/claude-${UID}"
   [[ ${dir}/ == "${projects}/"* || ${dir}/ == "${tmp}/"* ]] || die "must be under ${projects} or ${tmp}: $1"
   printf '%s/%s\n' "${dir}" "$(basename -- "$1")"
