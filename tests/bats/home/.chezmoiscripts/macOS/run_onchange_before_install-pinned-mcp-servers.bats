@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 
-# Uses a fake mise that only records its calls, never the real one.
+# Uses a fake mise (see mcp_pins.bash), never the real one.
 
 bats_require_minimum_version 1.5.0
 
@@ -13,15 +13,7 @@ TEMPLATE="${SCRIPTS}/run_onchange_before_install-pinned-mcp-servers.sh.tmpl"
 setup() {
   mcp_pins_setup
   SCRIPT="${BATS_TEST_TMPDIR}/install.sh"
-  export MISE_LOG="${BATS_TEST_TMPDIR}/mise.log"
-  mkdir -p "${BATS_TEST_TMPDIR}/bin"
-  cat >"${BATS_TEST_TMPDIR}/bin/mise" <<'SH'
-#!/bin/bash
-printf '%s|%s|%s|%s|%s|%s\n' "$*" "${PWD}" "${MISE_DATA_DIR}" \
-  "${MISE_NPM_PACKAGE_MANAGER}" "${MISE_NPM_PROVENANCE}" "${MISE_PROVENANCE_API_FAILURES_FATAL}" >>"${MISE_LOG}"
-exit "${MISE_EXIT:-0}"
-SH
-  chmod +x "${BATS_TEST_TMPDIR}/bin/mise"
+  fake_mise_setup
   render "${TEMPLATE}" false >"${SCRIPT}"
 }
 
@@ -30,18 +22,7 @@ run_script() {
     PATH="${BATS_TEST_TMPDIR}/bin:/usr/bin:/bin" bash "${SCRIPT}"
 }
 
-# Creates the files the MCP configs point at, as a real install would.
-create_installed_files() {
-  render dot_cursor/private_mcp.json.tmpl false |
-    jq -r '.mcpServers[] | select(.type == "stdio") | .command, .args[0]' |
-    while IFS= read -r file; do
-      mkdir -p "$(dirname "${file}")"
-      : >"${file}"
-    done
-}
-
 @test "GIVEN a work machine EXPECT exactly the pinned specs installed" {
-  create_installed_files
   run run_script
   [[ "${status}" -eq 0 ]] || false
 
@@ -50,7 +31,6 @@ create_installed_files() {
 }
 
 @test "GIVEN other mise settings in the shell EXPECT the script's own folder and provenance checks" {
-  create_installed_files
   run run_script
   [[ "${status}" -eq 0 ]] || false
 
@@ -59,15 +39,27 @@ create_installed_files() {
 }
 
 @test "GIVEN a failed install EXPECT the script to fail" {
-  create_installed_files
   MISE_EXIT=1 run run_script
   [[ "${status}" -ne 0 ]] || false
 }
 
+@test "GIVEN a server that's already there EXPECT only the missing ones installed" {
+  run run_script
+  [[ "${status}" -eq 0 ]] || false
+  rm "$(grep -F launchdarkly "${MISE_FILES}" | cut -d'|' -f2)"
+  : >"${MISE_LOG}"
+
+  # mise still counts the version as installed, so it takes a forced install.
+  run run_script
+  [[ "${status}" -eq 0 ]] || false
+  spec="$(mcp_pins | jq -r '.servers.launchdarkly | "npm:\(.package)@\(.version)"')"
+  [[ "$(cut -d'|' -f1 "${MISE_LOG}")" == "install ${spec}"$'\n'"install --force ${spec}" ]] || false
+}
+
 @test "GIVEN an install that leaves an entry script missing EXPECT the script to fail and name it" {
-  create_installed_files
-  entry="$(render dot_cursor/private_mcp.json.tmpl false | jq -r '.mcpServers.launchdarkly.args[0]')"
-  rm "${entry}"
+  entry="$(grep -F launchdarkly "${MISE_FILES}" | cut -d'|' -f2)"
+  # mise puts the file somewhere the configs don't expect.
+  sed -i.bak '/launchdarkly/d' "${MISE_FILES}"
   run run_script
   [[ "${status}" -eq 1 ]] || false
   [[ "${output}" == *"${entry} is missing"* ]] || false

@@ -41,3 +41,33 @@ mise_data_dir() {
     printf '%s' "${FAKE_HOME}/.local/share/mise"
   fi
 }
+
+# Puts a fake mise in ${BATS_TEST_TMPDIR}/bin. It logs each call to ${MISE_LOG}
+# and creates the one file the configs start from that spec, listed in
+# ${MISE_FILES} as "spec|file". Like the real mise, it skips a spec it already
+# installed unless forced, even if the file is gone.
+fake_mise_setup() {
+  export MISE_LOG="${BATS_TEST_TMPDIR}/mise.log" MISE_FILES="${BATS_TEST_TMPDIR}/files"
+  : >"${MISE_LOG}"
+  mcp_pins | jq -r --arg installs "$(mise_data_dir)/installs" '
+    "node@\(.node_major)|\($installs)/node/\(.node_major)/bin/node",
+    (.servers[] | "npm:\(.package)@\(.version)|\($installs)/npm-\(.package | ltrimstr("@") | gsub("/"; "-"))/\(.version)/node_modules/\(.package)/\(.entry)")
+  ' >"${MISE_FILES}"
+  mkdir -p "${BATS_TEST_TMPDIR}/bin"
+  cat >"${BATS_TEST_TMPDIR}/bin/mise" <<'SH'
+#!/bin/bash
+printf '%s|%s|%s|%s|%s|%s\n' "$*" "${PWD}" "${MISE_DATA_DIR}" \
+  "${MISE_NPM_PACKAGE_MANAGER}" "${MISE_NPM_PROVENANCE}" "${MISE_PROVENANCE_API_FAILURES_FATAL}" >>"${MISE_LOG}"
+[[ -z "${MISE_EXIT:-}" ]] || exit "${MISE_EXIT}"
+spec="${!#}"
+if [[ "$*" != *--force* ]] && grep -Fqxs -- "${spec}" "${MISE_FILES}.installed"; then
+  exit 0
+fi
+printf '%s\n' "${spec}" >>"${MISE_FILES}.installed"
+file="$(grep -F -- "${spec}|" "${MISE_FILES}" | cut -d'|' -f2)"
+[[ -n "${file}" ]] || exit 0
+mkdir -p "$(dirname "${file}")"
+: >"${file}"
+SH
+  chmod +x "${BATS_TEST_TMPDIR}/bin/mise"
+}

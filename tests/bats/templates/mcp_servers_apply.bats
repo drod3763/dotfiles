@@ -16,26 +16,14 @@ setup() {
   mcp_pins_setup
   SOURCE="${BATS_TEST_TMPDIR}/source"
   mkdir -p "${SOURCE}/.chezmoiscripts/macOS" "${SOURCE}/dot_cursor" "${SOURCE}/private_dot_config/claude" \
-    "${BATS_TEST_TMPDIR}/bin" "${FAKE_HOME}/.local/state/chezmoi-private"
+    "${FAKE_HOME}/.local/state/chezmoi-private"
   cp -R "${REPO_ROOT}/home/.chezmoidata" "${REPO_ROOT}/home/.chezmoitemplates" "${SOURCE}/"
   cp "${REPO_ROOT}/home/${SCRIPT}" "${SOURCE}/${SCRIPT}"
   cp "${REPO_ROOT}/home/dot_cursor/private_mcp.json.tmpl" "${SOURCE}/dot_cursor/"
   cp "${REPO_ROOT}/home/${CLAUDE}" "${SOURCE}/${CLAUDE}"
 
-  # The fake mise logs its call and creates the files a real install would.
-  export MISE_LOG="${BATS_TEST_TMPDIR}/mise.log" MISE_FILES="${BATS_TEST_TMPDIR}/files"
-  : >"${MISE_LOG}"
-  render dot_cursor/private_mcp.json.tmpl false |
-    jq -r '.mcpServers[] | select(.type == "stdio") | .command, .args[0]' >"${MISE_FILES}"
-  cat >"${BATS_TEST_TMPDIR}/bin/mise" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >>"${MISE_LOG}"
-while IFS= read -r file; do
-  mkdir -p "$(dirname "${file}")"
-  : >"${file}"
-done <"${MISE_FILES}"
-SH
-  chmod +x "${BATS_TEST_TMPDIR}/bin/mise"
+  render dot_cursor/private_mcp.json.tmpl false >/dev/null # writes chezmoi.toml
+  fake_mise_setup
 
   CURSOR_CONFIG="${FAKE_HOME}/.cursor/mcp.json"
   CLAUDE_CONFIG="${FAKE_HOME}/.config/claude/.claude.json"
@@ -71,7 +59,7 @@ apply() {
   run apply
   echo "${output}"
   [[ "${status}" -eq 0 ]] || false
-  grep -Fqx 'install node@24' "${MISE_LOG}"
+  grep -Fq 'install node@' "${MISE_LOG}"
   jq -e '.mcpServers.launchdarkly.command' "${CURSOR_CONFIG}" "${CLAUDE_CONFIG}"
 
   rm "${CURSOR_CONFIG}"
@@ -81,7 +69,7 @@ apply() {
 
 @test "GIVEN installed files that went missing EXPECT the next full apply to reinstall them" {
   apply
-  entry="$(tail -n1 "${MISE_FILES}")"
+  entry="$(tail -n1 "${MISE_FILES}" | cut -d'|' -f2)"
   # Twice in a row: the script's content must differ each time files are missing.
   for _ in 1 2; do
     rm "${entry}"
