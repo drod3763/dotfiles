@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 # Starts or resumes a detached headless Claude session in an agent clone.
 #
 #   agent-session [--dry-run] start  <clone-dir> <name>       <prompt-file> <log-file>
@@ -13,6 +13,7 @@
 # log must be where sandboxed commands can already read and write. Otherwise a
 # prompt file could leak a secret, or a log could land in a config folder.
 # shellcheck disable=SC2310,SC2311 # every $(function) failure is handled with ||
+# -p above: bash skips BASH_ENV and functions from the environment.
 set -euo pipefail
 
 die() {

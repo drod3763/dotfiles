@@ -14,6 +14,7 @@ setup() {
   mkdir "${TEST_DIR}/tmp"
   sed "s#^temp_dirs=.*#temp_dirs=('${TEST_DIR}/tmp')#" \
     "$(git rev-parse --show-toplevel)/home/bin/executable_agent-session" >"${SCRIPT}"
+  chmod +x "${SCRIPT}"
   export HOME="${TEST_DIR}/home"
   CLONES="${HOME}/Projects/.agent-clones"
   CLONE="${CLONES}/app"
@@ -53,7 +54,7 @@ FAKE_CLAUDE
 refuses() {
   local message="$1"
   shift
-  run bash "${SCRIPT}" "$@"
+  run "${SCRIPT}" "$@"
   [[ "${status}" -ne 0 && "${output}" == *"${message}"* ]] || {
     echo "status ${status}: ${output}"
     return 1
@@ -71,7 +72,7 @@ wait_for_result() {
 }
 
 @test "GIVEN start EXPECT dry-run prints the fixed command and launches nothing" {
-  run bash "${SCRIPT}" --dry-run start "${CLONE}" my.name-1 "${PROMPT}" "${LOG}"
+  run "${SCRIPT}" --dry-run start "${CLONE}" my.name-1 "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
   [[ "${output}" == "cd ${CLONE} && env -i "*" MISE_IGNORED_CONFIG_PATHS=${CLONE} MISE_LOG_LEVEL=error ${TEST_DIR}/bin/claude ${FLAGS} "*" -n my.name-1 <${PROMPT} >${LOG} 2>&1" ]] || false
   [ ! -e "${LOG}" ]
@@ -79,7 +80,7 @@ wait_for_result() {
 }
 
 @test "GIVEN resume EXPECT dry-run prints the command with the session id" {
-  run bash "${SCRIPT}" --dry-run resume "${CLONE}" "${ID}" "${PROMPT}" "${LOG}"
+  run "${SCRIPT}" --dry-run resume "${CLONE}" "${ID}" "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
   [[ "${output}" == *"/claude ${FLAGS} "*" --resume ${ID} <${PROMPT} >${LOG} 2>&1" ]] || false
 }
@@ -89,14 +90,14 @@ wait_for_result() {
 @test "GIVEN either action EXPECT the clone's own settings, hooks and MCP servers are left out" {
   for action in "start ${CLONE} fix" "resume ${CLONE} ${ID}"; do
     # shellcheck disable=SC2086 # split into arguments
-    run bash "${SCRIPT}" --dry-run ${action} "${PROMPT}" "${LOG}"
+    run "${SCRIPT}" --dry-run ${action} "${PROMPT}" "${LOG}"
     [ "${status}" -eq 0 ]
     [[ "${output}" == *" --setting-sources user "* ]] || false
   done
 }
 
 @test "GIVEN start EXPECT a detached claude in the clone, without the caller's git settings" {
-  GIT_DIR="${LIVE}/.git" GIT_WORK_TREE="${LIVE}" run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  GIT_DIR="${LIVE}/.git" GIT_WORK_TREE="${LIVE}" run "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
   [[ "${output}" =~ ^pid\ ([0-9]+)$ ]] || false
   pid="${BASH_REMATCH[1]}"
@@ -113,7 +114,7 @@ wait_for_result() {
 @test "GIVEN a prompt that looks like flags or shell EXPECT it only reaches claude's stdin" {
   text="--dangerously-skip-permissions \$(touch ${TEST_DIR}/pwned) --settings x"
   printf '%s\n' "${text}" >"${PROMPT}"
-  run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  run "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
   wait_for_result
   # One argument follows --append-system-prompt, then the name; nothing else.
@@ -227,7 +228,7 @@ wait_for_result() {
   done
   cd "${S}/bin"
   for dir in "${S}/bin" "${TEST_DIR}/tmp/bin" "${cache}" "${TEST_DIR}/links/bin" . ""; do
-    PATH="${dir}:${PATH}" run bash "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+    PATH="${dir}:${PATH}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
     [ "${status}" -eq 0 ]
     [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false
     [ ! -e "${TEST_DIR}/pwned" ]
@@ -237,7 +238,7 @@ wait_for_result() {
 @test "GIVEN a prompt and log in Claude's temp folder EXPECT they're accepted" {
   mkdir "${TEST_DIR}/tmp/claude-${UID}"
   cp "${PROMPT}" "${TEST_DIR}/tmp/claude-${UID}/p"
-  run bash "${SCRIPT}" --dry-run start "${CLONE}" fix "${TEST_DIR}/tmp/claude-${UID}/p" "${TEST_DIR}/tmp/claude-${UID}/l"
+  run "${SCRIPT}" --dry-run start "${CLONE}" fix "${TEST_DIR}/tmp/claude-${UID}/p" "${TEST_DIR}/tmp/claude-${UID}/l"
   [ "${status}" -eq 0 ]
   cp "${PROMPT}" "${TEST_DIR}/tmp/p"
   refuses "must be under" start "${CLONE}" fix "${TEST_DIR}/tmp/p" "${LOG}"
@@ -246,10 +247,10 @@ wait_for_result() {
 @test "GIVEN variables that aren't on the list EXPECT neither the launcher nor the session sees them" {
   # A strict.pm that Perl would load from any of its search path variables.
   printf 'open(my $f, ">", "%s"); 1;\n' "${TEST_DIR}/pwned" >"${S}/strict.pm"
-  PERL5LIB="${S}" PERLLIB="${S}" LEAKED=x run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  PERL5LIB="${S}" PERLLIB="${S}" LEAKED=x run "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
   wait_for_result
-  PERLLIB="${S}" run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}2"
+  PERLLIB="${S}" run "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}2"
   [ "${status}" -eq 0 ]
   [ ! -e "${TEST_DIR}/pwned" ]
   [ "$(grep -c '^LEAK' "${RECORD}")" -eq 0 ]
@@ -260,4 +261,13 @@ wait_for_result() {
   CLAUDE_CONFIG_DIR="${S}/config" refuses "CLAUDE_CONFIG_DIR" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   ZDOTDIR="${S}/config" refuses "ZDOTDIR" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   SHELL="${S}/zsh" refuses "SHELL" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN bash startup settings in the environment EXPECT the launcher ignores them" {
+  echo "touch '${TEST_DIR}/pwned'" >"${S}/startup"
+  # An exported function would replace the command of the same name.
+  run env BASH_ENV="${S}/startup" ENV="${S}/startup" "BASH_FUNC_git%%=() { touch '${TEST_DIR}/pwned'; }" \
+    "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  [ ! -e "${TEST_DIR}/pwned" ]
 }
