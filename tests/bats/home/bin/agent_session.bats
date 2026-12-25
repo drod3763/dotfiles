@@ -336,3 +336,31 @@ wait_for_result() {
     [ ! -e "${TEST_DIR}/pwned" ]
   done
 }
+
+@test "GIVEN a claude link that leads through a folder agents can write EXPECT refusal" {
+  mkdir "${TEST_DIR}/opt" "${S}/tools"
+  mv "${TEST_DIR}/bin/claude" "${TEST_DIR}/opt/claude"
+  cp "${TEST_DIR}/opt/claude" "${S}/tools/claude"
+  ln -s "${TEST_DIR}/opt/claude" "${S}/hop"
+  ln -s "${TEST_DIR}/opt" "${S}/dir"
+  # The program itself, a link in between, and a linked folder in between.
+  for target in "${S}/tools/claude" "${S}/hop" "${S}/dir/claude" ../home/Projects/scratch/tools/claude; do
+    ln -sf "${target}" "${TEST_DIR}/bin/claude"
+    refuses "folder agents can write" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  done
+  ln -sf ../opt/claude "${TEST_DIR}/bin/claude"
+  run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false
+}
+
+@test "GIVEN other tools in a trusted PATH folder EXPECT the launcher uses only the system's" {
+  for tool in git dirname basename readlink; do
+    printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${S}/${tool}"
+    chmod +x "${S}/${tool}"
+    ln -s "${S}/${tool}" "${TEST_DIR}/bin/${tool}"
+  done
+  run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  [ ! -e "${TEST_DIR}/pwned" ]
+}

@@ -100,7 +100,8 @@ for entry in "${path_dirs[@]}"; do
   is_agent_writable "${dir}" || safe_path+="${safe_path:+:}${dir}"
 done
 [[ -n ${safe_path} ]] || die "no usable folder on PATH"
-export PATH="${safe_path}"
+# This script itself uses only the system's programs.
+export PATH=/usr/bin:/bin
 
 # The settings chezmoi manages turn on Claude's sandbox and the session guard, so
 # a session never starts without them.
@@ -126,8 +127,8 @@ SHELL="$(/usr/bin/env -i /usr/bin/perl -e 'print +(getpwuid $<)[8]')"
 
 # The session starts with only these variables, since many others (PERLLIB,
 # NODE_OPTIONS...) can load code. Its shells set up the rest themselves.
-session_env=()
-for var in PATH HOME USER LOGNAME SHELL TERM COLORTERM LANG TMPDIR CLAUDE_CONFIG_DIR; do
+session_env=("PATH=${safe_path}")
+for var in HOME USER LOGNAME SHELL TERM COLORTERM LANG TMPDIR CLAUDE_CONFIG_DIR; do
   [[ -z ${!var:-} ]] || session_env+=("${var}=${!var}")
 done
 
@@ -179,8 +180,20 @@ log="$(scratch_path "${log_arg}")" || exit 1
 [[ ! -e ${log} && ! -L ${log} ]] || die "log file already exists: ${log_arg}"
 is_inside "${log%/*}" "${clone}" && die "log file is inside the clone: ${log_arg}"
 
-claude="$(command -v claude)" || die "claude isn't on PATH"
+claude="$(PATH="${safe_path}" command -v claude)" || die "claude isn't on PATH"
 [[ ${claude} == /* ]] || die "claude doesn't resolve to an absolute path: ${claude}"
+# Follows claude's links one at a time, since a link in a folder agents can write
+# could be pointed elsewhere later.
+target="${claude}"
+while :; do
+  dir="$(physical_dir "${target%/*}")" || die "claude is a broken link: ${claude}"
+  # Both the folder's real path and the path the link spells out.
+  is_agent_writable "${dir}" || is_agent_writable "${target%/*}" &&
+    die "claude leads through a folder agents can write: ${target}"
+  [[ -L ${target} ]] || break
+  target="$(readlink "${target}")"
+  [[ ${target} == /* ]] || target="${dir}/${target}"
+done
 
 # mise fails on the clone's untrusted config, and trusting it isn't this
 # script's call, so mise ignores it.
