@@ -1,7 +1,7 @@
 {{- /* Where programs are installed. Agents can't write to any of these. */ -}}
 {{- $home := .chezmoi.homeDir -}}
 {{- $bin := list (joinPath $home ".local/bin") (joinPath $home "bin") "/opt/homebrew/bin" "/opt/homebrew/sbin" "/usr/local/bin" "/usr/bin" "/bin" "/usr/sbin" "/sbin" -}}
-#!/bin/bash -p
+#!/usr/bin/env -S -i /bin/bash -p
 # Starts or resumes a detached headless Claude session in an agent clone.
 #
 #   agent-session [--dry-run] start  <clone-dir> <name>       <prompt-file> <log-file>
@@ -16,11 +16,11 @@
 # log must be in Claude's temp folder. Otherwise a prompt file could leak a
 # secret, or a log could land in a config folder.
 #
-# Nothing here comes from the caller's environment. chezmoi fills in the home
+# Nothing here comes from the caller's environment: env -i above empties it before
+# bash starts, so not even UID or GREP_OPTIONS gets in. chezmoi fills in the home
 # folder and claude's path when it renders this, and the rest is constant or the
-# account's own, so there is no PATH or variable to check.
-# shellcheck disable=SC2310,SC2311 # every $(function) failure is handled with ||
-# -p above: bash skips BASH_ENV and functions from the environment.
+# account's own.
+# shellcheck shell=bash disable=SC2310,SC2311 # every $(function) failure is handled with ||
 set -euo pipefail
 
 die() {
@@ -34,9 +34,8 @@ usage() {
   exit 2
 }
 
-# This script uses only the system's programs. CDPATH would redirect cd.
+# This script uses only the system's programs.
 export PATH=/usr/bin:/bin
-unset CDPATH
 
 # Rendered, like the session guard's: HOME decides where sessions may run and
 # which settings Claude loads, so it can't be the caller's.

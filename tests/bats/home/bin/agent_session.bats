@@ -325,6 +325,23 @@ wait_for_result() {
   [[ "${output}" == *"not directly under ${CLONES}"* ]] || false
 }
 
+# macOS's bash 3.2 takes UID from the environment, and its grep reads GREP_OPTIONS.
+@test "GIVEN a forged UID EXPECT the account's own temp folder is still the only one allowed" {
+  other="${TEST_DIR}/tmp/claude-other"
+  mkdir "${other}"
+  cp "${PROMPT}" "${other}/prompt.md"
+  run env UID=other "${SCRIPT}" --dry-run start "${CLONE}" fix "${other}/prompt.md" "${other}/run.jsonl"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"must be under ${TEST_DIR}/tmp/claude-${UID}"* ]] || false
+}
+
+@test "GIVEN inverted grep options EXPECT missing agent credentials are still refused" {
+  echo 'ZDOTDIR=~/.config/zsh' >"${FAKE_HOME}/.zshenv"
+  run env GREP_OPTIONS=-v "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"doesn't set up agent credentials"* ]] || false
+}
+
 @test "GIVEN a decoy claude first on PATH at render time EXPECT the installed one is used" {
   mkdir "${W}/bin"
   cp "${GUARD}" "${W}/bin/claude"
