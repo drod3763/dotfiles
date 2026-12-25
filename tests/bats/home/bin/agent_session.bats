@@ -216,16 +216,17 @@ wait_for_result() {
 }
 
 @test "GIVEN programs in folders agents can write first on PATH EXPECT none of them run" {
-  mkdir -p "${S}/bin" "${TEST_DIR}/tmp/bin" "${TEST_DIR}/links"
+  cache="${HOME}/Library/Caches/treefmt"
+  mkdir -p "${S}/bin" "${TEST_DIR}/tmp/bin" "${TEST_DIR}/links" "${cache}"
   ln -s "${S}/bin" "${TEST_DIR}/links/bin"
-  for dir in "${S}/bin" "${TEST_DIR}/tmp/bin"; do
+  for dir in "${S}/bin" "${TEST_DIR}/tmp/bin" "${cache}"; do
     for tool in claude git dirname basename perl; do
       printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${dir}/${tool}"
       chmod +x "${dir}/${tool}"
     done
   done
   cd "${S}/bin"
-  for dir in "${S}/bin" "${TEST_DIR}/tmp/bin" "${TEST_DIR}/links/bin" . ""; do
+  for dir in "${S}/bin" "${TEST_DIR}/tmp/bin" "${cache}" "${TEST_DIR}/links/bin" . ""; do
     PATH="${dir}:${PATH}" run bash "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
     [ "${status}" -eq 0 ]
     [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false

@@ -57,7 +57,9 @@ temp_dirs=(/tmp /var/tmp /var/folders)
 
 # Drops PATH folders that sandboxed commands can write, so a program planted in
 # one can't run here or in the session. Relative entries go too.
-agent_writable=("${projects}")
+# The sandbox's write access (allowWrite in claude_code_settings.json.tmpl) also
+# has a tool cache in ~/Library/Caches. No program belongs in any cache.
+agent_writable=("${projects}" "${home}/Library/Caches" "${home}/.cache")
 for dir in "${temp_dirs[@]}"; do
   if dir="$(physical_dir "${dir}")"; then
     agent_writable+=("${dir}")
