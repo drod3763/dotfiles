@@ -248,7 +248,7 @@ teardown() {
 
   run env CHEZMOI_ENABLE_PASSWORDLESS_SSH=true MOCK_REMOTE_LOGIN_STATUS=On bash "${RENDERED_SCRIPT}"
   [[ "${status}" -eq 0 ]]
-  run env CHEZMOI_ENABLE_PASSWORDLESS_SSH=true MOCK_REMOTE_LOGIN_STATUS=On MOCK_SSH_GROUP_MEMBERSHIP='jamfadmin derick.rodriguez' bash "${RENDERED_SCRIPT}"
+  run env CHEZMOI_ENABLE_PASSWORDLESS_SSH=true MOCK_REMOTE_LOGIN_STATUS=On MOCK_SSH_GROUP_MEMBERSHIP="jamfadmin ${USER}" bash "${RENDERED_SCRIPT}"
   [[ "${status}" -eq 0 ]]
 
   include_count="$(grep -c '^Include .*/sshd_config.d/\*.conf$' "${MOCK_ETC}/sshd_config")"
