@@ -24,8 +24,14 @@ setup() {
   LOG="${S}/run.jsonl"
   ID=0a1b2c3d-1111-2222-3333-444455556666
   FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose --setting-sources user --append-system-prompt"
-  mkdir -p "${S}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin" "${HOME}/.config/claude"
-  echo '{}' >"${HOME}/.config/claude/settings.json"
+  mkdir -p "${S}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin" "${HOME}/.config/claude" "${HOME}/bin"
+  SETTINGS="${HOME}/.config/claude/settings.json"
+  GUARD="${HOME}/bin/claude-session-guard"
+  printf '#!/bin/sh\n' >"${GUARD}"
+  chmod +x "${GUARD}"
+  jq -n --arg c "\"${GUARD}\" || exit 2" '{sandbox: {enabled: true}, hooks: {PreToolUse: [
+    {matcher: "Bash", hooks: [{type: "command", command: "true"}]},
+    {matcher: "*", hooks: [{type: "command", command: $c}]}]}}' >"${SETTINGS}"
   git init -q "${CLONE}"
   git init -q "${LIVE}"
   echo "do the thing" >"${PROMPT}"
@@ -271,8 +277,28 @@ wait_for_result() {
 }
 
 @test "GIVEN no managed Claude settings EXPECT refusal" {
-  rm "${HOME}/.config/claude/settings.json"
+  rm "${SETTINGS}"
   refuses "settings.json" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN settings without the sandbox or the session guard EXPECT refusal" {
+  cp "${SETTINGS}" "${TEST_DIR}/good.json"
+  for change in '{}' '.sandbox.enabled = false' '.sandbox.enabled = "true"' 'del(.sandbox)' \
+    '.disableAllHooks = true' 'del(.hooks)' 'del(.hooks.PreToolUse[1])' \
+    '.hooks.PreToolUse[1].matcher = "Bash"' '.hooks.PreToolUse[1].hooks[0].command |= "true || " + .' '[]'; do
+    jq "${change}" "${TEST_DIR}/good.json" >"${SETTINGS}"
+    refuses "settings.json" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  done
+  echo '{' >"${SETTINGS}"
+  refuses "settings.json" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  cp "${TEST_DIR}/good.json" "${SETTINGS}"
+  chmod -x "${GUARD}"
+  refuses "session guard" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN the settings template EXPECT it registers the guard with the command the launcher looks for" {
+  grep -qF '"command": {{ printf "%s || exit 2" (joinPath .chezmoi.homeDir "bin/claude-session-guard" | quote) | toJson }}' \
+    "$(git rev-parse --show-toplevel)/home/.chezmoitemplates/claude_code_settings.json.tmpl"
 }
 
 @test "GIVEN bash startup settings in the environment EXPECT the launcher ignores them" {

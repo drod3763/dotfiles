@@ -105,7 +105,22 @@ export PATH="${safe_path}"
 # The settings chezmoi manages turn on Claude's sandbox and the session guard, so
 # a session never starts without them.
 CLAUDE_CONFIG_DIR="${HOME}/.config/claude"
-[[ -f ${CLAUDE_CONFIG_DIR}/settings.json ]] || die "no Claude settings at ${CLAUDE_CONFIG_DIR}/settings.json"
+settings="${CLAUDE_CONFIG_DIR}/settings.json" guard="${HOME}/bin/claude-session-guard"
+[[ -x ${guard} ]] || die "no session guard at ${guard}"
+# shellcheck disable=SC2016 # Perl's variables, not the shell's
+/usr/bin/env -i /usr/bin/perl -MJSON::PP -e '
+  my ($file, $command) = @ARGV;
+  open(my $in, "<", $file) or exit 1;
+  my $s = eval { local $/; decode_json(<$in>) };
+  sub on { JSON::PP::is_bool($_[0]) && $_[0] }
+  exit 1 unless ref $s eq "HASH" && ref $s->{sandbox} eq "HASH" && on($s->{sandbox}{enabled});
+  exit 1 if $s->{disableAllHooks};
+  exit !eval {
+    grep { $_->{matcher} eq "*" && grep { $_->{type} eq "command" && $_->{command} eq $command } @{$_->{hooks}} }
+      @{$s->{hooks}{PreToolUse}};
+  };
+' "${settings}" "\"${guard}\" || exit 2" ||
+  die "${settings} is missing, or doesn't turn on the sandbox and the session guard"
 # Claude starts this shell itself, so it's the account's too.
 SHELL="$(/usr/bin/env -i /usr/bin/perl -e 'print +(getpwuid $<)[8]')"
 
