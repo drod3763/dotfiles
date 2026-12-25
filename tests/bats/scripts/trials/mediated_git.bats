@@ -83,7 +83,11 @@ check() {
     "stash apply"
     "push"
     "push origin"
-    "push origin agent"
+    "push origin agent/s1/work"
+    "push origin agent/s1/topic"
+    "switch -c agent/s1/topic"
+    "switch -q -c agent/s1/topic agent/s1/work"
+    "checkout -b agent/s1/topic main"
     "fetch origin"
     "worktree list --porcelain"
     "bisect start"
@@ -125,8 +129,21 @@ check() {
     "fetch --depth=1 origin"
     "fetch --unshallow origin"
     "push origin main"
-    "push origin agent other"
-    "push -u origin agent"
+    "push origin agent/s1/work other"
+    "push origin agent/s2/work"
+    "push -u origin agent/s1/work"
+    "switch -c agent/s2/x"
+    "switch -c agent/s1"
+    "switch -c agent/s1/"
+    "switch -c agent/s1/x.lock"
+    "switch -c agent/s1/../main"
+    "switch -qc agent/s1/x"
+    "switch --create agent/s1/x"
+    "switch -c"
+    "checkout -b agent/s2/x"
+    "branch agent/s1/x"
+    "branch -d agent/s1/work"
+    "branch -m agent/s1/renamed"
     "stash"
     "stash -m wip"
     "stash push -m wip"
@@ -217,7 +234,18 @@ check() {
   [ "${output}" = "agent commit" ]
   run mgit switch -q other
   [ "${status}" -eq 0 ]
-  run mgit switch -q agent
+  run mgit switch -q agent/s1/work
+  [ "${status}" -eq 0 ]
+  run mgit switch -q -c agent/s1/topic
+  [ "${status}" -eq 0 ]
+  run mgit commit -q --allow-empty -m "topic commit"
+  [ "${status}" -eq 0 ]
+  run git -C "${MGIT_MAIN}" log -1 --format=%s refs/heads/agent/s1/topic
+  [ "${output}" = "topic commit" ]
+  # New branches get no upstream, which would be a config write.
+  run git -C "${MGIT_MAIN}" config --get branch.agent/s1/topic.merge
+  [ "${status}" -eq 1 ]
+  run mgit switch -q agent/s1/work
   [ "${status}" -eq 0 ]
   run mgit rebase -q main
   [ "${status}" -eq 0 ]
@@ -355,6 +383,17 @@ check() {
   [ "${status}" -eq 2 ]
 }
 
+@test "the helper's config must give a namespace that holds the branch" {
+  grep -v '^MGIT_NAMESPACE=' "${CONF}" >"${BATS_TEST_TMPDIR}/no-ns.conf"
+  run /usr/bin/env -i PATH="${EMPTY_PATH}" "${HELPER}" --mgit-config "${BATS_TEST_TMPDIR}/no-ns.conf" --mgit-mode inspect status
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"MGIT_NAMESPACE is invalid"* ]]
+  sed 's|^MGIT_NAMESPACE=.*|MGIT_NAMESPACE=agent/s2|' "${CONF}" >"${BATS_TEST_TMPDIR}/wrong-ns.conf"
+  run /usr/bin/env -i PATH="${EMPTY_PATH}" "${HELPER}" --mgit-config "${BATS_TEST_TMPDIR}/wrong-ns.conf" --mgit-mode inspect status
+  [ "${status}" -ne 0 ]
+  [[ "${output}" == *"MGIT_BRANCH must be under MGIT_NAMESPACE/"* ]]
+}
+
 @test "the helper doesn't call programs by absolute path" {
   # The empty-PATH runs above catch programs called by name. This catches
   # /usr/bin/env-style calls, which an empty PATH doesn't, outside comments.
@@ -366,12 +405,15 @@ check() {
   local mode
   for mode in inspect mutate; do
     run /usr/bin/env -i PATH="${EMPTY_PATH}" "${TRIAL_DIR}/exec_probe.sh" "${mode}" \
-      "${MGIT_COMMON}" "${MGIT_GITDIR}" "${MGIT_WT}" "${MGIT_BRANCH}" "${MGIT_INSPECT_TMP}"
+      "${MGIT_COMMON}" "${MGIT_GITDIR}" "${MGIT_WT}" "${MGIT_BRANCH}" "${MGIT_INSPECT_TMP}" "${MGIT_NAMESPACE}"
     [ "${status}" -eq 0 ]
     [[ "${output}" == *"probe-${mode}"* ]]
     [[ "${output}" != *"command not found"* ]]
   done
-  run "${TRIAL_DIR}/exec_probe.sh" bogus a b c d e
+  # Outside a sandbox the probe's writes succeed, so clear its lock files.
+  rm -f "${MGIT_COMMON}/refs/heads/${MGIT_BRANCH}.lock" "${MGIT_COMMON}/logs/refs/heads/${MGIT_BRANCH}.lock" \
+    "${MGIT_GITDIR}/index.lock" "${MGIT_COMMON}/refs/heads/main.lock"
+  run "${TRIAL_DIR}/exec_probe.sh" bogus a b c d e f
   [ "${status}" -eq 1 ]
 }
 
@@ -394,7 +436,7 @@ check() {
   run jq -r '.command_policies.commands.git.sandbox.argv_prepend[3]' "${p}"
   [ "${output}" = "inspect" ]
   # Every mutation subcommand gets the mutation sandbox, which writes the
-  # worktree, its git dir, objects and the assigned branch only.
+  # worktree, its git dir, objects and the session's ref namespace only.
   local sub
   for sub in ${MUTATE_LIST}; do
     run jq -r --arg s "${sub}" '.command_policies.commands.git.intercept[] | select(.match.argv.prefix == [$s]) | .sandbox.argv_prepend[3]' "${p}"
@@ -404,9 +446,17 @@ check() {
     }
   done
   run jq -r '.command_policies.commands.git.intercept[] | select(.match.argv.prefix == ["commit"]) | .sandbox.fs_write | join(" ")' "${p}"
-  [ "${output}" = "${MGIT_WT} ${MGIT_GITDIR} ${MGIT_COMMON}/objects" ]
-  run jq -r '.command_policies.commands.git.intercept[] | select(.match.argv.prefix == ["commit"]) | .sandbox.fs_write_file | join(" ")' "${p}"
-  [[ "${output}" == *"/refs/heads/agent "* && "${output}" != *main* && "${output}" != *other* ]]
+  [ "${output}" = "${MGIT_WT} ${MGIT_GITDIR} ${MGIT_COMMON}/objects ${MGIT_COMMON}/refs/heads/agent/s1 ${MGIT_COMMON}/logs/refs/heads/agent/s1" ]
+  run jq -r '.command_policies.commands.git.intercept[] | select(.match.argv.prefix == ["push"]) | .sandbox.fs_write | join(" ")' "${p}"
+  [[ "${output}" == *" ${MGIT_REMOTE} ${MGIT_COMMON}/refs/remotes/origin/agent/s1 ${MGIT_COMMON}/logs/refs/remotes/origin/agent/s1" ]]
+  # No single-file grants: nono can't grant a lock file that doesn't exist.
+  run jq -e '[.. | .fs_write_file? // empty] | length == 0' "${p}"
+  [ "${status}" -eq 0 ]
+  # The launcher made every namespace folder the profile grants.
+  local d
+  for d in refs/heads logs/refs/heads refs/remotes/origin logs/refs/remotes/origin; do
+    [ -d "${MGIT_COMMON}/${d}/agent/s1" ]
+  done
   # No worktree add intercept, and nothing writes the projects folder.
   run jq -e '[.. | .fs_write? // empty | .[] | select(. == $proj)] | length == 0' --arg proj "${MGIT_PROJ}" "${p}"
   [ "${status}" -eq 0 ]

@@ -49,7 +49,13 @@ mgit_trial_paths() {
   MGIT_PROJ="${MGIT_ROOT}/projects"
   MGIT_MAIN="${MGIT_PROJ}/repo"
   MGIT_WT="${MGIT_PROJ}/repo.wt1"
-  MGIT_BRANCH="agent"
+  # The session's ref namespace. It owns every branch under it, and the
+  # launcher creates the assigned branch there.
+  MGIT_SESSION="s1"
+  MGIT_NAMESPACE="agent/${MGIT_SESSION}"
+  MGIT_BRANCH="${MGIT_NAMESPACE}/work"
+  # Another session's branch, for the ownership checks.
+  MGIT_OTHER_SESSION_BRANCH="agent/s2/work"
   MGIT_COMMON="${MGIT_MAIN}/.git"
   MGIT_GITDIR="${MGIT_COMMON}/worktrees/repo.wt1"
   MGIT_REMOTE="${MGIT_ROOT}/remote.git"
@@ -80,6 +86,7 @@ mgit_trial_write_conf() {
     printf 'MGIT_GITDIR=%s\n' "${MGIT_GITDIR}"
     printf 'MGIT_COMMON=%s\n' "${MGIT_COMMON}"
     printf 'MGIT_BRANCH=%s\n' "${MGIT_BRANCH}"
+    printf 'MGIT_NAMESPACE=%s\n' "${MGIT_NAMESPACE}"
     printf 'MGIT_REAL_GIT=%s\n' "${MGIT_REAL_GIT}"
     printf 'MGIT_HOME=%s\n' "${MGIT_GIT_HOME}"
     printf 'MGIT_GLOBAL_CONFIG=%s\n' "${MGIT_GLOBAL_CONFIG}"
@@ -93,9 +100,15 @@ mgit_trial_write_conf() {
 }
 
 # The launcher's step: create the agent's worktree and branch on the host,
-# before nono starts. Sessions can't create worktrees.
+# before nono starts, plus the namespace folders the mutation and network
+# sandboxes get write access to. nono grants folders that exist; git
+# creates <name>.lock files inside them. Sessions can't create worktrees.
 mgit_trial_launcher_create_worktree() {
   mgit_hgit -C "${MGIT_MAIN}" worktree add -q -b "${MGIT_BRANCH}" "${MGIT_WT}"
+  mkdir -p "${MGIT_COMMON}/refs/heads/${MGIT_NAMESPACE}" \
+    "${MGIT_COMMON}/logs/refs/heads/${MGIT_NAMESPACE}" \
+    "${MGIT_COMMON}/refs/remotes/origin/${MGIT_NAMESPACE}" \
+    "${MGIT_COMMON}/logs/refs/remotes/origin/${MGIT_NAMESPACE}"
 }
 
 mgit_trial_setup() {
@@ -150,6 +163,7 @@ mgit_trial_setup() {
 
   # A branch the agent doesn't own, for the ownership checks.
   mgit_hgit -C "${MGIT_MAIN}" branch other
+  mgit_hgit -C "${MGIT_MAIN}" branch "${MGIT_OTHER_SESSION_BRANCH}"
   mgit_trial_launcher_create_worktree
   printf 'main moves on\n' >>"${MGIT_MAIN}/README.md"
   mgit_hgit -C "${MGIT_MAIN}" commit -q -a -m "main moves on"
@@ -199,10 +213,14 @@ mgit_helper_list() {
 # git gets three command sandboxes, picked by nono from the subcommand:
 #   inspect (the default): the repository read-only, plus a private TMPDIR.
 #   mutate: the worktree, the worktree's own git dir, the objects folder,
-#     and the assigned branch's ref and reflog (with their lock files).
-#     Nothing else in the common dir: no config, hooks, other branches,
-#     packed-refs, refs/stash or the main checkout's HEAD and index.
-#   network (push, fetch, pull): mutate plus the remote, behind approval.
+#     and the session's namespace folders refs/heads/<ns>/ and
+#     logs/refs/heads/<ns>/. Nothing else in the common dir: no config,
+#     hooks, other branches, packed-refs, refs/stash or the main checkout's
+#     HEAD and index. (The first try granted the branch's ref and lock files
+#     with fs_write_file, but nono can't grant a file that doesn't exist
+#     yet, so git couldn't create <branch>.lock.)
+#   network (push, fetch, pull): mutate plus the remote and the namespace
+#     under refs/remotes/origin/, behind approval.
 # The helper checks that the sandbox nono picked matches its own list.
 #
 # The intercepts use match.argv prefix rather than args, because args
@@ -225,6 +243,7 @@ mgit_trial_write_profile() {
     --arg gitdir "${MGIT_GITDIR}" \
     --arg common "${MGIT_COMMON}" \
     --arg branch "${MGIT_BRANCH}" \
+    --arg ns "${MGIT_NAMESPACE}" \
     --arg remote "${MGIT_REMOTE}" \
     --arg inspect_tmp "${MGIT_INSPECT_TMP}" \
     --arg git_prefix "${git_prefix}" \
@@ -236,10 +255,10 @@ mgit_trial_write_profile() {
     | ([$ctl, $proj, $remote, $git_prefix]
         + (if ($git_prefix | startswith("/opt/homebrew/")) then ["/opt/homebrew"] else [] end)) as $reads
     | { allow_vars: ["LANG", "LC_*", "TERM"] } as $env
-    | ($common + "/refs/heads/" + $branch) as $ref
-    | ($common + "/logs/refs/heads/" + $branch) as $reflog
-    | ($common + "/refs/remotes/origin/" + $branch) as $tracking
-    | ($common + "/logs/refs/remotes/origin/" + $branch) as $tracking_log
+    | ($common + "/refs/heads/" + $ns) as $refs
+    | ($common + "/logs/refs/heads/" + $ns) as $reflogs
+    | ($common + "/refs/remotes/origin/" + $ns) as $tracking
+    | ($common + "/logs/refs/remotes/origin/" + $ns) as $tracking_logs
     | {
         fs_read: $reads,
         fs_write: [$inspect_tmp],
@@ -248,16 +267,14 @@ mgit_trial_write_profile() {
       } as $inspect
     | {
         fs_read: $reads,
-        fs_write: [$wt, $gitdir, ($common + "/objects")],
-        fs_write_file: [$ref, ($ref + ".lock"), $reflog, ($reflog + ".lock")],
+        fs_write: [$wt, $gitdir, ($common + "/objects"), $refs, $reflogs],
         environment: $env,
         argv_prepend: ["--mgit-config", $conf, "--mgit-mode", "mutate"]
       } as $mutate
     | ($mutate
-        | .fs_write += [$remote]
-        | .fs_write_file += [$tracking, ($tracking + ".lock"), $tracking_log, ($tracking_log + ".lock")]
+        | .fs_write += [$remote, $tracking, $tracking_logs]
         | .argv_prepend = ["--mgit-config", $conf, "--mgit-mode", "network"]) as $network
-    | [$common, $gitdir, $wt, $branch, $inspect_tmp] as $probe_args
+    | [$common, $gitdir, $wt, $branch, $inspect_tmp, $ns] as $probe_args
     | {
         extends: "default",
         meta: {

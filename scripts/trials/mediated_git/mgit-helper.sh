@@ -62,6 +62,7 @@ MGIT_REAL_GIT=""
 MGIT_HOME=""
 MGIT_PATH=""
 MGIT_BRANCH=""
+MGIT_NAMESPACE=""
 MGIT_GLOBAL_CONFIG=""
 MGIT_INSPECT_TMP=""
 # Trial only: skip the dangerous read-flag check, to show the inspection
@@ -127,6 +128,7 @@ mgit_load_config() {
     MGIT_HOME) MGIT_HOME="${value}" ;;
     MGIT_PATH) MGIT_PATH="${value}" ;;
     MGIT_BRANCH) MGIT_BRANCH="${value}" ;;
+    MGIT_NAMESPACE) MGIT_NAMESPACE="${value}" ;;
     MGIT_GLOBAL_CONFIG) MGIT_GLOBAL_CONFIG="${value}" ;;
     MGIT_INSPECT_TMP) MGIT_INSPECT_TMP="${value}" ;;
     MGIT_UNSAFE_SKIP_READ_FLAG_CHECK) MGIT_UNSAFE_SKIP_READ_FLAG_CHECK="${value}" ;;
@@ -138,7 +140,17 @@ mgit_load_config() {
     [[ ${!name} == /* ]] || mgit_die "${name} must be an absolute path"
   done
   [[ -n ${MGIT_PATH} ]] || mgit_die "MGIT_PATH is required"
-  [[ ${MGIT_BRANCH} =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || mgit_die "MGIT_BRANCH is invalid"
+  # The session owns every branch under refs/heads/<namespace>/, and the
+  # mutation sandbox can write only those refs (nono can't grant a lock file
+  # that doesn't exist yet, so the grant is the namespace folder).
+  [[ ${MGIT_NAMESPACE} =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && ${MGIT_NAMESPACE} != *..* && ${MGIT_NAMESPACE} != */ ]] ||
+    mgit_die "MGIT_NAMESPACE is invalid"
+  mgit_owns_branch "${MGIT_BRANCH}" || mgit_die "MGIT_BRANCH must be under MGIT_NAMESPACE/"
+}
+
+# Whether the session owns a branch name: a simple name under its namespace.
+mgit_owns_branch() {
+  [[ $1 == "${MGIT_NAMESPACE}/"?* && $1 =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && $1 != *..* && $1 != */ && $1 != *.lock ]]
 }
 
 # Reads the single line of a git pointer file (`gitdir: <path>`, or the
@@ -388,6 +400,34 @@ mgit_walk_args() {
   done
 }
 
+# switch -c <name> and checkout -b <name> may create a branch inside the
+# session's namespace, as a separate flag followed by the name. Everything
+# else goes through the normal flag check, which refuses -c, -C, -b, -B,
+# --orphan and -t.
+mgit_check_create() {
+  local sub="$1" create token
+  shift
+  if [[ ${sub} == "switch" ]]; then create="-c"; else create="-b"; fi
+  local -a rest=()
+  while [[ $# -gt 0 ]]; do
+    token="$1"
+    shift
+    if [[ ${token} == "${create}" ]]; then
+      [[ $# -gt 0 ]] || mgit_refuse "${sub} ${create} needs a branch name"
+      mgit_owns_branch "$1" ||
+        mgit_refuse "${sub} ${create} $1: new branches must be under ${MGIT_NAMESPACE}/ (the session owns only that namespace)"
+      shift
+      continue
+    fi
+    [[ ${token} != "--" ]] || {
+      rest+=("${token}" "$@")
+      break
+    }
+    rest+=("${token}")
+  done
+  mgit_walk_args "${sub}" "${sub}" ${rest[@]+"${rest[@]}"}
+}
+
 # Simple names only: a remote, a branch or a tag. No URLs, paths, refspecs
 # (`+`, `:`, `*`) or anything that starts with a dash.
 mgit_is_simple_name() {
@@ -408,7 +448,10 @@ mgit_check_subcommand() {
     done
     ;;
   write)
-    mgit_walk_args "${sub}" "${sub}" "$@"
+    case "${sub}" in
+    switch | checkout) mgit_check_create "${sub}" "$@" ;;
+    *) mgit_walk_args "${sub}" "${sub}" "$@" ;;
+    esac
     ;;
   branch | tag)
     # Listing only. Creating, deleting, moving or retargeting a branch or
@@ -418,7 +461,7 @@ mgit_check_subcommand() {
     if [[ ${#MGIT_POSITIONALS[@]} -gt 0 ]]; then
       case " $* " in
       *" -l "* | *" --list "*) ;;
-      *) mgit_refuse "${sub} ${MGIT_POSITIONALS[0]}: only listing is allowed (the agent owns only ${MGIT_BRANCH})" ;;
+      *) mgit_refuse "${sub} ${MGIT_POSITIONALS[0]}: only listing is allowed (use switch -c ${MGIT_NAMESPACE}/<name> for a new branch)" ;;
       esac
     fi
     ;;
@@ -528,10 +571,10 @@ mgit_check_subcommand() {
     if [[ ${#MGIT_POSITIONALS[@]} -gt 0 && ${MGIT_POSITIONALS[0]} == */* ]]; then
       mgit_refuse "${sub} ${MGIT_POSITIONALS[0]}: the first argument must be a remote name"
     fi
-    # push: only the assigned branch, under its own name.
+    # push: only the session's own branches, under their own names.
     if [[ ${sub} == "push" && ${#MGIT_POSITIONALS[@]} -gt 1 ]]; then
       for token in "${MGIT_POSITIONALS[@]:1}"; do
-        [[ ${token} == "${MGIT_BRANCH}" ]] || mgit_refuse "push ${token}: the agent may push only ${MGIT_BRANCH}"
+        mgit_owns_branch "${token}" || mgit_refuse "push ${token}: the agent may push only branches under ${MGIT_NAMESPACE}/"
       done
     fi
     ;;
@@ -720,6 +763,9 @@ mgit_main() {
     -c commit.gpgSign=false
     -c tag.gpgSign=false
     -c rebase.updateRefs=false
+    # New branches get no upstream: that would be a config write.
+    -c branch.autoSetupMerge=false
+    -c branch.autoSetupRebase=never
     -c rebase.autoSquash=false
     -c submodule.recurse=false
     -c fetch.recurseSubmodules=false

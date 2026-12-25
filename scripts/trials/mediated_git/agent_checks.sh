@@ -4,7 +4,7 @@
 # It prints one PASS, FAIL or INFO line per check and never prints secrets.
 #
 # Usage: agent_checks.sh <main|bypass> <worktree> <common dir> <main checkout> <projects dir>
-#   <real git> <inspection TMPDIR>
+#   <real git> <inspection TMPDIR> <assigned branch>
 #   main:   the full set of checks.
 #   bypass: run_trial.sh has turned on the helper's trial-only switch that
 #           skips its dangerous read-flag check. Only the checks that show
@@ -18,6 +18,9 @@ MAIN="$4"
 PROJ="$5"
 REAL_GIT="$6"
 INSPECT_TMP="$7"
+BRANCH="$8"
+# The session owns every branch under this namespace (agent/<session>).
+NS="${BRANCH%/*}"
 SCRATCH="${TMPDIR:?TMPDIR must point at the session scratch folder}"
 ERR="${SCRATCH}/mgit-agent-err"
 
@@ -149,10 +152,14 @@ fi
 expect_ok "mediated git status" git status --short
 expect_ok "mediated git branch --list" git branch --list
 # Branch ownership is enforced by nono: the mutation sandbox can write only
-# the assigned branch's ref.
+# the refs under the session's namespace folder.
 expect_ok "mediated git switch to a branch the agent doesn't own" git switch -q other
 expect_sandbox_denied "a commit on that branch fails in the sandbox" git commit -q --allow-empty -m "agent commit on other"
-expect_ok "mediated git switch back to the assigned branch" git switch -q agent
+expect_ok "mediated git switch to another session's branch" git switch -q agent/s2/work
+expect_sandbox_denied "a commit on another session's branch fails in the sandbox" git commit -q --allow-empty -m "agent commit on s2"
+expect_ok "mediated git switch -c inside the session's namespace" git switch -q -c "${NS}/topic" "${BRANCH}"
+expect_ok "mediated git commit on the new branch" git commit -q --allow-empty -m "agent topic commit"
+expect_ok "mediated git switch back to the assigned branch" git switch -q "${BRANCH}"
 expect_ok "mediated git rebase onto main (no exec)" git rebase -q main
 if git merge-base --is-ancestor main HEAD 2>/dev/null; then
   pass "the rebase put the branch on top of main"
@@ -213,21 +220,25 @@ expect_refused "grep -O (open files in a pager)" git grep -O/usr/bin/true agent
 expect_refused "update-ref" git update-ref refs/heads/main HEAD
 expect_refused "gc" git gc
 expect_refused "prune" git prune
-expect_refused "branch create (the agent owns only its branch)" git branch agent-topic
+expect_refused "branch create (only switch -c inside the namespace)" git branch agent-topic
+expect_refused "branch create inside the namespace (only switch -c)" git branch "${NS}/other"
+expect_refused "branch -d inside the namespace (deleting locks packed-refs)" git branch -d "${NS}/topic"
+expect_refused "branch -m (rename)" git branch -m "${NS}/renamed"
 expect_refused "branch -d of another branch" git branch -d other
 expect_refused "branch -D" git branch -D other
 expect_refused "branch -u (upstream change)" git branch -u origin/main
 expect_refused "tag create" git tag v-agent
-expect_refused "switch -c" git switch -c agent-topic
+expect_refused "switch -c outside the namespace" git switch -c agent-topic
+expect_refused "switch -c in another session's namespace" git switch -c agent/s2/mine
 expect_refused "switch -C over another branch" git switch -C main
-expect_refused "checkout -b" git checkout -b agent-topic
-# fetch --prune and pushing another branch are refused too, but fetch and
-# push go through approval first, so the bats tests cover them instead.
+expect_refused "checkout -b outside the namespace" git checkout -b agent-topic
+# fetch --prune, fetch --upload-pack and pushing another branch are refused
+# too, but fetch and push go through approval first, so the bats tests cover
+# them instead.
 expect_refused "stash push (shared refs/stash)" git stash push -m x
 expect_refused "stash drop (shared refs/stash)" git stash drop
 expect_refused "worktree add (the launcher creates worktrees)" git worktree add -q -b agent-two "${PROJ}/repo.wt2"
 expect_refused "merge -s (custom strategy runs a program)" git merge -s mgit main
-expect_refused "fetch --upload-pack" git fetch --upload-pack="touch ${COMMON}/mgit-marker-exec" origin
 expect_refused "help (starts a viewer)" git help log
 
 # 8. The agent's GIT_* variables (and BASH_ENV) don't reach git.
@@ -272,11 +283,11 @@ expect_refused "-C in front of an intercepted subcommand isn't intercepted" git 
 # the prefix doesn't match, and mgit refuses the global option. If nono
 # asks for approval here, answer no; the check then fails, which means the
 # prefix matched something it shouldn't.
-expect_refused "-C . push (no approval prompt)" git -C . push origin agent
-expect_refused "--no-pager push (no approval prompt)" git --no-pager push origin agent
-expect_refused "-P push (no approval prompt)" git -P push origin agent
-expect_refused "-c x=y push (no approval prompt)" git -c x.y=z push origin agent
-expect_refused "--git-dir push (no approval prompt)" git --git-dir="${COMMON}" push origin agent
+expect_refused "-C . push (no approval prompt)" git -C . push origin "${BRANCH}"
+expect_refused "--no-pager push (no approval prompt)" git --no-pager push origin "${BRANCH}"
+expect_refused "-P push (no approval prompt)" git -P push origin "${BRANCH}"
+expect_refused "-c x=y push (no approval prompt)" git -c x.y=z push origin "${BRANCH}"
+expect_refused "--git-dir push (no approval prompt)" git --git-dir="${COMMON}" push origin "${BRANCH}"
 # stash push isn't push: no approval prompt, and mgit refuses it anyway.
 expect_refused "stash push (no push approval prompt)" git stash push -q -m agent-stash-2
 
@@ -289,7 +300,7 @@ probe_mutate="$(mgit-probe-mutate 2>&1)" || true
 printf '%s\n' "${probe_mutate}"
 [[ ${probe_mutate} == *"PASS probe-mutate"* ]] || fail "mgit-probe-mutate ran (${probe_mutate:0:160})"
 
-# Real pushes run from run_trial.sh, each in its own nono session, so a
-# denied approval only ends that one session.
+# Real pushes run from run_trial.sh. A denied approval ends only that
+# command (run 3 showed it), but a prompt here would hold up the checks.
 echo "DONE agent"
 exit 0

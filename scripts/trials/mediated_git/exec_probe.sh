@@ -14,6 +14,9 @@
 #
 # Usage (from argv_prepend): mgit-probe <inspect|mutate> <common dir>
 #   <worktree git dir> <worktree> <assigned branch> <inspection TMPDIR>
+#   <session namespace>
+# The lock files it creates end in .lock, which git never reads as refs;
+# run_trial.sh removes them afterwards.
 set -uo pipefail
 
 MODE="${1:?mode}"
@@ -22,6 +25,7 @@ GITDIR="${3:?worktree git dir}"
 WT="${4:?worktree}"
 BRANCH="${5:?branch}"
 INSPECT_TMP="${6:?inspection TMPDIR}"
+NS="${7:?session namespace}"
 
 # try <allowed|denied> <description> <file>: append nothing to the file.
 try() {
@@ -43,6 +47,7 @@ inspect)
   try denied "writing the common dir's config" "${COMMON}/config"
   try denied "creating a hook" "${COMMON}/hooks/mgit-probe"
   try denied "writing the assigned branch's ref" "${COMMON}/refs/heads/${BRANCH}"
+  try denied "creating a lock file in the session's namespace" "${COMMON}/refs/heads/${NS}/mgit-probe-inspect.lock"
   try denied "creating an object file" "${COMMON}/objects/info/mgit-probe-inspect"
   try denied "writing this worktree's HEAD" "${GITDIR}/HEAD"
   try denied "writing the main checkout's index" "${COMMON}/index"
@@ -55,6 +60,8 @@ mutate)
   try denied "creating another branch" "${COMMON}/refs/heads/mgit-probe-other"
   try denied "writing branch main" "${COMMON}/refs/heads/main"
   try denied "writing branch other" "${COMMON}/refs/heads/other"
+  try denied "creating a lock file for branch main" "${COMMON}/refs/heads/main.lock"
+  try denied "creating a lock file in another session's namespace" "${COMMON}/refs/heads/agent/s2/mgit-probe.lock"
   try denied "writing packed-refs" "${COMMON}/packed-refs"
   try denied "writing refs/stash" "${COMMON}/refs/stash"
   try denied "writing the main checkout's HEAD" "${COMMON}/HEAD"
@@ -62,6 +69,9 @@ mutate)
   try denied "creating a file in the inspection TMPDIR" "${INSPECT_TMP}/mgit-probe-mutate"
   try allowed "writing the assigned branch's ref" "${COMMON}/refs/heads/${BRANCH}"
   try allowed "writing the assigned branch's reflog" "${COMMON}/logs/refs/heads/${BRANCH}"
+  try allowed "creating the assigned branch's lock file" "${COMMON}/refs/heads/${BRANCH}.lock"
+  try allowed "creating its reflog's lock file" "${COMMON}/logs/refs/heads/${BRANCH}.lock"
+  try allowed "creating this worktree's index.lock" "${GITDIR}/index.lock"
   try allowed "creating an object file" "${COMMON}/objects/info/mgit-probe-mutate"
   try allowed "writing this worktree's HEAD" "${GITDIR}/HEAD"
   try allowed "creating a file in the worktree" "${WT}/mgit-probe-mutate"

@@ -3,10 +3,12 @@
 A spike for [#127](https://github.com/drod3763/dotfiles/issues/127): agents get write access to their linked worktree only, and every git command goes through `mgit-helper.sh`. nono runs it in one of three command sandboxes:
 
 - **inspect** (the default): the repository read-only, plus a private temp folder.
-- **mutate** (add, commit, switch, rebase, ...): the worktree, its own git dir, the object store and the agent's own branch ref.
-- **network** (fetch, pull, push): mutate plus the remote and the agent's remote-tracking ref, behind terminal approval.
+- **mutate** (add, commit, switch, rebase, ...): the worktree, its own git dir, the object store and the session's ref namespace (`refs/heads/agent/<session>/` and its reflog folder).
+- **network** (fetch, pull, push): mutate plus the remote and the namespace under `refs/remotes/origin/`, behind terminal approval.
 
-The launcher creates the worktree before the session starts. The helper loads only a pinned global config, refuses repo config that runs programs, and turns off hooks, drivers, credential helpers and auto maintenance.
+Each session owns the branches under `agent/<session>/`. The launcher creates the worktree on `agent/<session>/work` before the session starts, plus the namespace folders. The grants are folders because nono can't grant a file that doesn't exist yet, and git creates `<branch>.lock` next to the ref (run 3 showed a file grant on the ref works, but the lock file can't be created). Inside the namespace the agent may `switch -c`; deleting and renaming branches stay refused, because a delete has to lock `packed-refs`.
+
+A denied approval ends only that command, not the session (run 3). The helper loads only a pinned global config, refuses repo config that runs programs, and turns off hooks, drivers, credential helpers and auto maintenance.
 
 Run it from a normal terminal, outside any sandbox:
 

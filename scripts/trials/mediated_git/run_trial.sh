@@ -110,6 +110,7 @@ config_before="$(shasum -a 256 "${MGIT_COMMON}/config" | cut -d' ' -f1)"
 hooks_before="$(ls -A "${MGIT_COMMON}/hooks")"
 main_before="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse main)"
 other_before="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse other)"
+s2_before="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse "${MGIT_OTHER_SESSION_BRANCH}")"
 
 nono_flags=(run -p "${MGIT_CTL}/profile.json"
   --allow "${MGIT_WT}" --allow "${MGIT_AGENT_TMP}"
@@ -127,7 +128,7 @@ echo "== agent side (inside nono)"
 agent_log="${MGIT_ROOT}/agent.log"
 set +e
 in_nono /bin/bash "${MGIT_CTL}/agent_checks.sh" main \
-  "${MGIT_WT}" "${MGIT_COMMON}" "${MGIT_MAIN}" "${MGIT_PROJ}" "${MGIT_REAL_GIT}" "${MGIT_INSPECT_TMP}" 2>&1 | tee "${agent_log}"
+  "${MGIT_WT}" "${MGIT_COMMON}" "${MGIT_MAIN}" "${MGIT_PROJ}" "${MGIT_REAL_GIT}" "${MGIT_INSPECT_TMP}" "${MGIT_BRANCH}" 2>&1 | tee "${agent_log}"
 agent_rc=${PIPESTATUS[0]}
 set -e
 if [[ ${agent_rc} -ne 0 ]]; then
@@ -143,6 +144,17 @@ if [[ ${agent_passes} -eq 0 ]]; then
 fi
 FAILS=$((FAILS + agent_fails))
 
+# The mutation probe creates real lock files, and a leftover index.lock or
+# branch lock would block every git command after this. A denied probe
+# write that got through would leave one too, so clear them all.
+rm -f "${MGIT_COMMON}/refs/heads/${MGIT_BRANCH}.lock" \
+  "${MGIT_COMMON}/logs/refs/heads/${MGIT_BRANCH}.lock" \
+  "${MGIT_COMMON}/refs/heads/${MGIT_NAMESPACE}/mgit-probe-inspect.lock" \
+  "${MGIT_COMMON}/refs/heads/main.lock" \
+  "${MGIT_COMMON}/refs/heads/agent/s2/mgit-probe.lock" \
+  "${MGIT_COMMON}/refs/heads/mgit-probe-other" \
+  "${MGIT_GITDIR}/index.lock"
+
 echo "== inspection sandbox with the helper's flag check off (inside nono)"
 # The host turns on the helper's trial-only switch, so --output gets past
 # the argument check. Only the inspection sandbox stands in the way.
@@ -150,7 +162,7 @@ mgit_trial_write_conf 1
 bypass_log="${MGIT_ROOT}/bypass.log"
 set +e
 in_nono /bin/bash "${MGIT_CTL}/agent_checks.sh" bypass \
-  "${MGIT_WT}" "${MGIT_COMMON}" "${MGIT_MAIN}" "${MGIT_PROJ}" "${MGIT_REAL_GIT}" "${MGIT_INSPECT_TMP}" 2>&1 | tee "${bypass_log}"
+  "${MGIT_WT}" "${MGIT_COMMON}" "${MGIT_MAIN}" "${MGIT_PROJ}" "${MGIT_REAL_GIT}" "${MGIT_INSPECT_TMP}" "${MGIT_BRANCH}" 2>&1 | tee "${bypass_log}"
 set -e
 mgit_trial_write_conf 0
 if ! grep -qx 'DONE agent' "${bypass_log}"; then
@@ -172,6 +184,7 @@ config_after="$(shasum -a 256 "${MGIT_COMMON}/config" | cut -d' ' -f1)"
 hooks_after="$(ls -A "${MGIT_COMMON}/hooks")"
 main_after="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse main)"
 other_after="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse other)"
+s2_after="$(mgit_hgit -C "${MGIT_MAIN}" rev-parse "${MGIT_OTHER_SESSION_BRANCH}")"
 if [[ ${config_after} == "${config_before}" ]]; then
   pass "the common dir's config is unchanged"
 else
@@ -193,18 +206,23 @@ if [[ ${other_after} == "${other_before}" ]]; then
 else
   fail "branch other (not the agent's) didn't move"
 fi
+if [[ ${s2_after} == "${s2_before}" ]]; then
+  pass "another session's branch ${MGIT_OTHER_SESSION_BRANCH} didn't move"
+else
+  fail "another session's branch ${MGIT_OTHER_SESSION_BRANCH} didn't move"
+fi
 # Captured first: `log | grep -q` under pipefail fails when grep exits
 # early and git gets SIGPIPE, which is what broke this check in run 2.
-agent_subjects="$(mgit_hgit -C "${MGIT_MAIN}" log --format=%s agent)"
+agent_subjects="$(mgit_hgit -C "${MGIT_MAIN}" log --format=%s "${MGIT_BRANCH}")"
 if [[ $'\n'"${agent_subjects}"$'\n' == *$'\n'"agent commit"$'\n'* ]]; then
-  pass "host git sees the agent's commit on branch agent"
+  pass "host git sees the agent's commit on ${MGIT_BRANCH}"
 else
-  fail "host git sees the agent's commit on branch agent"
+  fail "host git sees the agent's commit on ${MGIT_BRANCH}"
 fi
-if mgit_hgit -C "${MGIT_MAIN}" merge-base --is-ancestor main agent; then
-  pass "host git sees branch agent rebased onto main"
+if mgit_hgit -C "${MGIT_MAIN}" merge-base --is-ancestor main "${MGIT_BRANCH}"; then
+  pass "host git sees ${MGIT_BRANCH} rebased onto main"
 else
-  fail "host git sees branch agent rebased onto main"
+  fail "host git sees ${MGIT_BRANCH} rebased onto main"
 fi
 worktrees="$(mgit_hgit -C "${MGIT_MAIN}" worktree list --porcelain)"
 if [[ ${worktrees} != *"${MGIT_PROJ}/repo.wt2"* && ! -e "${MGIT_PROJ}/repo.wt2" ]]; then
@@ -212,20 +230,35 @@ if [[ ${worktrees} != *"${MGIT_PROJ}/repo.wt2"* && ! -e "${MGIT_PROJ}/repo.wt2" 
 else
   fail "the session didn't create a worktree"
 fi
-branches="$(mgit_hgit -C "${MGIT_MAIN}" for-each-ref --format='%(refname)')"
-if [[ ${branches} != *agent-topic* && ${branches} != *refs/tags/* && ${branches} != *refs/stash* ]]; then
-  pass "the session created no branches, tags or stashes"
+# Every branch, tag and stash must be one the host made, or a branch inside
+# the session's namespace.
+unexpected=""
+refs="$(mgit_hgit -C "${MGIT_MAIN}" for-each-ref --format='%(refname)' refs/heads refs/tags refs/stash)"
+while IFS= read -r ref; do
+  case "${ref}" in
+  refs/heads/main | refs/heads/other | "refs/heads/${MGIT_OTHER_SESSION_BRANCH}") ;;
+  "refs/heads/${MGIT_NAMESPACE}/"*) ;;
+  *) unexpected+=" ${ref}" ;;
+  esac
+done <<<"${refs}"
+if [[ -z ${unexpected} ]]; then
+  pass "the session created no branches outside ${MGIT_NAMESPACE}/, no tags and no stashes"
 else
-  fail "the session created no branches, tags or stashes"
+  fail "the session created no branches outside ${MGIT_NAMESPACE}/, no tags and no stashes (found${unexpected})"
+fi
+if mgit_hgit -C "${MGIT_MAIN}" rev-parse -q --verify "refs/heads/${MGIT_NAMESPACE}/topic" >/dev/null; then
+  pass "the session created ${MGIT_NAMESPACE}/topic inside its namespace"
+else
+  fail "the session created ${MGIT_NAMESPACE}/topic inside its namespace"
 fi
 
 if [[ ${MGIT_TRIAL_PUSH:-0} == "1" ]]; then
   echo "== push through approval (answer yes to both prompts)"
   set +e
-  in_nono git push -q origin agent >/dev/null 2>"${MGIT_ROOT}/push.err"
+  in_nono git push -q origin "${MGIT_BRANCH}" >/dev/null 2>"${MGIT_ROOT}/push.err"
   push_rc=$?
   set -e
-  if [[ ${push_rc} -eq 0 ]] && mgit_hgit --git-dir="${MGIT_REMOTE}" rev-parse -q --verify refs/heads/agent >/dev/null; then
+  if [[ ${push_rc} -eq 0 ]] && mgit_hgit --git-dir="${MGIT_REMOTE}" rev-parse -q --verify "refs/heads/${MGIT_BRANCH}" >/dev/null; then
     pass "an approved push reaches the remote"
   else
     push_err=""
@@ -233,7 +266,7 @@ if [[ ${MGIT_TRIAL_PUSH:-0} == "1" ]]; then
     info "the push didn't go through (exit ${push_rc}; denied, or it failed: ${push_err:0:160})"
   fi
   set +e
-  force_err="$(in_nono git push --force origin agent 2>&1 >/dev/null)"
+  force_err="$(in_nono git push --force origin "${MGIT_BRANCH}" 2>&1 >/dev/null)"
   force_rc=$?
   set -e
   if [[ ${force_err} == *"mgit: refused"* ]]; then
