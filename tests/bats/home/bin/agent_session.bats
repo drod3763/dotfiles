@@ -9,10 +9,10 @@ bats_require_minimum_version 1.5.0
 setup() {
   TEST_DIR="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)"
   # The script ignores programs in temp folders, which is where the fake claude
-  # is, so this copy has a temp folder of its own.
+  # is, and takes the home folder from the account, so this copy has its own.
   SCRIPT="${TEST_DIR}/agent-session"
   mkdir "${TEST_DIR}/tmp"
-  sed "s#^temp_dirs=.*#temp_dirs=('${TEST_DIR}/tmp')#" \
+  sed -e "s#^temp_dirs=.*#temp_dirs=('${TEST_DIR}/tmp')#" -e "s#^HOME=.*#HOME='${TEST_DIR}/home'#" \
     "$(git rev-parse --show-toplevel)/home/bin/executable_agent-session" >"${SCRIPT}"
   chmod +x "${SCRIPT}"
   export HOME="${TEST_DIR}/home"
@@ -270,4 +270,14 @@ wait_for_result() {
     "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
   [ ! -e "${TEST_DIR}/pwned" ]
+}
+
+@test "GIVEN another HOME EXPECT the account's home is used for the checks and the session" {
+  fake="${S}/home"
+  mkdir -p "${fake}/Projects/.agent-clones"
+  git init -q "${fake}/Projects/.agent-clones/app"
+  HOME="${fake}" refuses "not directly under ${CLONES}" start "${fake}/Projects/.agent-clones/app" fix "${PROMPT}" "${LOG}"
+  HOME="${fake}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *" HOME=${HOME} "* ]] || false
 }

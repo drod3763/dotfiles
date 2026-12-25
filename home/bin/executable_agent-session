@@ -47,6 +47,10 @@ physical_dir() {
   (cd -P -- "$1" 2>/dev/null && pwd -P)
 }
 
+# The account's home, whatever the caller's HOME says: it decides where sessions
+# may run and which user settings Claude loads.
+HOME="$(/usr/bin/env -i /usr/bin/perl -e 'print +(getpwuid $<)[7]')"
+export HOME
 # Not resolved past ~: a symlink at ~/Projects or .agent-clones would move the
 # only folder sessions may run in, so a clone behind one is refused.
 home="$(physical_dir "${HOME}")" || die "can't resolve HOME"
