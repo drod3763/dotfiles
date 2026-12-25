@@ -1,3 +1,6 @@
+{{- /* Where programs are installed. Agents can't write to any of these. */ -}}
+{{- $home := .chezmoi.homeDir -}}
+{{- $bin := list (joinPath $home ".local/bin") (joinPath $home "bin") "/opt/homebrew/bin" "/opt/homebrew/sbin" "/usr/local/bin" "/usr/bin" "/bin" "/usr/sbin" "/sbin" -}}
 #!/bin/bash -p
 # Starts or resumes a detached headless Claude session in an agent clone.
 #
@@ -37,10 +40,11 @@ unset CDPATH
 
 # Rendered, like the session guard's: HOME decides where sessions may run and
 # which settings Claude loads, so it can't be the caller's.
-HOME={{ .chezmoi.homeDir | squote }}
-# claude as chezmoi found it, empty if it wasn't installed. Links aren't resolved,
-# because Homebrew's leads to a versioned folder that the next upgrade removes.
-claude={{ lookPath "claude" | squote }}
+HOME={{ $home | squote }}
+# claude as chezmoi found it in the install folders, whatever its PATH was; empty
+# if it's in none of them. Links aren't resolved, because Homebrew's leads to a
+# versioned folder that the next upgrade removes.
+claude={{ findExecutable "claude" $bin | squote }}
 [[ ${claude} == /* ]] || die "claude wasn't installed when chezmoi last ran. Install it, then run chezmoi apply."
 [[ -x ${claude} ]] || die "claude is gone from ${claude}. Run chezmoi apply to find it again."
 
@@ -94,7 +98,7 @@ user="$(id -un)"
 shell="$(/usr/bin/env -i /usr/bin/perl -e 'print +(getpwuid $<)[8]')"
 session_env=(
   "HOME=${HOME}" "USER=${user}" "LOGNAME=${user}" "SHELL=${shell}" LANG=en_US.UTF-8
-  "PATH=${HOME}/.local/bin:${HOME}/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  PATH={{ $bin | join ":" | squote }}
   "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR}"
 )
 if tmpdir="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; then

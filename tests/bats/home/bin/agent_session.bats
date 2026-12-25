@@ -5,8 +5,7 @@ bats_require_minimum_version 1.5.0
 load "../../helpers/chezmoi"
 
 # An agent may run this script outside its sandbox, so most tests here check
-# what it refuses. A fake claude, on PATH only while chezmoi renders the script,
-# records how it was run.
+# what it refuses. A fake claude in the fake home records how it was run.
 # `|| false` after [[ ]]: macOS's bash 3.2 ignores its failure mid-test.
 
 setup() {
@@ -26,7 +25,7 @@ setup() {
   LOG="${S}/run.jsonl"
   ID=0a1b2c3d-1111-2222-3333-444455556666
   FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose --setting-sources user --append-system-prompt"
-  mkdir -p "${S}" "${W}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin" "${FAKE_HOME}/.config/claude" "${FAKE_HOME}/bin"
+  mkdir -p "${S}" "${W}" "${CLONES}" "${LIVE}" "${FAKE_HOME}/.config/claude" "${FAKE_HOME}/bin"
   SETTINGS="${FAKE_HOME}/.config/claude/settings.json"
   GUARD="${FAKE_HOME}/bin/claude-session-guard"
   printf '#!/bin/sh\n' >"${GUARD}"
@@ -39,11 +38,11 @@ setup() {
   echo "do the thing" >"${PROMPT}"
 
   RECORD="${TEST_DIR}/record"
-  cat >"${TEST_DIR}/bin/claude" <<FAKE_CLAUDE
+  cat >"${FAKE_HOME}/bin/claude" <<FAKE_CLAUDE
 #!/bin/bash
 RECORD="${RECORD}"
 FAKE_CLAUDE
-  cat >>"${TEST_DIR}/bin/claude" <<'FAKE_CLAUDE'
+  cat >>"${FAKE_HOME}/bin/claude" <<'FAKE_CLAUDE'
 {
   printf 'arg=%s\n' "$@"
   printf 'cwd=%s\n' "$(pwd -P)"
@@ -55,17 +54,23 @@ FAKE_CLAUDE
 mv "${RECORD}.tmp" "${RECORD}"
 echo '{"type":"result"}'
 FAKE_CLAUDE
-  chmod +x "${TEST_DIR}/bin/claude"
-  render "${TEST_DIR}/bin:${PATH}"
+  chmod +x "${FAKE_HOME}/bin/claude"
+  render
 }
 
-# Renders the script as chezmoi would with PATH $1 and the fake home, but with a
-# temp folder of the test's own instead of /tmp.
+# Renders the script as chezmoi would with the fake home, but with a temp folder
+# of the test's own instead of /tmp. `render no-system` also takes Homebrew's
+# folders and /usr/local out of the search, since a real claude may be there.
 render() {
+  local template
+  template="$(cat "$(git rev-parse --show-toplevel)/home/bin/executable_agent-session.tmpl")"
+  if [[ ${1:-} == no-system ]]; then
+    template="$(sed -E 's#"(/opt/homebrew|/usr/local)/s?bin"##g' <<<"${template}")"
+  fi
   mkdir -p "${TEST_DIR}/source"
   printf '[data]\n' >"${TEST_DIR}/chezmoi.toml"
-  PATH="$1" HOME="${FAKE_HOME}" chezmoi_execute_template --config "${TEST_DIR}/chezmoi.toml" --source "${TEST_DIR}/source" \
-    <"$(git rev-parse --show-toplevel)/home/bin/executable_agent-session.tmpl" >"${TEST_DIR}/rendered" || return 1
+  HOME="${FAKE_HOME}" chezmoi_execute_template --config "${TEST_DIR}/chezmoi.toml" --source "${TEST_DIR}/source" \
+    <<<"${template}" >"${TEST_DIR}/rendered" || return 1
   sed "s#^tmp_root=.*#tmp_root='${TEST_DIR}/tmp'#" "${TEST_DIR}/rendered" >"${SCRIPT}"
   chmod +x "${SCRIPT}"
 }
@@ -94,7 +99,7 @@ wait_for_result() {
 @test "GIVEN start EXPECT dry-run prints the fixed command and launches nothing" {
   run "${SCRIPT}" --dry-run start "${CLONE}" my.name-1 "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
-  [[ "${output}" == "cd ${CLONE} && env -i "*" MISE_IGNORED_CONFIG_PATHS=${CLONE} MISE_LOG_LEVEL=error ${TEST_DIR}/bin/claude ${FLAGS} "*" -n my.name-1 <${PROMPT} >${LOG} 2>&1" ]] || false
+  [[ "${output}" == "cd ${CLONE} && env -i "*" MISE_IGNORED_CONFIG_PATHS=${CLONE} MISE_LOG_LEVEL=error ${FAKE_HOME}/bin/claude ${FLAGS} "*" -n my.name-1 <${PROMPT} >${LOG} 2>&1" ]] || false
   [ ! -e "${LOG}" ]
   [ ! -e "${RECORD}" ]
 }
@@ -217,7 +222,7 @@ wait_for_result() {
 }
 
 @test "GIVEN a claude that can't be executed EXPECT the launch failure is reported" {
-  printf '#!/nonexistent/interpreter\n' >"${TEST_DIR}/bin/claude"
+  printf '#!/nonexistent/interpreter\n' >"${FAKE_HOME}/bin/claude"
   refuses "cannot run" start "${CLONE}" fix "${PROMPT}" "${LOG}"
 }
 
@@ -303,15 +308,25 @@ wait_for_result() {
   [[ "${output}" == *"not directly under ${CLONES}"* ]] || false
 }
 
-@test "GIVEN claude wasn't installed at render time EXPECT it renders, and refuses even with claude on PATH" {
-  mkdir "${TEST_DIR}/tools"
-  ln -s "$(PATH="$(chezmoi_strip_shims)" command -v chezmoi)" "${TEST_DIR}/tools/chezmoi"
-  render "${TEST_DIR}/tools:/usr/bin:/bin"
-  PATH="${TEST_DIR}/bin:${PATH}" refuses "claude wasn't installed" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+@test "GIVEN a decoy claude first on PATH at render time EXPECT the installed one is used" {
+  mkdir "${W}/bin"
+  cp "${GUARD}" "${W}/bin/claude"
+  PATH="${W}/bin:${PATH}" render
+  run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *" ${FAKE_HOME}/bin/claude "* ]] || false
+}
+
+@test "GIVEN claude in no install folder at render time EXPECT it renders, and refuses even with claude on PATH" {
+  mkdir "${W}/bin"
+  cp "${GUARD}" "${W}/bin/claude"
+  rm "${FAKE_HOME}/bin/claude"
+  PATH="${W}/bin:${PATH}" render no-system
+  PATH="${W}/bin:${PATH}" refuses "claude wasn't installed" start "${CLONE}" fix "${PROMPT}" "${LOG}"
 }
 
 @test "GIVEN claude is gone since the render EXPECT refusal" {
-  rm "${TEST_DIR}/bin/claude"
+  rm "${FAKE_HOME}/bin/claude"
   refuses "claude is gone" start "${CLONE}" fix "${PROMPT}" "${LOG}"
 }
 
