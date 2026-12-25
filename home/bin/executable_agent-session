@@ -102,20 +102,18 @@ done
 [[ -n ${safe_path} ]] || die "no usable folder on PATH"
 export PATH="${safe_path}"
 
-# The session starts with only these variables, the ones the nono profile for
-# Claude passes on, since many others (PERLLIB, NODE_OPTIONS...) can load code.
-# Its shells set up the rest themselves.
+# The settings chezmoi manages turn on Claude's sandbox and the session guard, so
+# a session never starts without them.
+CLAUDE_CONFIG_DIR="${HOME}/.config/claude"
+[[ -f ${CLAUDE_CONFIG_DIR}/settings.json ]] || die "no Claude settings at ${CLAUDE_CONFIG_DIR}/settings.json"
+# Claude starts this shell itself, so it's the account's too.
+SHELL="$(/usr/bin/env -i /usr/bin/perl -e 'print +(getpwuid $<)[8]')"
+
+# The session starts with only these variables, since many others (PERLLIB,
+# NODE_OPTIONS...) can load code. Its shells set up the rest themselves.
 session_env=()
-for var in PATH HOME USER LOGNAME SHELL TERM COLORTERM LANG TMPDIR ZDOTDIR CLAUDE_CONFIG_DIR; do
-  [[ -n ${!var:-} ]] || continue
-  case "${var}" in
-  # Claude runs what these name or hold when it starts.
-  SHELL) dir="$(physical_dir "${SHELL%/*}")" || die "no such folder in SHELL: ${SHELL}" ;;
-  ZDOTDIR | CLAUDE_CONFIG_DIR) dir="$(physical_dir "${!var}")" || die "no such folder in ${var}: ${!var}" ;;
-  *) dir="" ;;
-  esac
-  [[ -z ${dir} ]] || ! is_agent_writable "${dir}" || die "${var} is in a folder agents can write: ${!var}"
-  session_env+=("${var}=${!var}")
+for var in PATH HOME USER LOGNAME SHELL TERM COLORTERM LANG TMPDIR CLAUDE_CONFIG_DIR; do
+  [[ -z ${!var:-} ]] || session_env+=("${var}=${!var}")
 done
 
 # A leading dash is refused so that a name can't be read as a flag.

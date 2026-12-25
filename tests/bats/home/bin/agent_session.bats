@@ -24,7 +24,8 @@ setup() {
   LOG="${S}/run.jsonl"
   ID=0a1b2c3d-1111-2222-3333-444455556666
   FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose --setting-sources user --append-system-prompt"
-  mkdir -p "${S}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin"
+  mkdir -p "${S}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin" "${HOME}/.config/claude"
+  echo '{}' >"${HOME}/.config/claude/settings.json"
   git init -q "${CLONE}"
   git init -q "${LIVE}"
   echo "do the thing" >"${PROMPT}"
@@ -256,11 +257,22 @@ wait_for_result() {
   [ "$(grep -c '^LEAK' "${RECORD}")" -eq 0 ]
 }
 
-@test "GIVEN Claude or shell config in a folder agents can write EXPECT refusal" {
-  mkdir "${S}/config"
-  CLAUDE_CONFIG_DIR="${S}/config" refuses "CLAUDE_CONFIG_DIR" start "${CLONE}" fix "${PROMPT}" "${LOG}"
-  ZDOTDIR="${S}/config" refuses "ZDOTDIR" start "${CLONE}" fix "${PROMPT}" "${LOG}"
-  SHELL="${S}/zsh" refuses "SHELL" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+# Those settings turn on Claude's sandbox and the session guard.
+@test "GIVEN other Claude or shell config EXPECT the session still gets the managed settings and account shell" {
+  mkdir "${TEST_DIR}/config"
+  cd "${TEST_DIR}"
+  for dir in "${TEST_DIR}/config" config "${S}"; do
+    CLAUDE_CONFIG_DIR="${dir}" ZDOTDIR="${dir}" SHELL="${TEST_DIR}/evil" \
+      run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *" CLAUDE_CONFIG_DIR=${HOME}/.config/claude "* ]] || false
+    [[ "${output}" != *ZDOTDIR=* && "${output}" != *evil* ]] || false
+  done
+}
+
+@test "GIVEN no managed Claude settings EXPECT refusal" {
+  rm "${HOME}/.config/claude/settings.json"
+  refuses "settings.json" start "${CLONE}" fix "${PROMPT}" "${LOG}"
 }
 
 @test "GIVEN bash startup settings in the environment EXPECT the launcher ignores them" {
@@ -296,6 +308,5 @@ wait_for_result() {
     [ "${status}" -eq 0 ]
     [[ "${output}" == *" ${TEST_DIR}/bin/claude "* ]] || false
     [ ! -e "${TEST_DIR}/pwned" ]
-    CLAUDE_CONFIG_DIR="${dir}" refuses "CLAUDE_CONFIG_DIR" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   done
 }
