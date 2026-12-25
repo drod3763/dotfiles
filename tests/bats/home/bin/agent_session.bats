@@ -15,20 +15,22 @@ setup() {
   sed -e "s#^temp_dirs=.*#temp_dirs=('${TEST_DIR}/tmp')#" -e "s#^HOME=.*#HOME='${TEST_DIR}/home'#" \
     "$(git rev-parse --show-toplevel)/home/bin/executable_agent-session" >"${SCRIPT}"
   chmod +x "${SCRIPT}"
-  export HOME="${TEST_DIR}/home"
-  CLONES="${HOME}/Projects/.agent-clones"
+  # Tests write only through FAKE_HOME, never HOME.
+  FAKE_HOME="${TEST_DIR}/home"
+  export HOME="${FAKE_HOME}"
+  CLONES="${FAKE_HOME}/Projects/.agent-clones"
   CLONE="${CLONES}/app"
-  LIVE="${HOME}/.local/share/chezmoi"
+  LIVE="${FAKE_HOME}/.local/share/chezmoi"
   # Prompts and logs go in Claude's temp folder. W is another folder agents can write.
   S="${TEST_DIR}/tmp/claude-${UID}/scratch"
-  W="${HOME}/Projects/scratch"
+  W="${FAKE_HOME}/Projects/scratch"
   PROMPT="${S}/prompt.md"
   LOG="${S}/run.jsonl"
   ID=0a1b2c3d-1111-2222-3333-444455556666
   FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose --setting-sources user --append-system-prompt"
-  mkdir -p "${S}" "${W}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin" "${HOME}/.config/claude" "${HOME}/bin"
-  SETTINGS="${HOME}/.config/claude/settings.json"
-  GUARD="${HOME}/bin/claude-session-guard"
+  mkdir -p "${S}" "${W}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin" "${FAKE_HOME}/.config/claude" "${FAKE_HOME}/bin"
+  SETTINGS="${FAKE_HOME}/.config/claude/settings.json"
+  GUARD="${FAKE_HOME}/bin/claude-session-guard"
   printf '#!/bin/sh\n' >"${GUARD}"
   chmod +x "${GUARD}"
   jq -n --arg c "\"${GUARD}\" || exit 2" '{sandbox: {enabled: true}, hooks: {PreToolUse: [
@@ -154,9 +156,9 @@ wait_for_result() {
 }
 
 @test "GIVEN a directory that isn't directly under .agent-clones EXPECT refusal" {
-  git init -q "${HOME}/Projects/other"
+  git init -q "${FAKE_HOME}/Projects/other"
   git init -q "${CLONE}/nested"
-  for dir in "${HOME}/Projects/other" "${CLONE}/nested" "${CLONES}" "${CLONES}/../other" "${HOME}" "${LIVE}" /; do
+  for dir in "${FAKE_HOME}/Projects/other" "${CLONE}/nested" "${CLONES}" "${CLONES}/../other" "${FAKE_HOME}" "${LIVE}" /; do
     refuses "not directly under" start "${dir}" fix "${PROMPT}" "${LOG}"
   done
   refuses "no such clone" start "${CLONES}/missing" fix "${PROMPT}" "${LOG}"
@@ -176,7 +178,7 @@ wait_for_result() {
 @test "GIVEN a clone directory that isn't its own work tree EXPECT refusal" {
   mkdir "${CLONES}/plain"
   refuses "not a git work tree" start "${CLONES}/plain" fix "${PROMPT}" "${LOG}"
-  git init -q "${HOME}/Projects"
+  git init -q "${FAKE_HOME}/Projects"
   refuses "not the top of a git work tree" start "${CLONES}/plain" fix "${PROMPT}" "${LOG}"
 }
 
@@ -201,7 +203,7 @@ wait_for_result() {
 @test "GIVEN a log that exists, dangles, or is outside the shared folders EXPECT refusal" {
   : >"${LOG}"
   refuses "already exists" start "${CLONE}" fix "${PROMPT}" "${LOG}"
-  ln -s "${HOME}/new" "${S}/dangling"
+  ln -s "${FAKE_HOME}/new" "${S}/dangling"
   refuses "already exists" start "${CLONE}" fix "${PROMPT}" "${S}/dangling"
   refuses "must be under" start "${CLONE}" fix "${PROMPT}" /etc/agent-session.jsonl
 }
@@ -217,7 +219,7 @@ wait_for_result() {
 }
 
 @test "GIVEN programs in folders agents can write first on PATH EXPECT none of them run" {
-  cache="${HOME}/Library/Caches/treefmt"
+  cache="${FAKE_HOME}/Library/Caches/treefmt"
   mkdir -p "${W}/bin" "${TEST_DIR}/tmp/bin" "${TEST_DIR}/links" "${cache}"
   ln -s "${W}/bin" "${TEST_DIR}/links/bin"
   for dir in "${W}/bin" "${TEST_DIR}/tmp/bin" "${cache}"; do
@@ -238,8 +240,8 @@ wait_for_result() {
 # The sandbox can hide folders in ~/Projects from agents, and denies writes to
 # .git/config and .git/hooks there.
 @test "GIVEN a prompt or log in ~/Projects or elsewhere in the temp folder EXPECT refusal" {
-  mkdir "${HOME}/Projects/private" "${CLONE}/logs"
-  for dir in "${HOME}/Projects/private" "${CLONE}" "${CLONE}/logs" "${CLONE}/.git/hooks" "${TEST_DIR}/tmp"; do
+  mkdir "${FAKE_HOME}/Projects/private" "${CLONE}/logs"
+  for dir in "${FAKE_HOME}/Projects/private" "${CLONE}" "${CLONE}/logs" "${CLONE}/.git/hooks" "${TEST_DIR}/tmp"; do
     cp "${PROMPT}" "${dir}/p"
     refuses "must be under" start "${CLONE}" fix "${dir}/p" "${LOG}"
     refuses "must be under" start "${CLONE}" fix "${PROMPT}" "${dir}/run.jsonl"
@@ -270,7 +272,7 @@ wait_for_result() {
     CLAUDE_CONFIG_DIR="${dir}" ZDOTDIR="${dir}" SHELL="${TEST_DIR}/evil" \
       run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
     [ "${status}" -eq 0 ]
-    [[ "${output}" == *" CLAUDE_CONFIG_DIR=${HOME}/.config/claude "* ]] || false
+    [[ "${output}" == *" CLAUDE_CONFIG_DIR=${FAKE_HOME}/.config/claude "* ]] || false
     [[ "${output}" != *ZDOTDIR=* && "${output}" != *evil* ]] || false
   done
 }
@@ -318,7 +320,7 @@ wait_for_result() {
   HOME="${fake}" refuses "not directly under ${CLONES}" start "${fake}/Projects/.agent-clones/app" fix "${PROMPT}" "${LOG}"
   HOME="${fake}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *" HOME=${HOME} "* ]] || false
+  [[ "${output}" == *" HOME=${FAKE_HOME} "* ]] || false
 }
 
 @test "GIVEN other macOS spellings of a folder agents can write EXPECT it's still recognized" {
@@ -329,7 +331,7 @@ wait_for_result() {
   printf '#!/bin/bash\ntouch "%s"\n' "${TEST_DIR}/pwned" >"${W}/bin/git"
   cp "${W}/bin/git" "${W}/bin/claude"
   chmod +x "${W}/bin/"*
-  for dir in "${HOME}/PROJECTS/scratch/bin" "/System/Volumes/Data${W}/bin"; do
+  for dir in "${FAKE_HOME}/PROJECTS/scratch/bin" "/System/Volumes/Data${W}/bin"; do
     [ -x "${dir}/git" ]
     PATH="${dir}:${PATH}" run "${SCRIPT}" --dry-run start "${CLONE}" fix "${PROMPT}" "${LOG}"
     [ "${status}" -eq 0 ]
