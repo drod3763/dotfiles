@@ -116,10 +116,11 @@ settings="${CLAUDE_CONFIG_DIR}/settings.json" guard="${HOME}/bin/claude-session-
   sub on { JSON::PP::is_bool($_[0]) && $_[0] }
   exit 1 unless ref $s eq "HASH" && ref $s->{sandbox} eq "HASH" && on($s->{sandbox}{enabled});
   exit 1 if $s->{disableAllHooks};
-  exit !eval {
-    grep { $_->{matcher} eq "*" && grep { $_->{type} eq "command" && $_->{command} eq $command } @{$_->{hooks}} }
-      @{$s->{hooks}{PreToolUse}};
-  };
+  # Exactly the entry chezmoi writes: options such as async or if would keep the
+  # guard from blocking a call.
+  my $json = JSON::PP->new->canonical;
+  my $guard = $json->encode({ matcher => "*", hooks => [{ type => "command", command => $command }] });
+  exit !eval { grep { $json->encode($_) eq $guard } @{$s->{hooks}{PreToolUse}} };
 ' "${settings}" "\"${guard}\" || exit 2" ||
   die "${settings} is missing, or doesn't turn on the sandbox and the session guard"
 # Claude starts this shell itself, so it's the account's too.

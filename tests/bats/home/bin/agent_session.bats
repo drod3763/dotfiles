@@ -284,7 +284,9 @@ wait_for_result() {
   cp "${SETTINGS}" "${TEST_DIR}/good.json"
   for change in '{}' '.sandbox.enabled = false' '.sandbox.enabled = "true"' 'del(.sandbox)' \
     '.disableAllHooks = true' 'del(.hooks)' 'del(.hooks.PreToolUse[1])' \
-    '.hooks.PreToolUse[1].matcher = "Bash"' '.hooks.PreToolUse[1].hooks[0].command |= "true || " + .' '[]'; do
+    '.hooks.PreToolUse[1].matcher = "Bash"' '.hooks.PreToolUse[1].hooks[0].command |= "true || " + .' '[]' \
+    '.hooks.PreToolUse[1].hooks[0].async = true' '.hooks.PreToolUse[1].hooks[0].asyncRewake = true' \
+    '.hooks.PreToolUse[1].hooks[0].if = "Bash(rm *)"' '.hooks.PreToolUse[1].if = "x"'; do
     jq "${change}" "${TEST_DIR}/good.json" >"${SETTINGS}"
     refuses "settings.json" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   done
