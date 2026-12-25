@@ -4,6 +4,7 @@ bats_require_minimum_version 1.5.0
 
 # An agent may run this script outside its sandbox, so most tests here check
 # what it refuses. A fake claude on PATH records how it was run.
+# `|| false` after [[ ]]: macOS's bash 3.2 ignores its failure mid-test.
 
 setup() {
   SCRIPT="$(git rev-parse --show-toplevel)/home/bin/executable_agent-session"
@@ -16,7 +17,7 @@ setup() {
   PROMPT="${S}/prompt.md"
   LOG="${S}/run.jsonl"
   ID=0a1b2c3d-1111-2222-3333-444455556666
-  FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose"
+  FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose --setting-sources user --append-system-prompt"
   mkdir -p "${S}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin"
   git init -q "${CLONE}"
   git init -q "${LIVE}"
@@ -64,7 +65,7 @@ wait_for_result() {
 @test "GIVEN start EXPECT dry-run prints the fixed command and launches nothing" {
   run bash "${SCRIPT}" --dry-run start "${CLONE}" my.name-1 "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
-  [ "${output}" = "cd ${CLONE} && MISE_IGNORED_CONFIG_PATHS=${CLONE} MISE_LOG_LEVEL=error ${TEST_DIR}/bin/claude ${FLAGS} -n my.name-1 <${PROMPT} >${LOG} 2>&1" ]
+  [[ "${output}" == "cd ${CLONE} && MISE_IGNORED_CONFIG_PATHS=${CLONE} MISE_LOG_LEVEL=error ${TEST_DIR}/bin/claude ${FLAGS} "*" -n my.name-1 <${PROMPT} >${LOG} 2>&1" ]] || false
   [ ! -e "${LOG}" ]
   [ ! -e "${RECORD}" ]
 }
@@ -72,22 +73,33 @@ wait_for_result() {
 @test "GIVEN resume EXPECT dry-run prints the command with the session id" {
   run bash "${SCRIPT}" --dry-run resume "${CLONE}" "${ID}" "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
-  [[ "${output}" == *"/claude ${FLAGS} --resume ${ID} <${PROMPT} >${LOG} 2>&1" ]]
+  [[ "${output}" == *"/claude ${FLAGS} "*" --resume ${ID} <${PROMPT} >${LOG} 2>&1" ]] || false
+}
+
+# claude -p runs a folder's hooks and connects its .mcp.json servers without
+# asking, outside the sandbox. Only user settings may load.
+@test "GIVEN either action EXPECT the clone's own settings, hooks and MCP servers are left out" {
+  for action in "start ${CLONE} fix" "resume ${CLONE} ${ID}"; do
+    # shellcheck disable=SC2086 # split into arguments
+    run bash "${SCRIPT}" --dry-run ${action} "${PROMPT}" "${LOG}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *" --setting-sources user "* ]] || false
+  done
 }
 
 @test "GIVEN start EXPECT a detached claude in the clone, without the caller's git settings" {
   GIT_DIR="${LIVE}/.git" GIT_WORK_TREE="${LIVE}" run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
-  [[ "${output}" =~ ^pid\ ([0-9]+)$ ]]
+  [[ "${output}" =~ ^pid\ ([0-9]+)$ ]] || false
   pid="${BASH_REMATCH[1]}"
   wait_for_result
   run cat "${RECORD}"
-  [[ "${output}" == *"cwd=${CLONE}"$'\n'"ignored=${CLONE}"$'\n'* ]]
-  [[ "${output}" == *"pid=${pid}"* ]]
-  [[ "${output}" == *"stdin=do the thing" ]]
-  [[ "${output}" != *GIT_* ]]
+  [[ "${output}" == *"cwd=${CLONE}"$'\n'"ignored=${CLONE}"$'\n'* ]] || false
+  [[ "${output}" == *"pid=${pid}"* ]] || false
+  [[ "${output}" == *"stdin=do the thing" ]] || false
+  [[ "${output}" != *GIT_* ]] || false
   # Its own process group, so it outlives the caller's. ps may be blocked in a sandbox.
-  [[ "${output}" == *"pgid=${pid} "* || "${output}" == *"pgid= "* ]]
+  [[ "${output}" == *"pgid=${pid} "* || "${output}" == *"pgid= "* ]] || false
 }
 
 @test "GIVEN a prompt that looks like flags or shell EXPECT it only reaches claude's stdin" {
@@ -96,7 +108,10 @@ wait_for_result() {
   run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
   wait_for_result
-  [ "$(grep '^arg=' "${RECORD}" | cut -d= -f2- | tr '\n' ' ')" = "${FLAGS} -n fix " ]
+  # One argument follows --append-system-prompt, then the name; nothing else.
+  [[ "$(grep '^arg=' "${RECORD}" | cut -d= -f2- | tr '\n' ' ')" == "${FLAGS} "*" -n fix " ]] || false
+  [ "$(grep -c '^arg=' "${RECORD}")" -eq 14 ]
+  [ "$(grep '^arg=' "${RECORD}" | grep -cF -e --dangerously -e pwned)" -eq 0 ]
   grep -qxF -- "stdin=${text}" "${RECORD}"
   [ ! -e "${TEST_DIR}/pwned" ]
 }
