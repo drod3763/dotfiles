@@ -1,0 +1,160 @@
+#!/bin/bash
+# Starts or resumes a detached headless Claude session in an agent clone.
+#
+#   agent-session [--dry-run] start  <clone-dir> <name>       <prompt-file> <log-file>
+#   agent-session [--dry-run] resume <clone-dir> <session-id> <prompt-file> <log-file>
+#
+# Prints the session's pid. The log gets stream-json, whose last line has
+# "type":"result". --dry-run prints the command and launches nothing.
+#
+# One permission rule lets an agent run this outside its Bash sandbox, so it
+# must not do anything else for that agent: Claude's flags are fixed, sessions
+# run only in clones directly under ~/Projects/.agent-clones, and the prompt and
+# log must be where sandboxed commands can already read and write. Otherwise a
+# prompt file could leak a secret, or a log could land in a config folder.
+# shellcheck disable=SC2310,SC2311 # every $(function) failure is handled with ||
+set -euo pipefail
+
+die() {
+  echo "agent-session: $*" >&2
+  exit 1
+}
+
+usage() {
+  echo "usage: agent-session [--dry-run] start <clone-dir> <name> <prompt-file> <log-file>" >&2
+  echo "       agent-session [--dry-run] resume <clone-dir> <session-id> <prompt-file> <log-file>" >&2
+  exit 2
+}
+
+# The caller's git settings (GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*...) are about
+# its own repository, not the clone. The session's shells set up their own.
+for var in "${!GIT_@}"; do
+  unset "${var}"
+done
+unset CDPATH
+
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+[[ $# -eq 5 ]] || usage
+action="$1" clone_arg="$2" id="$3" prompt_arg="$4" log_arg="$5"
+
+# A leading dash is refused so that a name can't be read as a flag.
+name_re='^[A-Za-z0-9._][A-Za-z0-9._-]*$'
+uuid_re='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+args=(-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose)
+case "${action}" in
+start)
+  [[ ${id} =~ ${name_re} ]] || die "invalid name (letters, digits, '.', '_' and '-', not starting with '-'): ${id}"
+  args+=(-n "${id}")
+  ;;
+resume)
+  [[ ${id} =~ ${uuid_re} ]] || die "session id isn't a UUID: ${id}"
+  args+=(--resume "${id}")
+  ;;
+*) usage ;;
+esac
+
+# Prints directory $1 with every symlink resolved.
+physical_dir() {
+  (cd -P -- "$1" 2>/dev/null && pwd -P)
+}
+
+# Not resolved past ~: a symlink at ~/Projects or .agent-clones would move the
+# only folder sessions may run in, so a clone behind one is refused.
+home="$(physical_dir "${HOME}")" || die "can't resolve HOME"
+projects="${home}/Projects"
+clones="${projects}/.agent-clones"
+
+clone="$(physical_dir "${clone_arg}")" || die "no such clone directory: ${clone_arg}"
+[[ ${clone%/*} == "${clones}" ]] || die "not directly under ${clones}: ${clone}"
+# mise splits MISE_IGNORED_CONFIG_PATHS on ':', so the folder name is limited too.
+[[ ${clone##*/} =~ ${name_re} ]] || die "unsupported clone directory name: ${clone##*/}"
+top="$(git -C "${clone}" rev-parse --show-toplevel 2>/dev/null)" || die "not a git work tree: ${clone}"
+[[ ${top} -ef ${clone} ]] || die "not the top of a git work tree: ${clone}"
+
+# Prints file $1's path with its directory's symlinks resolved, if that is
+# somewhere sandboxed commands can use: ~/Projects or Claude's temp folder.
+scratch_path() {
+  local dir tmp
+  dir="$(physical_dir "$(dirname -- "$1")")" || die "no such directory: $(dirname -- "$1")"
+  tmp="$(physical_dir /tmp)" || die "can't resolve /tmp"
+  tmp="${tmp}/claude-${UID}"
+  [[ ${dir}/ == "${projects}/"* || ${dir}/ == "${tmp}/"* ]] || die "must be under ${projects} or ${tmp}: $1"
+  printf '%s/%s\n' "${dir}" "$(basename -- "$1")"
+}
+
+prompt="$(scratch_path "${prompt_arg}")" || exit 1
+[[ -f ${prompt} && ! -L ${prompt} && -r ${prompt} ]] || die "prompt isn't a readable regular file: ${prompt_arg}"
+[[ -s ${prompt} ]] || die "prompt file is empty: ${prompt_arg}"
+
+log="$(scratch_path "${log_arg}")" || exit 1
+[[ ! -e ${log} && ! -L ${log} ]] || die "log file already exists: ${log_arg}"
+# -ef also catches other spellings of the clone on a case-insensitive volume.
+dir="${log%/*}"
+while [[ -n ${dir} ]]; do
+  [[ ! ${dir} -ef ${clone} ]] || die "log file is inside the clone: ${log_arg}"
+  dir="${dir%/*}"
+done
+
+claude="$(command -v claude)" || die "claude isn't on PATH"
+[[ ${claude} == /* ]] || die "claude doesn't resolve to an absolute path: ${claude}"
+
+# mise fails on the clone's untrusted config, and trusting it isn't this
+# script's call, so mise ignores it.
+export MISE_IGNORED_CONFIG_PATHS="${clone}" MISE_LOG_LEVEL=error
+
+if ((dry_run)); then
+  printf 'cd %q && MISE_IGNORED_CONFIG_PATHS=%q MISE_LOG_LEVEL=%q' "${clone}" "${MISE_IGNORED_CONFIG_PATHS}" "${MISE_LOG_LEVEL}"
+  printf ' %q' "${claude}" "${args[@]}"
+  printf ' <%q >%q 2>&1\n' "${prompt}" "${log}"
+  exit 0
+fi
+
+# Sandboxed processes can write the folders above and could swap in a symlink
+# after the checks. So this enters each directory, confirms where it landed, and
+# opens the files from there without following links or replacing a file.
+# The prompt goes in on stdin, where it can't be read as a flag. setsid and the
+# ignored SIGHUP keep the session running after the caller exits. The pipe
+# closes when claude starts, so a failed launch is reported.
+# shellcheck disable=SC2016 # Perl's variables, not the shell's
+exec /usr/bin/perl -e '
+  use strict;
+  use Fcntl;
+  use POSIX ();
+  my ($clone, $prompt, $log, @cmd) = @ARGV;
+  sub fail { print STDERR "agent-session: @_\n"; exit 1 }
+  sub enter {
+    my ($dir) = @_;
+    chdir $dir or fail("cannot enter $dir: $!");
+    (POSIX::getcwd() // "") eq $dir or fail("$dir moved or has another spelling");
+  }
+  my ($prompt_dir, $prompt_name) = $prompt =~ m{^(.*)/([^/]+)$}s;
+  my ($log_dir, $log_name) = $log =~ m{^(.*)/([^/]+)$}s;
+  enter($prompt_dir);
+  sysopen(my $in, $prompt_name, O_RDONLY | O_NOFOLLOW) or fail("cannot open $prompt: $!");
+  -f $in or fail("not a regular file: $prompt");
+  enter($log_dir);
+  sysopen(my $out, $log_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) or fail("cannot create $log: $!");
+  enter($clone);
+  $ENV{PWD} = $clone;
+  pipe(my $r, my $w) or fail("pipe: $!");
+  my $pid = fork // fail("fork: $!");
+  if (!$pid) {
+    close $r;
+    POSIX::setsid();
+    $SIG{HUP} = "IGNORE";
+    POSIX::dup2(fileno($in), 0);
+    POSIX::dup2(fileno($out), 1);
+    POSIX::dup2(fileno($out), 2);
+    { no warnings; exec { $cmd[0] } @cmd; }
+    syswrite $w, "$!";
+    POSIX::_exit(127);
+  }
+  close $w;
+  my $err = <$r>;
+  fail("cannot run $cmd[0]: $err") if defined $err;
+  print "pid $pid\n";
+' "${clone}" "${prompt}" "${log}" "${claude}" "${args[@]}"

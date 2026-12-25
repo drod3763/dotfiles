@@ -1,0 +1,193 @@
+#!/usr/bin/env bats
+
+bats_require_minimum_version 1.5.0
+
+# An agent may run this script outside its sandbox, so most tests here check
+# what it refuses. A fake claude on PATH records how it was run.
+
+setup() {
+  SCRIPT="$(git rev-parse --show-toplevel)/home/bin/executable_agent-session"
+  TEST_DIR="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)"
+  export HOME="${TEST_DIR}/home"
+  CLONES="${HOME}/Projects/.agent-clones"
+  CLONE="${CLONES}/app"
+  LIVE="${HOME}/.local/share/chezmoi"
+  S="${HOME}/Projects/scratch"
+  PROMPT="${S}/prompt.md"
+  LOG="${S}/run.jsonl"
+  ID=0a1b2c3d-1111-2222-3333-444455556666
+  FLAGS="-p --permission-mode auto --permission-prompts none --output-format stream-json --verbose"
+  mkdir -p "${S}" "${CLONES}" "${LIVE}" "${TEST_DIR}/bin"
+  git init -q "${CLONE}"
+  git init -q "${LIVE}"
+  echo "do the thing" >"${PROMPT}"
+
+  export RECORD="${TEST_DIR}/record"
+  cat >"${TEST_DIR}/bin/claude" <<'FAKE_CLAUDE'
+#!/bin/bash
+{
+  printf 'arg=%s\n' "$@"
+  printf 'cwd=%s\n' "$(pwd -P)"
+  printf 'ignored=%s\n' "${MISE_IGNORED_CONFIG_PATHS}"
+  printf 'pgid=%s pid=%s\n' "$(ps -o pgid= -p $$ | tr -d ' ')" "$$"
+  env | grep '^GIT_' || true
+  printf 'stdin=%s\n' "$(cat)"
+} >"${RECORD}.tmp"
+mv "${RECORD}.tmp" "${RECORD}"
+echo '{"type":"result"}'
+FAKE_CLAUDE
+  chmod +x "${TEST_DIR}/bin/claude"
+  export PATH="${TEST_DIR}/bin:${PATH}"
+}
+
+# Runs the script and expects a refusal mentioning $1 that launches nothing.
+refuses() {
+  local message="$1"
+  shift
+  run bash "${SCRIPT}" "$@"
+  [[ "${status}" -ne 0 && "${output}" == *"${message}"* ]] || {
+    echo "status ${status}: ${output}"
+    return 1
+  }
+  [[ ! -e "${RECORD}" ]]
+}
+
+wait_for_result() {
+  local i
+  for ((i = 0; i < 100; i++)); do
+    ! grep -q '"type":"result"' "${LOG}" || return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+@test "GIVEN start EXPECT dry-run prints the fixed command and launches nothing" {
+  run bash "${SCRIPT}" --dry-run start "${CLONE}" my.name-1 "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "cd ${CLONE} && MISE_IGNORED_CONFIG_PATHS=${CLONE} MISE_LOG_LEVEL=error ${TEST_DIR}/bin/claude ${FLAGS} -n my.name-1 <${PROMPT} >${LOG} 2>&1" ]
+  [ ! -e "${LOG}" ]
+  [ ! -e "${RECORD}" ]
+}
+
+@test "GIVEN resume EXPECT dry-run prints the command with the session id" {
+  run bash "${SCRIPT}" --dry-run resume "${CLONE}" "${ID}" "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"/claude ${FLAGS} --resume ${ID} <${PROMPT} >${LOG} 2>&1" ]]
+}
+
+@test "GIVEN start EXPECT a detached claude in the clone, without the caller's git settings" {
+  GIT_DIR="${LIVE}/.git" GIT_WORK_TREE="${LIVE}" run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  [[ "${output}" =~ ^pid\ ([0-9]+)$ ]]
+  pid="${BASH_REMATCH[1]}"
+  wait_for_result
+  run cat "${RECORD}"
+  [[ "${output}" == *"cwd=${CLONE}"$'\n'"ignored=${CLONE}"$'\n'* ]]
+  [[ "${output}" == *"pid=${pid}"* ]]
+  [[ "${output}" == *"stdin=do the thing" ]]
+  [[ "${output}" != *GIT_* ]]
+  # Its own process group, so it outlives the caller's. ps may be blocked in a sandbox.
+  [[ "${output}" == *"pgid=${pid} "* || "${output}" == *"pgid= "* ]]
+}
+
+@test "GIVEN a prompt that looks like flags or shell EXPECT it only reaches claude's stdin" {
+  text="--dangerously-skip-permissions \$(touch ${TEST_DIR}/pwned) --settings x"
+  printf '%s\n' "${text}" >"${PROMPT}"
+  run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  wait_for_result
+  [ "$(grep '^arg=' "${RECORD}" | cut -d= -f2- | tr '\n' ' ')" = "${FLAGS} -n fix " ]
+  grep -qxF -- "stdin=${text}" "${RECORD}"
+  [ ! -e "${TEST_DIR}/pwned" ]
+}
+
+@test "GIVEN a bad name EXPECT refusal" {
+  for name in --dangerously-skip-permissions --settings=x -c "a b" "a;b" "" $'a\n--settings'; do
+    refuses "invalid name" start "${CLONE}" "${name}" "${PROMPT}" "${LOG}"
+  done
+}
+
+@test "GIVEN a session id that isn't a UUID EXPECT refusal" {
+  for id in latest --settings "${ID}x" "${ID} --add-dir" ""; do
+    refuses "isn't a UUID" resume "${CLONE}" "${id}" "${PROMPT}" "${LOG}"
+  done
+}
+
+@test "GIVEN extra, missing or unknown arguments EXPECT usage" {
+  refuses "usage:" start "${CLONE}" fix "${PROMPT}" "${LOG}" --dangerously-skip-permissions
+  refuses "usage:" --settings start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  refuses "usage:" start "${CLONE}" fix "${PROMPT}"
+  refuses "usage:" attach "${CLONE}" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN a directory that isn't directly under .agent-clones EXPECT refusal" {
+  git init -q "${HOME}/Projects/other"
+  git init -q "${CLONE}/nested"
+  for dir in "${HOME}/Projects/other" "${CLONE}/nested" "${CLONES}" "${CLONES}/../other" "${HOME}" "${LIVE}" /; do
+    refuses "not directly under" start "${dir}" fix "${PROMPT}" "${LOG}"
+  done
+  refuses "no such clone" start "${CLONES}/missing" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN a symlink that leads out of .agent-clones EXPECT refusal" {
+  ln -s "${LIVE}" "${CLONES}/link"
+  refuses "not directly under" start "${CLONES}/link" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN .agent-clones itself is a symlink EXPECT refusal" {
+  mv "${CLONES}" "${CLONES}.old"
+  ln -s "${LIVE%/*}" "${CLONES}"
+  refuses "not directly under" start "${CLONES}/chezmoi" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN a clone directory that isn't its own work tree EXPECT refusal" {
+  mkdir "${CLONES}/plain"
+  refuses "not a git work tree" start "${CLONES}/plain" fix "${PROMPT}" "${LOG}"
+  git init -q "${HOME}/Projects"
+  refuses "not the top of a git work tree" start "${CLONES}/plain" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN a missing, empty or special prompt file EXPECT refusal" {
+  refuses "readable regular file" start "${CLONE}" fix "${S}/missing" "${LOG}"
+  refuses "readable regular file" start "${CLONE}" fix "${S}" "${LOG}"
+  mkfifo "${S}/fifo"
+  refuses "readable regular file" start "${CLONE}" fix "${S}/fifo" "${LOG}"
+  : >"${S}/empty"
+  refuses "empty" start "${CLONE}" fix "${S}/empty" "${LOG}"
+}
+
+@test "GIVEN a prompt outside the shared folders EXPECT refusal, also through symlinks" {
+  # A real system path: the test's own folder may be in Claude's temp folder.
+  refuses "must be under" start "${CLONE}" fix /etc/hosts "${LOG}"
+  ln -s /etc "${S}/dir"
+  refuses "must be under" start "${CLONE}" fix "${S}/dir/hosts" "${LOG}"
+  ln -s /etc/hosts "${S}/key"
+  refuses "readable regular file" start "${CLONE}" fix "${S}/key" "${LOG}"
+}
+
+@test "GIVEN a log that exists, dangles, or is outside the shared folders EXPECT refusal" {
+  : >"${LOG}"
+  refuses "already exists" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  ln -s "${HOME}/new" "${S}/dangling"
+  refuses "already exists" start "${CLONE}" fix "${PROMPT}" "${S}/dangling"
+  refuses "must be under" start "${CLONE}" fix "${PROMPT}" /etc/agent-session.jsonl
+}
+
+@test "GIVEN a log inside the clone EXPECT refusal" {
+  mkdir "${CLONE}/logs"
+  refuses "inside the clone" start "${CLONE}" fix "${PROMPT}" "${CLONE}/run.jsonl"
+  refuses "inside the clone" start "${CLONE}" fix "${PROMPT}" "${CLONE}/logs/run.jsonl"
+  if [[ -d "${CLONES}/APP" ]]; then
+    refuses "inside the clone" start "${CLONE}" fix "${PROMPT}" "${CLONES}/APP/run.jsonl"
+  fi
+}
+
+@test "GIVEN no claude on PATH EXPECT a clear failure" {
+  rm "${TEST_DIR}/bin/claude"
+  PATH="/usr/bin:/bin" refuses "claude isn't on PATH" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+}
+
+@test "GIVEN a claude that can't be executed EXPECT the launch failure is reported" {
+  printf '#!/nonexistent/interpreter\n' >"${TEST_DIR}/bin/claude"
+  refuses "cannot run" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+}
