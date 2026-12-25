@@ -28,15 +28,18 @@ setup() {
   git init -q "${LIVE}"
   echo "do the thing" >"${PROMPT}"
 
-  export RECORD="${TEST_DIR}/record"
-  cat >"${TEST_DIR}/bin/claude" <<'FAKE_CLAUDE'
+  RECORD="${TEST_DIR}/record"
+  cat >"${TEST_DIR}/bin/claude" <<FAKE_CLAUDE
 #!/bin/bash
+RECORD="${RECORD}"
+FAKE_CLAUDE
+  cat >>"${TEST_DIR}/bin/claude" <<'FAKE_CLAUDE'
 {
   printf 'arg=%s\n' "$@"
   printf 'cwd=%s\n' "$(pwd -P)"
   printf 'ignored=%s\n' "${MISE_IGNORED_CONFIG_PATHS}"
   printf 'pgid=%s pid=%s\n' "$(ps -o pgid= -p $$ | tr -d ' ')" "$$"
-  env | grep '^GIT_' || true
+  env | grep '^LEAK\|^GIT_' || true
   printf 'stdin=%s\n' "$(cat)"
 } >"${RECORD}.tmp"
 mv "${RECORD}.tmp" "${RECORD}"
@@ -70,7 +73,7 @@ wait_for_result() {
 @test "GIVEN start EXPECT dry-run prints the fixed command and launches nothing" {
   run bash "${SCRIPT}" --dry-run start "${CLONE}" my.name-1 "${PROMPT}" "${LOG}"
   [ "${status}" -eq 0 ]
-  [[ "${output}" == "cd ${CLONE} && MISE_IGNORED_CONFIG_PATHS=${CLONE} MISE_LOG_LEVEL=error ${TEST_DIR}/bin/claude ${FLAGS} "*" -n my.name-1 <${PROMPT} >${LOG} 2>&1" ]] || false
+  [[ "${output}" == "cd ${CLONE} && env -i "*" MISE_IGNORED_CONFIG_PATHS=${CLONE} MISE_LOG_LEVEL=error ${TEST_DIR}/bin/claude ${FLAGS} "*" -n my.name-1 <${PROMPT} >${LOG} 2>&1" ]] || false
   [ ! -e "${LOG}" ]
   [ ! -e "${RECORD}" ]
 }
@@ -237,4 +240,23 @@ wait_for_result() {
   [ "${status}" -eq 0 ]
   cp "${PROMPT}" "${TEST_DIR}/tmp/p"
   refuses "must be under" start "${CLONE}" fix "${TEST_DIR}/tmp/p" "${LOG}"
+}
+
+@test "GIVEN variables that aren't on the list EXPECT neither the launcher nor the session sees them" {
+  # A strict.pm that Perl would load from any of its search path variables.
+  printf 'open(my $f, ">", "%s"); 1;\n' "${TEST_DIR}/pwned" >"${S}/strict.pm"
+  PERL5LIB="${S}" PERLLIB="${S}" LEAKED=x run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  [ "${status}" -eq 0 ]
+  wait_for_result
+  PERLLIB="${S}" run bash "${SCRIPT}" start "${CLONE}" fix "${PROMPT}" "${LOG}2"
+  [ "${status}" -eq 0 ]
+  [ ! -e "${TEST_DIR}/pwned" ]
+  [ "$(grep -c '^LEAK' "${RECORD}")" -eq 0 ]
+}
+
+@test "GIVEN Claude or shell config in a folder agents can write EXPECT refusal" {
+  mkdir "${S}/config"
+  CLAUDE_CONFIG_DIR="${S}/config" refuses "CLAUDE_CONFIG_DIR" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  ZDOTDIR="${S}/config" refuses "ZDOTDIR" start "${CLONE}" fix "${PROMPT}" "${LOG}"
+  SHELL="${S}/zsh" refuses "SHELL" start "${CLONE}" fix "${PROMPT}" "${LOG}"
 }
