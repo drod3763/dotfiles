@@ -2,5 +2,9 @@
 
 set -euo pipefail
 
+# Lid close can leave the built-in trackpad stuck mid-touch, which swallows external mouse clicks.
+defaults write com.apple.AppleMultitouchTrackpad USBMouseStopsTrackpad -int 1
+defaults write com.apple.driver.AppleBluetoothMultitouch.trackpad USBMouseStopsTrackpad -int 1
+
 defaults write com.apple.Dock appswitcher-all-displays -bool true
 killall Dock
