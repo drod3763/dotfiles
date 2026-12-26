@@ -83,15 +83,15 @@ decide() {
 }
 
 # Real chezmoi runs the live source's scripts and templates outside any
-# sandbox, so agents may read it but only change it through a worktree.
-@test "GIVEN a session in the live chezmoi source EXPECT read-only tools and EnterWorktree only" {
+# sandbox, so agents may only read it. They change dotfiles in their own clone.
+@test "GIVEN a session in the live chezmoi source EXPECT read-only tools only" {
   source_dir="${FAKE_HOME}/.local/share/chezmoi"
   mkdir -p "${source_dir}/.git" "${source_dir}/home"
-  for tool in Read Grep Glob EnterWorktree AskUserQuestion; do
+  for tool in Read Grep Glob AskUserQuestion ExitPlanMode; do
     run decide "${source_dir}" "${tool}"
     [ "${output}" = "allow" ]
   done
-  for tool in Bash Edit Write NotebookEdit mcp__fs__write_file; do
+  for tool in Bash Edit Write NotebookEdit EnterWorktree mcp__fs__write_file; do
     run decide "${source_dir}" "${tool}"
     [ "${output}" = "deny" ]
     run decide "${source_dir}/home" "${tool}"
@@ -99,12 +99,82 @@ decide() {
   done
 }
 
-@test "GIVEN a worktree inside the chezmoi source EXPECT tools run" {
-  worktree="${FAKE_HOME}/.local/share/chezmoi/.claude/worktrees/fix"
-  mkdir -p "${FAKE_HOME}/.local/share/chezmoi/.git" "${worktree}/home"
-  printf 'gitdir: %s\n' "${FAKE_HOME}/.local/share/chezmoi/.git/worktrees/fix" >"${worktree}/.git"
-  run decide "${worktree}/home" Bash
+@test "GIVEN a denied tool in the live chezmoi source EXPECT the reason points to the agents' clone" {
+  mkdir -p "${FAKE_HOME}/.local/share/chezmoi/.git"
+  run decide "${FAKE_HOME}/.local/share/chezmoi" Bash
+  [ "${output}" = "deny" ]
+  run jq -r '.hookSpecificOutput.permissionDecisionReason' "${BATS_TEST_TMPDIR}/decision.json"
+  [[ ${output} == *"clone at ${FAKE_HOME}/Projects/dotfiles"* ]] || false
+  [[ ${output} != *EnterWorktree* ]] || false
+}
+
+# Setup never creates the agents' clone, so until someone does, the denial has
+# to say how. Once it exists, the reason just points at it.
+@test "GIVEN no agents' clone yet EXPECT the denial in the live source says how to clone it" {
+  source_dir="${FAKE_HOME}/.local/share/chezmoi"
+  mkdir -p "${source_dir}/.git"
+  run decide "${source_dir}" Bash
+  [ "${output}" = "deny" ]
+  run jq -r '.hookSpecificOutput.permissionDecisionReason' "${BATS_TEST_TMPDIR}/decision.json"
+  [[ ${output} == *"git clone "* ]] || false
+
+  mkdir -p "${FAKE_HOME}/Projects/dotfiles"
+  run decide "${source_dir}" Bash
+  [ "${output}" = "deny" ]
+  run jq -r '.hookSpecificOutput.permissionDecisionReason' "${BATS_TEST_TMPDIR}/decision.json"
+  [[ ${output} == *"clone at ${FAKE_HOME}/Projects/dotfiles"* ]] || false
+  [[ ${output} != *"git clone"* ]] || false
+}
+
+# The command is pasted into a shell as printed, so it has to survive a shell
+# parse with spaces in both paths (the macOS source always has one) and carry
+# no trailing punctuation that would become part of the clone path.
+@test "GIVEN no agents' clone and paths with spaces EXPECT the printed clone command pastes as is" {
+  FAKE_HOME="$(cd "${BATS_TEST_TMPDIR}" && pwd -P)/my home"
+  source_dir="${FAKE_HOME}/Library/Application Support/chezmoi"
+  mkdir -p "${FAKE_HOME}/Projects" "${source_dir}/.git"
+  render_guard "${source_dir}"
+  run decide "${source_dir}" Bash
+  [ "${output}" = "deny" ]
+  cmd="$(jq -r '.hookSpecificOutput.permissionDecisionReason' "${BATS_TEST_TMPDIR}/decision.json" | tail -n 1)"
+  [[ ${cmd} == "git clone "* ]] || { echo "last line isn't the command: ${cmd}"; false; }
+
+  # A stub git records each call's arguments, one per line, then the command
+  # runs through bash exactly as pasted.
+  args="${BATS_TEST_TMPDIR}/git-args"
+  ARGS="${args}" run bash -c 'git() { printf "%s\n" "$@" >>"${ARGS}"; [[ $1 != -C ]] || echo https://example.invalid/dotfiles.git; }; eval "$1"' _ "${cmd}"
+  [ "${status}" -eq 0 ]
+  printf '%s\n' -C "${source_dir}" remote get-url origin \
+    clone https://example.invalid/dotfiles.git "${FAKE_HOME}/Projects/dotfiles" >"${BATS_TEST_TMPDIR}/expected-args"
+  run diff "${BATS_TEST_TMPDIR}/expected-args" "${args}"
+  [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+}
+
+# A folder in the source whose .git is a file looks like a linked worktree,
+# but so does a stale marker or a nested checkout, so it gets no exception.
+@test "GIVEN a worktree, stale .git file or nested repo inside the chezmoi source EXPECT tools are refused" {
+  source_dir="${FAKE_HOME}/.local/share/chezmoi"
+  worktree="${source_dir}/.claude/worktrees/fix"
+  nested="${source_dir}/vendor/repo"
+  mkdir -p "${source_dir}/.git" "${worktree}/home" "${nested}/.git"
+  printf 'gitdir: %s\n' "${source_dir}/.git/worktrees/fix" >"${worktree}/.git"
+  for dir in "${worktree}" "${worktree}/home" "${nested}"; do
+    run decide "${dir}" Bash
+    [ "${output}" = "deny" ]
+    run decide "${dir}" Read
+    [ "${output}" = "allow" ]
+  done
+}
+
+@test "GIVEN the live chezmoi source spelled in other case EXPECT read-only tools still run" {
+  if [[ $(uname) != Darwin ]]; then
+    skip "macOS only"
+  fi
+  mkdir -p "${FAKE_HOME}/.local/share/chezmoi/.git"
+  run decide "${FAKE_HOME}/.LOCAL/share/ChezMoi" Read
   [ "${output}" = "allow" ]
+  run decide "${FAKE_HOME}/.LOCAL/share/ChezMoi" Bash
+  [ "${output}" = "deny" ]
 }
 
 # Only the standard source locations render; anywhere else could sit inside a
@@ -264,18 +334,13 @@ decide_write() {
   [ "${output}" = "deny" ]
 }
 
-@test "GIVEN a linked worktree inside the source EXPECT file tools write in it, but not back into the source" {
+@test "GIVEN a linked worktree inside the source EXPECT file tools write nothing there" {
   source_dir="${FAKE_HOME}/.local/share/chezmoi"
   worktree="${source_dir}/.claude/worktrees/fix"
-  mkdir -p "${source_dir}/.git" "${worktree}/home" "${FAKE_HOME}/.ssh"
+  mkdir -p "${source_dir}/.git" "${worktree}/home"
   printf 'gitdir: %s\n' "${source_dir}/.git/worktrees/fix" >"${worktree}/.git"
   run decide_write "${worktree}" Edit "${worktree}/home/dot_zshrc"
-  [ "${output}" = "allow" ]
-  run decide_write "${worktree}/home" Write "${worktree}/README.md"
-  [ "${output}" = "allow" ]
-  run decide_write "${worktree}" Edit "${source_dir}/home/dot_zshrc"
   [ "${output}" = "deny" ]
-  ln -s "${FAKE_HOME}/.ssh" "${worktree}/keys"
-  run decide_write "${worktree}" Write "${worktree}/keys/authorized_keys"
+  run decide_write "${worktree}" Edit "${source_dir}/home/dot_zshrc"
   [ "${output}" = "deny" ]
 }
