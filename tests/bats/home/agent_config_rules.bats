@@ -170,11 +170,13 @@ expect_caught() {
   expect_caught mcp-servers personal/claude.json '.mcpServers.new = {type: "http", url: "https://example.com/mcp"}' "'new' isn't on the allow list"
   expect_caught mcp-servers personal/cursor-mcp.json '.mcpServers.notion = {type: "http", url: "https://mcp.notion.com/mcp"}' "'notion' isn't on the allow list"
   expect_caught mcp-servers work/claude.json '.mcpServers["azure-devops"].args[1] = "other"' "'azure-devops' differs"
+  expect_caught mcp-servers work/claude.json '.mcpServers["azure-devops"].args[0] |= sub("/[0-9.]+/"; "/0.0.1/")' "'azure-devops' differs"
+  expect_caught mcp-servers work/cursor-mcp.json '.mcpServers.launchdarkly.command = "bunx"' "'launchdarkly' differs"
   expect_caught mcp-servers personal/claude.json 'del(.mcpServers.github)' "'github' is unused"
 }
 
 @test "GIVEN a token sent to another MCP server EXPECT the MCP rule catches it" {
-  expect_caught mcp-servers work/claude.json '.mcpServers.launchdarkly.args[6] = "ghp_mock"' "'launchdarkly' differs"
+  expect_caught mcp-servers work/claude.json '.mcpServers.launchdarkly.args[-1] = "ghp_mock"' "'launchdarkly' differs"
   expect_caught mcp-servers work/cursor-mcp.json '.mcpServers.github.headers.Authorization = "Bearer ld_mock"' "'github' differs"
 }
 

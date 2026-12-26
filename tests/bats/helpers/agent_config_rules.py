@@ -19,6 +19,8 @@ from pathlib import Path
 
 RULE, RENDERED, HOME, REPO = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
 PROFILES = ("personal", "work")
+# As mise_data_dir.tmpl sets it.
+MISE_DATA = "Library/Application Support/mise" if sys.platform == "darwin" else ".local/share/mise"
 ALLOWED = tomllib.loads((REPO / "tests/bats/home/agent_config_allowlist.toml").read_text())
 SANDBOX_DATA = tomllib.loads((REPO / "home/.chezmoidata/agent_sandbox.toml").read_text())["agent_sandbox"]
 
@@ -44,14 +46,15 @@ def load(profile, name):
 
 
 def tidy(value):
-    """Writes the home directory and 1Password values the way the allow list
-    does. Each secret keeps its label, so one can't stand in for another."""
+    """Writes the home directory, mise's data folder and 1Password values the way
+    the allow list does. Each secret keeps its label, so one can't stand in for
+    another."""
     if isinstance(value, dict):
         return {k: tidy(v) for k, v in value.items()}
     if isinstance(value, list):
         return [tidy(v) for v in value]
     if isinstance(value, str):
-        value = value.replace(HOME, "~")
+        value = value.replace(f"{HOME}/{MISE_DATA}", "<mise>").replace(HOME, "~")
         for secret, label in SECRETS.items():
             value = value.replace(secret, f"<1password: {label}>")
     return value
