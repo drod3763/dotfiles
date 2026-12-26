@@ -1,10 +1,11 @@
 {{- /* mise's data folder: $XDG_DATA_HOME/mise, with XDG_DATA_HOME as
-private_exports.zsh.tmpl sets it. Derived rather than read from the environment,
-so a shell without those exports gets the same path. */ -}}
+  private_exports.zsh.tmpl sets it. Derived rather than read from the environment,
+  so a shell without those exports gets the same path. */
+-}}
 {{- if eq .chezmoi.os "darwin" -}}
-{{-   joinPath .chezmoi.homeDir "Library/Application Support/mise" -}}
+  {{- joinPath .chezmoi.homeDir "Library/Application Support/mise" -}}
 {{- else if eq .chezmoi.os "linux" -}}
-{{-   joinPath .chezmoi.homeDir ".local/share/mise" -}}
+  {{- joinPath .chezmoi.homeDir ".local/share/mise" -}}
 {{- else -}}
-{{-   fail (printf "mise_data_dir.tmpl: mise's data folder isn't known on %s" .chezmoi.os) -}}
+  {{- fail (printf "mise_data_dir.tmpl: mise's data folder isn't known on %s" .chezmoi.os) -}}
 {{- end -}}
