@@ -1,0 +1,3 @@
+{{- /* The live chezmoi source, as agent_source_dir.tmpl resolves and checks it,
+       so the `agent` launcher can refuse to start a session there. */ -}}
+{{- includeTemplate "agent_source_dir.tmpl" .context -}}

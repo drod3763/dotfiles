@@ -1,0 +1,543 @@
+# `agent <name> [args...]` starts a coding agent inside a nono sandbox
+# (Agent Force Field phase 2). Phase 2 supports only `agent claude`.
+#
+# The base profile `claude-agent` (~/.config/nono/profiles/claude-agent.json)
+# holds the session's filesystem, network and credential policy. For each launch
+# this function writes a small overlay profile that extends it with what only
+# the launch knows: the repository it runs in, the git files and hooks under
+# it that stay denied, and the git environment agent shells need. It trusts no mise configs: run mise-trust-worktrees on the
+# host when a worktree's config needs it.
+
+[shell_manifest.entries.agent-launcher]
+priority = 240
+
+# nono is installed on every Mac, but chezmoi renders the claude-agent profile
+# only on personal Macs in 1Password account mode (nono_agent_enabled.tmpl). On
+# work Macs `claude` stays the real binary.
+[shell_manifest.entries.agent-launcher.rules]
+when_os = ["darwin"]
+when_personal = "true"
+when_shell = ["zsh"]
+when_tool = "nono"
+
+# The live chezmoi source as agent_source_dir.tmpl resolves it. The launcher
+# refuses to start a session there: agents only ever edit it through worktrees.
+[shell_manifest.entries.agent-launcher.exports.AGENT_CHEZMOI_SOURCE]
+kind = "dynamic"
+resolver = "agent_source_dir"
+
+# Interactive shells only: aliases.zsh is sourced from .zshrc, and zsh doesn't
+# expand aliases in scripts. `command claude` still reaches the real binary.
+[shell_manifest.entries.agent-launcher.aliases.claude]
+kind = "literal"
+value = "agent claude"
+
+[shell_manifest.entries.agent-launcher.functions.agent]
+kind = "literal"
+value = '''
+agent() {
+  # A service-account token may sit in a local below, so tracing stays off for
+  # the whole function and the token never lands in a trace or a transcript.
+  setopt local_options local_traps no_xtrace
+
+  local name="${1:-}"
+  if [[ -z ${name} ]]; then
+    print -u2 "usage: agent <name> [args...]   (phase 2 supports: claude)"
+    return 2
+  fi
+  shift
+  if [[ ${name} != claude ]]; then
+    print -u2 "agent: ${name} isn't supported yet. Phase 2 supports only claude."
+    return 2
+  fi
+
+  local home_dir="${HOME:A}" cwd="${PWD:A}"
+  local projects="${home_dir}/Projects"
+  local source_dir="${AGENT_CHEZMOI_SOURCE:-}"
+  [[ -n ${source_dir} ]] && source_dir="${source_dir:A}"
+
+  # Sessions start only inside a project under ~/Projects. ~ itself, other
+  # folders in ~ and the live chezmoi source are refused.
+  if [[ ${cwd} == "${home_dir}" ]]; then
+    print -u2 "agent: refusing to start in ~. Start it in a repository under ~/Projects."
+    return 1
+  fi
+  if [[ ${cwd} != "${projects}"/* ]]; then
+    print -u2 "agent: refusing to start in ${cwd}. Start it in a repository under ~/Projects."
+    return 1
+  fi
+  if [[ -n ${source_dir} && ( ${cwd} == "${source_dir}" || ${cwd} == "${source_dir}"/* ) ]]; then
+    print -u2 "agent: refusing to start in the live chezmoi source (${source_dir}). Use a worktree under ~/Projects."
+    return 1
+  fi
+
+  # The session gets the repository's root, so it must be a git repository: the
+  # .git guard below needs a root to protect, and agents work through commits.
+  local root git_dir common_dir
+  if ! root="$(command git -C "${cwd}" rev-parse --show-toplevel 2>/dev/null)" || [[ -z ${root} ]]; then
+    print -u2 "agent: ${cwd} isn't inside a git repository. Start the agent in a repository under ~/Projects."
+    return 1
+  fi
+  root="${root:A}"
+  if [[ ${root} != "${projects}"/* ]]; then
+    print -u2 "agent: the repository root ${root} isn't inside ~/Projects. Start the agent in a repository under ~/Projects."
+    return 1
+  fi
+  if [[ -n ${source_dir} && ( ${root} == "${source_dir}" || ${root} == "${source_dir}"/* || ${source_dir} == "${root}"/* ) ]]; then
+    print -u2 "agent: refusing to start in the live chezmoi source (${source_dir}). Use a worktree under ~/Projects."
+    return 1
+  fi
+  # The paths go into Seatbelt rules and JSON verbatim, so quotes, backslashes
+  # and newlines are refused rather than escaped.
+  if [[ ${root} == *[\"\\$'\n']* || ${home_dir} == *[\"\\$'\n']* ]]; then
+    print -u2 "agent: the path ${root} has a quote, backslash or newline in it, which the launcher doesn't support."
+    return 1
+  fi
+  # Reftable keeps every ref and reflog in one shared reftable folder, so the
+  # per-branch grants and denies below can't apply: a sibling worktree couldn't
+  # commit, and other checkouts' branches couldn't be protected.
+  if [[ "$(command git -C "${root}" config --get extensions.refStorage 2>/dev/null)" == reftable ]]; then
+    print -u2 "agent: ${root} uses git's reftable ref storage, which the launcher doesn't support."
+    return 1
+  fi
+  git_dir="$(command git -C "${root}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
+  common_dir="$(command git -C "${root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  git_dir="${git_dir:A}"
+  common_dir="${common_dir:A}"
+  if [[ ${git_dir}${common_dir} == *[\"\\$'\n']* ]]; then
+    print -u2 "agent: the git dir ${common_dir} has a quote, backslash or newline in it, which the launcher doesn't support."
+    return 1
+  fi
+  # The hooks folder git runs, which core.hooksPath can move into the checkout
+  # (husky's .husky, say), where the root grant would make it writable.
+  local hooks_dir
+  hooks_dir="$(command git -C "${root}" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)" || return 1
+  hooks_dir="${hooks_dir:A}"
+  if [[ ${hooks_dir} == *[\"\\$'\n']* ]]; then
+    print -u2 "agent: the hooks folder ${hooks_dir} has a quote, backslash or newline in it, which the launcher doesn't support."
+    return 1
+  fi
+
+  local config_dir="${home_dir}/.config/agent-sandbox/claude"
+
+  # nono grants a link's target, so a symlink at a path the profile makes
+  # writable (or at any folder from ~ down to it) would let the session write
+  # wherever it points. chezmoi checks this when it renders the profile, but a
+  # link can show up after that, so check again on every launch. The list is
+  # the Claude config dir, its lock and the cache, plus whatever the installed
+  # profile's allow and allow_file name.
+  # The overlay extends this profile, so nono can't start without it. chezmoi
+  # renders it only where nono_agent_enabled.tmpl is true (a personal Mac in
+  # 1Password account mode).
+  local profile="${home_dir}/.config/nono/profiles/claude-agent.json"
+  if [[ ! -e ${profile} ]]; then
+    print -u2 "agent: ${profile} isn't installed. chezmoi renders it on personal Macs in 1Password account mode. Use \`command claude\` to run Claude without nono."
+    return 1
+  fi
+  local -a writable=("${config_dir}" "${config_dir}.lock" "${home_dir}/Library/Caches/claude-cli-nodejs")
+  local granted
+  if ! granted="$(command jq -r '.filesystem | (.allow // []) + (.allow_file // []) | .[]' "${profile}" 2>/dev/null)"; then
+    print -u2 "agent: couldn't read the writable paths in ${profile}."
+    return 1
+  fi
+  local g
+  for g in "${(@f)granted}"; do
+    case ${g} in
+      '$HOME/'*) writable+=("${home_dir}/${g#\$HOME/}") ;;
+      '~/'*) writable+=("${home_dir}/${g#\~/}") ;;
+      /*) writable+=("${g}") ;;
+    esac
+  done
+  local w part walk
+  for w in "${writable[@]}"; do
+    if [[ ${w} == "${home_dir}"/* ]]; then
+      walk="${home_dir}"
+      for part in "${(@s:/:)${w#${home_dir}/}}"; do
+        [[ -z ${part} ]] && continue
+        walk="${walk}/${part}"
+        if [[ -L ${walk} ]]; then
+          print -u2 "agent: ${walk} is a symlink. The session could write wherever it points. Replace it with a real folder or file."
+          return 1
+        fi
+      done
+    elif [[ -L ${w} ]]; then
+      print -u2 "agent: ${w} is a symlink. The session could write wherever it points. Replace it with a real folder or file."
+      return 1
+    fi
+  done
+
+  # TODO(https://github.com/drod3763/nono/issues/1): replace these raw Seatbelt
+  # rules with deny_write once nono has it. They keep the session from writing
+  # git hooks and config (which run or apply outside the sandbox later), from
+  # replacing the .git entry itself, and from editing the managed agent Claude
+  # settings that hold the session guard hook. git reads commondir and
+  # config.worktree in the main git dir as well as in worktree entries, so a
+  # commondir written there could point host git at a config and hooks the
+  # agent made. Objects and refs stay writable, so commits work.
+  local -a rules=(
+    "(deny file-write* (literal \"${root}/.git\"))"
+    "(deny file-write* (literal \"${common_dir}\"))"
+    "(deny file-write* (subpath \"${common_dir}/hooks\"))"
+    "(deny file-write* (literal \"${common_dir}/config\"))"
+    "(deny file-write* (literal \"${common_dir}/config.worktree\"))"
+    "(deny file-write* (literal \"${common_dir}/commondir\"))"
+    "(deny file-write* (literal \"${config_dir}\"))"
+    "(deny file-write* (literal \"${config_dir}/settings.json\"))"
+  )
+  if [[ ${git_dir} != "${common_dir}" ]]; then
+    rules+=("(deny file-write* (literal \"${git_dir}\"))")
+  fi
+  if [[ ${hooks_dir} != "${common_dir}/hooks" ]]; then
+    rules+=(
+      "(deny file-write* (literal \"${hooks_dir}\"))"
+      "(deny file-write* (subpath \"${hooks_dir}\"))"
+    )
+  fi
+  # The root grant also opens <common>/worktrees/<name>/, which git needs for
+  # each worktree's HEAD, index and refs. Three files there are trusted like
+  # .git/config: config.worktree (that worktree's config), commondir and gitdir
+  # (which repository and checkout git uses). Writing them would let the agent
+  # hand git a config it wrote, and git outside the sandbox would run it.
+  # Creating new entries in <common>/worktrees isn't denied separately: `git
+  # worktree add` (and `wt switch --create`) must write commondir and gitdir in
+  # the new entry, so it fails inside the session either way. Worktrees are
+  # created from the host.
+  # The shared git dir, with regex metacharacters escaped.
+  local common_re="" ch meta='.+(){}[]^$|*?'
+  for ch in ${(s::)common_dir}; do
+    [[ ${meta} == *"${ch}"* ]] && common_re+="\\"
+    common_re+="${ch}"
+  done
+  rules+=("(deny file-write* (regex #\"^${common_re}/worktrees/[^/]+/(config\\.worktree|commondir|gitdir)\$\"))")
+  # A checkout nested under the root (a worktree in .worktrees/, say) has a .git
+  # file naming the git dir host git uses there. Rewriting it would point host
+  # git at a config and hooks the agent made, so no .git entry under the root
+  # can be created, replaced or removed. Their contents stay writable.
+  local root_re=""
+  for ch in ${(s::)root}; do
+    [[ ${meta} == *"${ch}"* ]] && root_re+="\\"
+    root_re+="${ch}"
+  done
+  rules+=("(deny file-write* (regex #\"^${root_re}/(.+/)?\\.git\$\"))")
+  # The same trusted files in repositories nested under the root (a vendored
+  # checkout, say) and in submodule git dirs (<git dir>/modules/...), whose
+  # config and hooks host git also reads. Their objects, refs and index stay
+  # writable. A branch named config or hooks in a submodule can't be written
+  # from a session, which is the price of matching any depth.
+  local trusted='(config|config\.worktree|commondir|gitdir|hooks(/.*)?)'
+  rules+=("(deny file-write* (regex #\"^${root_re}/.+/\\.git/((modules|worktrees)/.+/)?${trusted}\$\"))")
+  rules+=("(deny file-write* (regex #\"^${common_re}/modules/.+/${trusted}\$\"))")
+
+  # From a sibling worktree outside the root, the session gets only what its
+  # commits write in the shared git dir: objects, refs, logs and its own
+  # worktree entry (see the grants below). Everything else there stays
+  # read-only: the main checkout's index, HEAD and rebase or sequencer state,
+  # packed-refs, info, and the other worktrees' entries. Inside logs, the main
+  # checkout's HEAD log is denied too.
+  local -a git_grant=()
+  if [[ ${common_dir} != "${root}" && ${common_dir} != "${root}"/* ]]; then
+    # Only a linked worktree's own entry can be granted whole. A checkout whose
+    # git dir is the shared one, outside the root (git init --separate-git-dir),
+    # keeps its index and HEAD at the shared dir's top level, next to every
+    # other checkout's state.
+    if [[ ${git_dir} != "${common_dir}"/worktrees/* ]]; then
+      print -u2 "agent: the git dir ${git_dir} is outside ${root} and isn't a linked worktree's own entry (git init --separate-git-dir?), which the launcher doesn't support."
+      return 1
+    fi
+    local sub
+    # nono grants a link's target, and a session in the main checkout can
+    # replace these folders, so a link here would open whatever it points at.
+    for sub in objects refs logs; do
+      if [[ -L ${common_dir}/${sub} ]]; then
+        print -u2 "agent: ${common_dir}/${sub} is a symlink. The session could write wherever it points. Replace it with a real folder."
+        return 1
+      fi
+      [[ -d ${common_dir}/${sub} ]] && git_grant+=(--allow "${common_dir}/${sub}")
+    done
+    git_grant+=(--allow "${git_dir}")
+    rules+=("(deny file-write* (literal \"${common_dir}/logs/HEAD\"))")
+  fi
+
+  # A relative core.hooksPath resolves against each checkout's own root, so
+  # every worktree nested under the root (including ones made later from the
+  # host) has its own copy of that hooks folder.
+  local hooks_rel rel_re=""
+  hooks_rel="$(command git -C "${root}" config --get core.hooksPath 2>/dev/null)"
+  hooks_rel="${${hooks_rel#./}%/}"
+  if [[ -n ${hooks_rel} && ${hooks_rel} != /* && ${hooks_rel} != "~"* ]]; then
+    if [[ ${hooks_rel} == *[\"\\$'\n']* ]]; then
+      print -u2 "agent: core.hooksPath ${hooks_rel} has a quote, backslash or newline in it, which the launcher doesn't support."
+      return 1
+    fi
+    for ch in ${(s::)hooks_rel}; do
+      [[ ${meta} == *"${ch}"* ]] && rel_re+="\\"
+      rel_re+="${ch}"
+    done
+    rules+=("(deny file-write* (regex #\"^${root_re}/(.+/)?${rel_re}(/.*)?\$\"))")
+  fi
+  # Repositories nested under the root can set their own core.hooksPath, or
+  # keep their git dir somewhere other than <checkout>/.git (a separate git
+  # dir elsewhere under the root). The patterns above cover a nested .git and
+  # its hooks; the git dirs and hooks folder each nested checkout actually
+  # uses are found here.
+  local nested nested_hooks nested_git nested_common
+  local -a inv_dirs=("${root}") inv_commons=("${common_dir}") cfg_checkouts=("${root}") cfg_commons=("${common_dir}")
+  for nested in "${(@f)$(command find "${root}" \( -path "${root}/.git" -o -name node_modules \) -prune -o -name .git -print -prune 2>/dev/null)}"; do
+    [[ -n ${nested} ]] || continue
+    nested_git="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || continue
+    nested_common="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || continue
+    nested_git="${nested_git:A}"
+    nested_common="${nested_common:A}"
+    if [[ ${nested_git}${nested_common} == *[\"\\$'\n']* ]]; then
+      print -u2 "agent: the git dir ${nested_common} has a quote, backslash or newline in it, which the launcher doesn't support."
+      return 1
+    fi
+    cfg_checkouts+=("${nested:h}")
+    cfg_commons+=("${nested_common}")
+    rules+=(
+      "(deny file-write* (literal \"${nested_common}/config\"))"
+      "(deny file-write* (literal \"${nested_common}/config.worktree\"))"
+      "(deny file-write* (literal \"${nested_common}/commondir\"))"
+      "(deny file-write* (literal \"${nested_common}/hooks\"))"
+      "(deny file-write* (subpath \"${nested_common}/hooks\"))"
+      "(deny file-write* (literal \"${nested_git}/config.worktree\"))"
+      "(deny file-write* (literal \"${nested_git}/commondir\"))"
+      "(deny file-write* (literal \"${nested_git}/gitdir\"))"
+    )
+    # Its worktrees outside the root get the same protection as the launch
+    # repository's (below), once per shared git dir the root grant opens.
+    if [[ ${nested_common} == "${root}"/* && ${inv_commons[(Ie)${nested_common}]} -eq 0 ]]; then
+      # Its refs would sit in one reftable folder the root grant opens, out of
+      # reach of the per-branch denies, as for the launch repository above.
+      if [[ "$(command git -C "${nested:h}" config --get extensions.refStorage 2>/dev/null)" == reftable ]]; then
+        print -u2 "agent: the nested repository ${nested:h} uses git's reftable ref storage, which the launcher doesn't support."
+        return 1
+      fi
+      inv_dirs+=("${nested:h}")
+      inv_commons+=("${nested_common}")
+    fi
+    nested_hooks="$(command git -C "${nested:h}" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)" || continue
+    nested_hooks="${nested_hooks:A}"
+    [[ ${nested_hooks} == "${root}"/* ]] || continue
+    if [[ ${nested_hooks} == *[\"\\$'\n']* ]]; then
+      print -u2 "agent: the hooks folder ${nested_hooks} has a quote, backslash or newline in it, which the launcher doesn't support."
+      return 1
+    fi
+    rules+=(
+      "(deny file-write* (literal \"${nested_hooks}\"))"
+      "(deny file-write* (subpath \"${nested_hooks}\"))"
+    )
+  done
+
+  # git reads the files a config includes (include.path, includeIf.*.path)
+  # as if they were part of it, so a session that could write one could set
+  # core.hooksPath or an alias host git then runs. Every include target
+  # reachable from each checkout's configs is denied, recursively, whether
+  # its condition matches today or not, and whether the file exists yet.
+  local -a cfg_queue=() cfg_seen=()
+  local cfg_file cfg_out cfg_inc cfg_rec cfg_val cfg_rc
+  for (( inv_i = 1; inv_i <= ${#cfg_checkouts}; inv_i++ )); do
+    cfg_out="$(command git -C "${cfg_checkouts[inv_i]}" config --list --show-origin --no-includes 2>/dev/null)"
+    for cfg_rec in "${(@f)cfg_out}"; do
+      [[ ${cfg_rec} == file:* ]] || continue
+      cfg_file="${${cfg_rec#file:}%%$'\t'*}"
+      [[ ${cfg_file} == /* ]] || cfg_file="${cfg_checkouts[inv_i]}/${cfg_file}"
+      cfg_queue+=("${cfg_file}")
+    done
+    cfg_queue+=("${cfg_commons[inv_i]}/config" "${cfg_commons[inv_i]}/config.worktree" "${cfg_commons[inv_i]}"/worktrees/*/config.worktree(N))
+  done
+  while (( ${#cfg_queue} )); do
+    cfg_file="${cfg_queue[1]}"
+    shift cfg_queue
+    (( ${cfg_seen[(Ie)${cfg_file}]} )) && continue
+    cfg_seen+=("${cfg_file}")
+    [[ -f ${cfg_file} ]] || continue
+    cfg_out="$(command git config --file "${cfg_file}" --no-includes -z --get-regexp '^include(if\..*)?\.path$')"
+    cfg_rc=$?
+    # Exit 1 only means no include in this file.
+    (( cfg_rc == 1 )) && continue
+    if (( cfg_rc != 0 )); then
+      print -u2 "agent: couldn't read the includes in ${cfg_file}, so the launcher can't protect them."
+      return 1
+    fi
+    for cfg_rec in "${(@0)cfg_out}"; do
+      [[ ${cfg_rec} == *$'\n'* ]] || continue
+      cfg_val="${cfg_rec#*$'\n'}"
+      case ${cfg_val} in
+        '~/'*) cfg_inc="${home_dir}/${cfg_val#\~/}" ;;
+        /*) cfg_inc="${cfg_val}" ;;
+        # Relative to git's own install folder, which no session can write.
+        '%(prefix)/'*) continue ;;
+        ''|'~'*|'%('*) print -u2 "agent: ${cfg_file} includes ${cfg_val}, which the launcher can't resolve."; return 1 ;;
+        *) cfg_inc="${cfg_file:h}/${cfg_val}" ;;
+      esac
+      if [[ ${cfg_inc} == *[\"\\$'\n']* ]]; then
+        print -u2 "agent: the included config ${cfg_inc} has a quote, backslash or newline in it, which the launcher doesn't support."
+        return 1
+      fi
+      rules+=("(deny file-write* (literal \"${cfg_inc:a}\"))")
+      [[ ${cfg_inc:A} != "${cfg_inc:a}" ]] && rules+=("(deny file-write* (literal \"${cfg_inc:A}\"))")
+      cfg_queue+=("${cfg_inc:a}")
+    done
+  done
+
+  # Checkouts outside the root keep their state out of the session's reach,
+  # whichever checkout it starts in: their worktree entries (index, HEAD,
+  # rebase state) and the branches they have checked out, with those branches'
+  # logs. That holds for the launch repository and for every repository nested
+  # under the root whose git dir the root grant opens. Checkouts nested under
+  # the root are the session's to change. A failed worktree list stops the
+  # launch, since these denies depend on it.
+  local inv_i inv_dir inv_common inventory wt_line wt_current wt_ref protected_branches
+  local entry_dir entry_gitdir
+  for (( inv_i = 1; inv_i <= ${#inv_dirs}; inv_i++ )); do
+    inv_dir="${inv_dirs[inv_i]}"
+    inv_common="${inv_commons[inv_i]}"
+    wt_current="" protected_branches=0
+    if ! inventory="$(command git -C "${inv_dir}" worktree list --porcelain)" || [[ ${inventory} != "worktree "* ]]; then
+      print -u2 "agent: couldn't list the worktrees of ${inv_common}, so the launcher can't protect their branches."
+      return 1
+    fi
+    for wt_line in "${(@f)inventory}"; do
+      [[ ${wt_line} == "worktree "* ]] && wt_current="${${wt_line#worktree }:A}"
+      [[ ${wt_line} == "branch refs/heads/"* ]] || continue
+      [[ ${wt_current} == "${root}" || ${wt_current} == "${root}"/* ]] && continue
+      wt_ref="${wt_line#branch }"
+      if [[ ${wt_ref} == *[\"\\$'\n']* ]]; then
+        print -u2 "agent: the branch ${wt_ref} has a quote, backslash or newline in it, which the launcher doesn't support."
+        return 1
+      fi
+      rules+=(
+        "(deny file-write* (literal \"${inv_common}/${wt_ref}\"))"
+        "(deny file-write* (literal \"${inv_common}/logs/${wt_ref}\"))"
+      )
+      protected_branches=1
+    done
+    # A packed branch lives only in packed-refs, so rewriting that file could
+    # move it too. Deleting a packed branch or pruning packed refs then fails
+    # in the session, but only while another checkout needs protecting.
+    if (( protected_branches )); then
+      rules+=("(deny file-write* (literal \"${inv_common}/packed-refs\"))")
+    fi
+    for entry_dir in "${inv_common}"/worktrees/*(N/:A); do
+      [[ ${entry_dir} == "${git_dir}" ]] && continue
+      if [[ ${entry_dir} == *[\"\\$'\n']* ]]; then
+        print -u2 "agent: the worktree entry ${entry_dir} has a quote, backslash or newline in it, which the launcher doesn't support."
+        return 1
+      fi
+      # The entry's gitdir file names its checkout's .git. Unreadable means
+      # unknown, which is treated as outside the root.
+      entry_gitdir=""
+      [[ -r ${entry_dir}/gitdir ]] && entry_gitdir="$(<"${entry_dir}/gitdir")"
+      if [[ -n ${entry_gitdir} ]]; then
+        entry_gitdir="${entry_gitdir:h:A}"
+        [[ ${entry_gitdir} == "${root}" || ${entry_gitdir} == "${root}"/* ]] && continue
+      fi
+      rules+=("(deny file-write* (subpath \"${entry_dir}\"))")
+    done
+  done
+
+  # TODO(#127): Codex can't nest its own sandbox inside nono, so `codex`
+  # reviews from a session need command mediation too: a command_policies entry
+  # for codex with its own grants. Phase 3 covers Codex under nono.
+
+  # The launcher trusts no mise configs, in the session or on the host before
+  # it starts. mise trust reads a config by path, and a running session (this
+  # one or another in the same repository) can rewrite it between
+  # mise-trust-worktrees' hash check and the trust. Run mise-trust-worktrees on
+  # the host yourself when a worktree's config needs it.
+
+  local tmp_dir
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/agent.XXXXXX")" || return 1
+  chmod 700 "${tmp_dir}"
+  trap "rm -rf -- ${(q)tmp_dir}" EXIT
+  local overlay="${tmp_dir}/claude-agent-launch.json"
+
+  if ! command jq -n \
+    --arg home "${home_dir}" \
+    '{
+      extends: "claude-agent",
+      meta: {name: "claude-agent-launch", description: "Per-launch overlay written by the agent shell function"},
+      unsafe_macos_seatbelt_rules: $ARGS.positional,
+      environment: {set_vars: ({
+        GIT_ASKPASS: "/usr/bin/false",
+        SSH_ASKPASS: "/usr/bin/false",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_SSH_COMMAND: "ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o IdentitiesOnly=yes -o BatchMode=yes",
+        NPM_CONFIG_USERCONFIG: ($home + "/.config/npm/agent.npmrc")
+      } + ([
+        ["credential.helper", ""],
+        ["credential.https://github.com.helper", ""],
+        ["credential.https://gist.github.com.helper", ""],
+        ["http.https://github.com/.extraHeader", ""]
+      ] | to_entries | map(
+        {("GIT_CONFIG_KEY_\(.key)"): .value[0], ("GIT_CONFIG_VALUE_\(.key)"): .value[1]}
+      ) | add) + {GIT_CONFIG_COUNT: "4"})}
+    }' \
+    --args -- "${rules[@]}" >"${overlay}"; then
+    print -u2 "agent: couldn't write the overlay profile."
+    return 1
+  fi
+
+  local -a cmd=(
+    nono run -p "${overlay}" --trust-proxy-ca --proxy-ca-validity 90
+    --allow "${root}" "${git_grant[@]}" --allow-cwd
+    -- "${home_dir}/bin/agent-session-env" claude --settings '{"sandbox":{"enabled":false}}' "$@"
+  )
+
+  # Claude's shells inside nono can't read ~/.zshenv (nono's deny_shell_configs
+  # group), so the environment it gives agent shells comes from here instead:
+  # the git settings in the overlay (no askpass or prompt, keyless ssh, no
+  # credential helpers: GitHub goes through nono's github_git route, which
+  # agent-session-env wires up inside the session), and PATH with the chezmoi
+  # shim first, which nono passes through but won't let a profile set.
+  local agent_path="${home_dir}/.local/shims"
+  local entry
+  for entry in "${path[@]}"; do
+    [[ ${entry} == "${home_dir}/.local/shims" ]] || agent_path="${agent_path}:${entry}"
+  done
+
+  # nono keeps its proxy CA in the login keychain and regenerates it when it
+  # expires, which asks for Touch ID again. Say so ahead of time.
+  local ca_pem
+  ca_pem="$(security find-certificate -c nono-proxy-ca -p 2>/dev/null)"
+  if [[ -n ${ca_pem} ]] && ! print -r -- "${ca_pem}" | openssl x509 -noout -checkend $((14 * 86400)) >/dev/null 2>&1; then
+    print -u2 "agent: nono's proxy CA $(print -r -- "${ca_pem}" | openssl x509 -noout -enddate 2>/dev/null | sed 's/^notAfter=/expires /'). nono regenerates it then and asks to trust the new one."
+  fi
+
+  if [[ -n ${AGENT_DRY_RUN:-} ]]; then
+    print -r -- "# overlay ${overlay}"
+    command cat -- "${overlay}"
+    print -r -- "# environment CLAUDE_CONFIG_DIR=${config_dir}"
+    print -r -- "# environment PATH=${agent_path}"
+    print -r -- "# command"
+    print -r -- "${(q-)cmd[@]}"
+    return 0
+  fi
+
+  # Optional 1Password service-account token, read without echo. Enter skips it
+  # and nono asks the 1Password app (Touch ID) instead. The token goes only into
+  # nono's environment for this one command, never into a file.
+  local token=""
+  if [[ -t 0 && -t 2 ]]; then
+    read -rs "token?1Password service account token (Enter to use the 1Password app): "
+    print -u2
+  fi
+
+  (
+    # macOS shells export XDG_RUNTIME_DIR as an empty string, which nono would
+    # take as a runtime folder.
+    unset XDG_RUNTIME_DIR
+    export CLAUDE_CONFIG_DIR="${config_dir}"
+    export PATH="${agent_path}"
+    if [[ -n ${token} ]]; then
+      OP_SERVICE_ACCOUNT_TOKEN="${token}" command "${cmd[@]}"
+    else
+      command "${cmd[@]}"
+    fi
+  )
+  local rc=$?
+  token=""
+  return "${rc}"
+}
+'''

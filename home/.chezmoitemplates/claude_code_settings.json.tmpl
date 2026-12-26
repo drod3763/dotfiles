@@ -1,3 +1,11 @@
+{{- /* With claude_agent set (merge (dict "claude_agent" true) .), this renders
+  the settings for Claude inside nono (~/.config/agent-sandbox/claude), which
+  the `agent` launcher starts. nono is the sandbox there, so Claude's own
+  sandbox block is left out, and so is the mise-trust-worktrees hook: inside
+  nono it can't write mise's trust store, and you run it on the host when a
+  worktree's config needs trusting. */ -}}
+{{- $agent := get . "claude_agent" | default false -}}
+{{- $configDir := ternary ".config/agent-sandbox/claude" ".config/claude" $agent -}}
 {{- $marketplaceManifest := includeTemplate "claude_code_marketplace_renderer.tmpl" . | mustFromJson -}}
 {{- $pluginManifest := includeTemplate "claude_code_plugin_renderer.tmpl" . | mustFromJson -}}
 {
@@ -59,6 +67,7 @@
       "Bash(gh api repos/*/pulls/*/requested_reviewers *)"
     ]
   },
+{{- if not $agent }}
   "sandbox": {
     "enabled": true,
     "autoAllowBashIfSandboxed": false,
@@ -112,6 +121,7 @@
       ]
     }
   },
+{{- end }}
   "enableAllProjectMcpServers": true,
   "hooks": {
     "Notification": [
@@ -130,7 +140,8 @@
           }
         ]
       }
-    ],
+    ]
+{{- if not $agent }},
     "PostToolUse": [
       {
         "matcher": "Bash",
@@ -142,10 +153,11 @@
         ]
       }
     ]
+{{- end }}
   },
   "statusLine": {
     "type": "command",
-    "command": "bash {{ .chezmoi.homeDir }}/.config/claude/statusline.sh",
+    "command": "bash {{ .chezmoi.homeDir }}/{{ $configDir }}/statusline.sh",
     "padding": 0
   },
   "enabledPlugins": {{ get $pluginManifest "enabledPlugins" | toPrettyJson | trimSuffix "\n" | replace "\n" "\n  " }},
