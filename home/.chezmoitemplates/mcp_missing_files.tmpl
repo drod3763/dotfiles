@@ -1,12 +1,12 @@
 {{- /* The files the pinned MCP servers start from that don't exist yet, as JSON. */ -}}
 {{- $missing := list -}}
 {{- range (includeTemplate "mcp_servers.tmpl" . | mustFromJson) -}}
-{{-   if eq .type "stdio" -}}
-{{-     range (list .command (index .args 0)) -}}
-{{-       if not (stat .) -}}
-{{-         $missing = append $missing . -}}
-{{-       end -}}
-{{-     end -}}
-{{-   end -}}
+  {{- if eq .type "stdio" -}}
+    {{- range (list .command (index .args 0)) -}}
+      {{- if not (stat .) -}}
+        {{- $missing = append $missing . -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
 {{- $missing | uniq | toJson -}}

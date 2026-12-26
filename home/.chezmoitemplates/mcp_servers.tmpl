@@ -1,37 +1,38 @@
 {{- /* The shared MCP servers for this machine, as JSON. Personal machines get only
-GitHub. A stdio server's `npm` pin becomes an absolute node path plus the
-absolute path of the package's script, so starting it looks up nothing on PATH
-or in the working directory. Anything that can't be pinned fails the render. */ -}}
+  GitHub. A stdio server's `npm` pin becomes an absolute node path plus the
+  absolute path of the package's script, so starting it looks up nothing on PATH
+  or in the working directory. Anything that can't be pinned fails the render. */
+-}}
 {{- $root := . -}}
 {{- $servers := dict -}}
 {{- range $name, $source := .mcp.shared.servers -}}
-{{-   if or (not $root.personal) (eq $name "github") -}}
-{{-     $server := omit $source "npm" -}}
-{{-     if eq $source.type "stdio" -}}
-{{-       if or (hasKey $source "command") (not (hasKey $source "npm")) -}}
-{{-         fail (printf "mcp.toml: stdio server %s needs an npm table and no command" $name) -}}
-{{-       end -}}
-{{-       $npm := $source.npm -}}
-{{-       if not (regexMatch "^(@[a-z0-9._-]+/)?[a-z0-9_-][a-z0-9._-]*$" (toString (get $npm "package"))) -}}
-{{-         fail (printf "mcp.toml: %s has no valid npm.package" $name) -}}
-{{-       end -}}
-{{-       if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" (toString (get $npm "version"))) -}}
-{{-         fail (printf "mcp.toml: %s needs an exact npm.version" $name) -}}
-{{-       end -}}
-{{-       if or (not (get $npm "entry")) (hasPrefix "/" $npm.entry) (contains ".." $npm.entry) -}}
-{{-         fail (printf "mcp.toml: %s needs an npm.entry inside its package" $name) -}}
-{{-       end -}}
-{{-       if not (regexMatch "^[0-9]+$" (toString $root.mcp.node_major)) -}}
-{{-         fail "mcp.toml: mcp.node_major must be a major version" -}}
-{{-       end -}}
-{{-       $installs := joinPath (includeTemplate "mise_data_dir.tmpl" $root) "installs" -}}
-{{- /* mise names the folder after the tool: npm:@scope/name is npm-scope-name. */ -}}
-{{-       $tool := printf "npm-%s" ($npm.package | trimPrefix "@" | replace "/" "-") -}}
-{{-       $entry := joinPath $installs $tool $npm.version "node_modules" $npm.package $npm.entry -}}
-{{-       $_ := set $server "command" (joinPath $installs "node" $root.mcp.node_major "bin/node") -}}
-{{-       $_ := set $server "args" (concat (list $entry) ($source.args | default list)) -}}
-{{-     end -}}
-{{-     $_ := set $servers $name $server -}}
-{{-   end -}}
+  {{- if or (not $root.personal) (eq $name "github") -}}
+    {{- $server := omit $source "npm" -}}
+    {{- if eq $source.type "stdio" -}}
+      {{- if or (hasKey $source "command") (not (hasKey $source "npm")) -}}
+        {{- fail (printf "mcp.toml: stdio server %s needs an npm table and no command" $name) -}}
+      {{- end -}}
+      {{- $npm := $source.npm -}}
+      {{- if not (regexMatch "^(@[a-z0-9._-]+/)?[a-z0-9_-][a-z0-9._-]*$" (toString (get $npm "package"))) -}}
+        {{- fail (printf "mcp.toml: %s has no valid npm.package" $name) -}}
+      {{- end -}}
+      {{- if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" (toString (get $npm "version"))) -}}
+        {{- fail (printf "mcp.toml: %s needs an exact npm.version" $name) -}}
+      {{- end -}}
+      {{- if or (not (get $npm "entry")) (hasPrefix "/" $npm.entry) (contains ".." $npm.entry) -}}
+        {{- fail (printf "mcp.toml: %s needs an npm.entry inside its package" $name) -}}
+      {{- end -}}
+      {{- if not (regexMatch "^[0-9]+$" (toString $root.mcp.node_major)) -}}
+        {{- fail "mcp.toml: mcp.node_major must be a major version" -}}
+      {{- end -}}
+      {{- $installs := joinPath (includeTemplate "mise_data_dir.tmpl" $root) "installs" -}}
+      {{- /* mise names the folder after the tool: npm:@scope/name is npm-scope-name. */ -}}
+      {{- $tool := printf "npm-%s" ($npm.package | trimPrefix "@" | replace "/" "-") -}}
+      {{- $entry := joinPath $installs $tool $npm.version "node_modules" $npm.package $npm.entry -}}
+      {{- $_ := set $server "command" (joinPath $installs "node" $root.mcp.node_major "bin/node") -}}
+      {{- $_ := set $server "args" (concat (list $entry) ($source.args | default list)) -}}
+    {{- end -}}
+    {{- $_ := set $servers $name $server -}}
+  {{- end -}}
 {{- end -}}
 {{- $servers | toJson -}}
