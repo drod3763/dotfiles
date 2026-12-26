@@ -152,12 +152,6 @@ files = [
 # rule prints, without the profile. Remove an entry when its issue is fixed:
 # one that no longer applies fails the test.
 [[known_exceptions]]
-rule = "mcp-servers"
-profiles = ["personal", "work"]
-violation = "settings.json: enableAllProjectMcpServers approves any server a repo's .mcp.json defines"
-issue = "https://github.com/drod3763/dotfiles/issues/180"
-
-[[known_exceptions]]
 rule = "literal-tokens"
 profiles = ["work"]
 violation = "claude.json: token at mcpServers.github.headers.Authorization"

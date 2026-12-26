@@ -239,6 +239,19 @@ write_moshi_live() {
   [[ "${status}" -eq 0 ]]
 }
 
+@test "GIVEN managed settings EXPECT a repo's MCP servers aren't approved automatically" {
+  run jq -e '[has("enableAllProjectMcpServers", "enabledMcpjsonServers")] | any | not' "${MANAGED_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN enableAllProjectMcpServers in the live settings EXPECT the apply removes it" {
+  live_file="${TEST_TMPDIR}/live.json"
+  jq '.enableAllProjectMcpServers = true | .model = "opus"' "${MANAGED_FILE}" >"${live_file}"
+  run_modify "${live_file}"
+  run jq -e '(has("enableAllProjectMcpServers") | not) and .model == "opus"' "${OUTPUT_FILE}"
+  [[ "${status}" -eq 0 ]]
+}
+
 @test "GIVEN a live allowRead entry the template doesn't list EXPECT it's replaced by the managed list" {
   live_file="${TEST_TMPDIR}/live.json"
   jq '.sandbox.filesystem.allowRead = ["~/.ssh"]' "${MANAGED_FILE}" >"${live_file}"
