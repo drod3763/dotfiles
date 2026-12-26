@@ -25,49 +25,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Full history, so the changed-files step can diff against the base.
-          fetch-depth: 0
 
       - name: Install tools from mise.toml
         uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
 
       - name: Install node dependencies
-        # prettier-plugin-go-template is used by the go-template formatter.
+        # The prettier and go-template formatters run prettier from node_modules.
         run: bun install --frozen-lockfile
 
-      - name: treefmt on the changed files
-        # Blocking: every file this change adds or edits must be formatted.
-        # The prettier and go-template formatters are left out because bunx
-        # exits 1 under treefmt (https://github.com/drod3763/dotfiles/issues/170);
-        # the whole-tree run below still tries them.
-        env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
-            BASE_SHA="$(git rev-parse HEAD^)"
-          fi
-          files=()
-          while IFS= read -r -d '' file; do
-            files+=("${file}")
-          done < <(git diff --name-only -z --diff-filter=ACMR "${BASE_SHA}" HEAD)
-          if [[ ${#files[@]} -eq 0 ]]; then
-            echo "No added or changed files to check."
-            exit 0
-          fi
-          mise exec -- treefmt --config-file home/treefmt.toml --ci \
-            --formatters nix,toml,toml-template,shfmt,shellcheck "${files[@]}"
-
-      - name: treefmt on the whole tree
-        id: treefmt
-        # Fails on main today (https://github.com/drod3763/dotfiles/issues/170),
-        # so it only warns. Drop continue-on-error once that's fixed.
-        if: ${{ !cancelled() }}
-        continue-on-error: true
+      - name: treefmt
+        # --ci checks every file without the cache and fails if one changes.
         run: mise exec -- treefmt --config-file home/treefmt.toml --ci
-
-      - name: Flag the known treefmt failure
-        if: ${{ steps.treefmt.outcome == 'failure' }}
-        run: echo "::warning title=treefmt::treefmt --ci failed on the whole tree. This is known on main, see https://github.com/drod3763/dotfiles/issues/170."
 
   bats:
     name: Bats suite

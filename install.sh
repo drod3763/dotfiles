@@ -124,6 +124,7 @@ else
 fi
 
 # Switch source repo remote to SSH for future pushes (keys now provisioned)
-if git -C "${HOME}/.local/share/chezmoi" remote get-url origin 2>/dev/null | grep -q '^https://github.com/drod3763/'; then
+origin_url="$(git -C "${HOME}/.local/share/chezmoi" remote get-url origin 2>/dev/null || true)"
+if [[ ${origin_url} == https://github.com/drod3763/* ]]; then
   git -C "${HOME}/.local/share/chezmoi" remote set-url origin git@github.com:drod3763/dotfiles.git
 fi

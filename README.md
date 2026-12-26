@@ -92,8 +92,10 @@ Configured formatters include:
 - `nixpkgs-fmt` for Nix
 - `taplo` for TOML (including `home/private_dot_config/git/config.tmpl` via a dedicated formatter rule)
 - `shfmt` for shell scripts
-- `prettier` (via `bunx`) for JSON/YAML/Markdown
-- `prettier-plugin-go-template` (via `bunx`) for `*.tmpl` Go templates (when the plugin is resolvable in the active environment)
+- `prettier` for JSON/YAML/Markdown
+- `prettier-plugin-go-template` for `*.tmpl` Go templates
+
+Run `bun install` once per clone first: both prettier formatters use the versions in `node_modules`.
 
 ## Testing
 

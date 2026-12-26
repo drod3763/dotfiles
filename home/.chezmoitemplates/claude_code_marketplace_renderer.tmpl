@@ -7,7 +7,8 @@
 {{- $out := dict
   "active_marketplaces" (list)
   "owned_marketplaces" (list)
-  "extraKnownMarketplaces" (dict) -}}
+  "extraKnownMarketplaces" (dict)
+-}}
 {{- range (keys $marketplacesRaw | sortAlpha | uniq) -}}
   {{- $name := . -}}
   {{- $marketplace := (get $marketplacesRaw $name | default (dict)) -}}
