@@ -5,7 +5,10 @@
 # List it here to remove it there too. A key the template still defines is never removed.
 [claude_code.retired_settings]
 # JSON paths as key lists, e.g. ["enabledPlugins", "old-plugin@market"] or ["env", "OLD_VAR"].
-keys = []
+keys = [
+  # Approved every server in any repo's .mcp.json without asking (#180).
+  ["enableAllProjectMcpServers"],
+]
 # Hooks with exactly this command are removed from every event; other hooks in the same group stay,
 # and a group is dropped only when nothing is left in it.
 hook_commands = []
