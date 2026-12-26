@@ -9,8 +9,9 @@
 # script to run inside the package (the `bin` entry in its package.json). `args`
 # holds only the server's own arguments. mcp_servers.tmpl builds the command.
 #
-# To upgrade: change `version`, open a PR, then run `chezmoi apply`, which
-# installs the new version before it writes the configs. `mise prune` removes the
+# To upgrade: change `version` here and in
+# tests/bats/home/agent_config_allowlist.toml, open a PR, then run `chezmoi
+# apply`, which installs the new version before it writes the configs. `mise prune` removes the
 # old one; it keeps the pinned one because the global mise config lists it.
 
 [mcp]
