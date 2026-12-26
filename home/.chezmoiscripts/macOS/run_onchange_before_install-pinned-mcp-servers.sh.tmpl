@@ -1,0 +1,67 @@
+{{- /* Personal machines get no stdio MCP servers, so this renders empty there. */ -}}
+{{- if not .personal -}}
+{{- $servers := includeTemplate "mcp_servers.tmpl" . | mustFromJson -}}
+#!/bin/bash
+# Installs the MCP servers pinned in .chezmoidata/mcp.toml, and the Node that
+# runs them, before the configs that point at them are written. Runs again when
+# a pin changes or an installed file is missing. The name sorts after
+# install-packages, which installs mise.
+{{- /* The time makes the content new on every apply until the files are back. */ -}}
+{{- if includeTemplate "mcp_missing_files.tmpl" . | mustFromJson }}
+# Files missing at {{ now | date "2006-01-02T15:04:05.000000000Z07:00" }}
+{{- end }}
+
+set -euo pipefail
+
+# mise comes from Homebrew, which may not be on PATH yet on a new machine.
+if ! command -v mise >/dev/null 2>&1; then
+  for brew_bin in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [[ -x "${brew_bin}" ]]; then
+      brew_shellenv="$("${brew_bin}" shellenv)"
+      eval "${brew_shellenv}"
+      break
+    fi
+  done
+fi
+
+if ! command -v mise >/dev/null 2>&1; then
+  echo "mise is required to install the pinned MCP servers but was not found." >&2
+  exit 127
+fi
+
+# The configs hold paths in this folder, so install there whatever the calling
+# shell sets.
+export MISE_DATA_DIR={{ includeTemplate "mise_data_dir.tmpl" . | squote }}
+
+# mise's own installer verifies npm provenance for packages that publish it.
+# These are its defaults, set here so no other config can turn them off.
+export MISE_NPM_PACKAGE_MANAGER=aube
+export MISE_NPM_PROVENANCE=true
+export MISE_PROVENANCE_API_FAILURES_FATAL=true
+
+# mise reads config from the working directory; / has none.
+cd /
+
+# install_tool SPEC FILE: installs SPEC unless FILE, which the configs start, is
+# there. mise skips a version it already has even if a file inside is gone, so
+# force it then. Stops if FILE is still missing, rather than let chezmoi write a
+# config that can't start.
+install_tool() {
+  local spec="$1" file="$2"
+  [[ -f "${file}" ]] && return 0
+  mise install "${spec}"
+  [[ -f "${file}" ]] && return 0
+  mise install --force "${spec}"
+  if [[ ! -f "${file}" ]]; then
+    echo "mise installed ${spec}, but ${file} is missing." >&2
+    return 1
+  fi
+}
+{{ range $name, $pin := .mcp.shared.servers }}
+{{- if hasKey $pin "npm" }}
+{{- $server := get $servers $name }}
+install_tool {{ printf "node@%s" $.mcp.node_major | squote }} {{ $server.command | squote }}
+install_tool {{ printf "npm:%s@%s" $pin.npm.package $pin.npm.version | squote }} {{ index $server.args 0 | squote }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -2,8 +2,15 @@
 bun = "latest"
 {{- if not .personal }}
 go = "latest"
-node = "24"
+node = "{{ .mcp.node_major }}"
 "npm:@wallabyjs/cli" = "latest"
+# The pinned MCP servers (.chezmoidata/mcp.toml). Listed so `mise prune` keeps
+# them; the MCP configs start them by absolute path.
+{{- range .mcp.shared.servers }}
+{{- if hasKey . "npm" }}
+"npm:{{ .npm.package }}" = "{{ .npm.version }}"
+{{- end }}
+{{- end }}
 pnpm = "10"
 {{- end }}
 
