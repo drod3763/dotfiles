@@ -189,8 +189,12 @@ expect_caught() {
   [[ ${output} == *"'azure-devops' passes an unencrypted URL"* ]] || false
 }
 
+@test "GIVEN every project MCP server approved EXPECT the MCP rule catches it" {
+  expect_caught mcp-servers personal/settings.json '.enableAllProjectMcpServers = true' "enableAllProjectMcpServers approves any server"
+}
+
 @test "GIVEN a known exception that is fixed EXPECT its rule asks to remove it" {
-  expect_caught mcp-servers personal/settings.json '.enableAllProjectMcpServers = false' "known exception no longer applies"
+  expect_caught literal-tokens work/claude.json 'del(.mcpServers.github)' "known exception no longer applies"
 }
 
 @test "GIVEN the rendered agent config EXPECT only allowed marketplaces and pinned plugins" {
