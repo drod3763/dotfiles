@@ -8,11 +8,13 @@
 # outside ~ run normally, limited by Claude's own working-directory blocks.
 #
 # The live chezmoi source is special: real chezmoi runs its scripts and
-# templates outside any sandbox, so a session there gets read-only tools and
-# EnterWorktree, which moves it into a worktree where everything works. You
-# can still start (and resume) sessions in the source.
+# templates outside any sandbox, so a session there gets read-only tools only,
+# with no way to write, worktrees included. Agents change dotfiles in their own
+# clone (CLONE below) and push a branch; the live source pulls after a merge.
+# You can still start (and resume) sessions in the source to read it.
 import json
 import os
+import shlex
 import sys
 
 WORK_DIRS = {{ .agent_sandbox.work_dirs | toJson }}
@@ -20,9 +22,12 @@ WORK_DIRS = {{ .agent_sandbox.work_dirs | toJson }}
 # launcher that changes $HOME mustn't move what the guard protects.
 HOME = {{ .chezmoi.homeDir | toJson }}
 SOURCE = {{ includeTemplate "agent_source_dir.tmpl" . | toJson }}
-# Tools that can't change files. Anything else waits for EnterWorktree.
+# The agents' own clone of this repo, where they change dotfiles instead.
+CLONE = {{ printf "%s/%s/dotfiles" .chezmoi.homeDir (first .agent_sandbox.work_dirs) | toJson }}
+# Tools that can't change files, the only ones allowed in the live source.
+# EnterWorktree isn't one: a worktree there would still be under the source.
 SOURCE_TOOLS = {
-    "Read", "Grep", "Glob", "LSP", "EnterWorktree", "AskUserQuestion", "TodoWrite",
+    "Read", "Grep", "Glob", "LSP", "AskUserQuestion", "TodoWrite", "ExitPlanMode",
     "ToolSearch", "WebFetch", "WebSearch", "Skill", "Agent", "Task",
 }
 # File tools that write. Their targets in ~ are checked below.
@@ -67,19 +72,6 @@ def deny(reason):
     sys.exit(0)
 
 
-def linked_worktree_root(path, top):
-    # A linked worktree's .git is a file pointing at the main repository.
-    while under(path, top) and path != top:
-        if os.path.isfile(os.path.join(path, ".git")):
-            return path
-        path = os.path.dirname(path)
-    return None
-
-
-def in_linked_worktree(path, top):
-    return linked_worktree_root(path, top) is not None
-
-
 # The live source sits in a standard location (agent_source_dir.tmpl checks
 # that when this renders). It must also be a real folder: a symlink there
 # could lead anywhere, so refuse every tool rather than guess.
@@ -109,24 +101,31 @@ if data.get("tool_name") in WRITE_TOOLS:
     transcript = data.get("transcript_path")
     if isinstance(transcript, str) and transcript:
         roots.append(os.path.join(os.path.dirname(resolve(transcript)), "memory"))
-    # A session moved into a worktree under the live source may write that
-    # worktree; the resolved target still has to land inside it.
-    worktree = linked_worktree_root(session, os.path.normpath(SOURCE))
-    if worktree:
-        roots.append(worktree)
     if (under(target, home) or under(home, target)) and not any(under(target, r) for r in roots):
         deny(
             f"{target} is in your home folder outside ~/Projects, so agent file tools "
             "can't write it. Edit it yourself, or work on a copy in a project."
         )
 
+# Everything under the source counts, even a folder that looks like a linked
+# worktree: a stale .git file or a nested checkout would look the same.
 if under(session, source):
-    if in_linked_worktree(session, source) or data.get("tool_name") in SOURCE_TOOLS:
+    if data.get("tool_name") in SOURCE_TOOLS:
         sys.exit(0)
+    # Setup never creates the clone, so say how when it isn't there yet. The
+    # command goes on its own last line, quoted, so it pastes as is: the macOS
+    # source has a space in it, and a sentence's period would join the path.
+    setup = ""
+    if not os.path.isdir(CLONE):
+        setup = (
+            " It doesn't exist yet, so ask the user to create it first with this command:\n\n"
+            f'git clone "$(git -C {shlex.quote(source)} remote get-url origin)" {shlex.quote(CLONE)}'
+        )
     deny(
         "This session is in the live chezmoi source, which real chezmoi runs outside any "
-        "sandbox, so agents only read it here. Use EnterWorktree to move into a worktree, "
-        "then run this there."
+        f"sandbox, so agents only read it here. Work in the clone at {CLONE} instead: "
+        "change it there, push a branch and open a PR. The live source pulls it after "
+        f"the merge.{setup}"
     )
 
 reaches_home = under(session, home) or under(home, session)
