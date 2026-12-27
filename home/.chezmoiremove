@@ -16,17 +16,16 @@ Library/LaunchAgents/local.herdr-server.plist
 .config/borders
 Library/LaunchAgents/homebrew.mxcl.borders.plist
 Library/LaunchAgents/homebrew.mxcl.herdr-mx.plist
-{{- /* Cursor's MCP config is no longer managed. This removes the copy an
-earlier apply left behind: on work machines the one with the GitHub and
-LaunchDarkly tokens, known by two arguments only this repo wrote together, and
-on personal ones the empty one. Any other file there is left alone. */ -}}
-{{- $cursorConfig := joinPath .chezmoi.homeDir ".cursor/mcp.json" -}}
-{{- if stat $cursorConfig -}}
-{{-   $cursorServers := include $cursorConfig -}}
-{{-   if or (and (contains "\"mindbody\"" $cursorServers) (contains "\"--api-key\"" $cursorServers)) (regexMatch "^\\s*\\{\\s*\"mcpServers\":\\s*\\{\\s*\\}\\s*\\}\\s*$" $cursorServers) }}
+{{- /* Everything chezmoi managed for Cursor, which I no longer use. On work
+Macs mcp.json holds the GitHub and LaunchDarkly tokens. */}}
 .cursor/mcp.json
-{{-   end -}}
-{{- end }}
+.cursor/commands/ado_create_tasks_from_plan.md
+.cursor/rules/prompt-improve.mdc
+.cursor/skills-cursor/create-rule/SKILL.md
+.cursor/skills-cursor/create-skill/SKILL.md
+.cursor/skills-cursor/create-subagent/SKILL.md
+.cursor/skills-cursor/migrate-to-skills/SKILL.md
+.cursor/skills-cursor/update-cursor-settings/SKILL.md
 {{- /* Docker is work-only, and its config names the work AWS account's ECR
 registry. On a Mac where the package catalog leaves Docker out, .chezmoiignore
 stops managing the config, and this removes the copy an earlier apply left

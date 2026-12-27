@@ -137,8 +137,6 @@ files = [
   "home/.chezmoiscripts/macOS/run_onchange_before_install-pinned-mcp-servers.sh.tmpl",
   "home/.chezmoitemplates/mcp_missing_files.tmpl",
   "home/bin/executable_work-launchdarkly-mcp.tmpl",
-  # Recognizes the Cursor config an earlier apply left behind, to remove it.
-  "home/.chezmoiremove",
   "home/private_dot_config/claude/modify_private_dot_claude.json.tmpl",
 ]
 

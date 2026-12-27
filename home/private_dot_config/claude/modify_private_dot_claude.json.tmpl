@@ -33,13 +33,10 @@ fi
 {{- else -}}
 {{-   $_ := set $servers "github" $github -}}
 {{- end -}}
-{{- if and (hasKey $servers "launchdarkly") (eq .chezmoi.os "darwin") -}}
+{{- if hasKey $servers "launchdarkly" -}}
 {{-   $launchdarkly := omit (get $servers "launchdarkly") "args" -}}
 {{-   $_ := set $launchdarkly "command" (joinPath $bin "work-launchdarkly-mcp") -}}
 {{-   $_ := set $servers "launchdarkly" $launchdarkly -}}
-{{- else -}}
-{{- /* Only Macs have the Keychain its wrapper reads. */ -}}
-{{-   $servers = omit $servers "launchdarkly" -}}
 {{- end }}
 mcp_servers_json=$(cat <<'JSON'
 {{ $servers | toPrettyJson }}

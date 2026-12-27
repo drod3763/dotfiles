@@ -75,11 +75,6 @@ excludes = [
   # Third-party extensions, each signed by its _Signature.plist. Reformatting a
   # file could invalidate the signature. No test covers them.
   "home/private_Library/private_Application Support/PopClip/Extensions/**",
-  # Cursor's own skills. They nest escaped code fences, which prettier reads as
-  # prose, so it strips the indentation from the code examples. No test covers
-  # them.
-  "home/dot_cursor/skills-cursor/create-rule/SKILL.md",
-  "home/dot_cursor/skills-cursor/create-skill/SKILL.md",
 ]
 includes = ["*.json", "*.jsonc", "*.md", "*.mdc", "*.yaml", "*.yml"]
 options = ["node_modules/prettier/bin/prettier.cjs", "--write"]

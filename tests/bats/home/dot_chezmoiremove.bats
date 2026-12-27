@@ -2,50 +2,36 @@
 
 load "${BATS_TEST_DIRNAME}/../helpers/chezmoi"
 
-setup() {
-  REPO_ROOT="$(git rev-parse --show-toplevel)"
-  REAL_CHEZMOI_BIN="$(command -v chezmoi)"
-  FAKE_HOME="${BATS_TEST_TMPDIR}/home"
-  mkdir -p "${FAKE_HOME}/.cursor"
-  printf '[onepassword]\nmode = "account"\n[data]\npersonal = false\ntransient = false\nheadless = false\nshell = "zsh"\n' \
-    >"${BATS_TEST_TMPDIR}/chezmoi.toml"
-}
+# Applies the real removal list from a small source into a scratch home.
+@test "GIVEN the Cursor files chezmoi managed EXPECT an apply to remove them and nothing else in ~/.cursor" {
+  repo_root="$(git rev-parse --show-toplevel)"
+  source="${BATS_TEST_TMPDIR}/source"
+  fake_home="${BATS_TEST_TMPDIR}/home"
+  mkdir -p "${source}" "${fake_home}/.cursor/rules"
+  cp -R "${repo_root}/home/.chezmoidata" "${repo_root}/home/.chezmoitemplates" "${repo_root}/home/.chezmoiremove" "${source}/"
+  printf '[data]\npersonal = false\ntransient = false\nheadless = false\nshell = "zsh"\n' >"${BATS_TEST_TMPDIR}/chezmoi.toml"
 
-# Succeeds if the rendered list has Cursor's MCP config on a line of its own.
-removes_cursor_config() {
-  HOME="${FAKE_HOME}" chezmoi_execute_template --config "${BATS_TEST_TMPDIR}/chezmoi.toml" \
-    --source "${REPO_ROOT}/home" <"${REPO_ROOT}/home/.chezmoiremove" >"${BATS_TEST_TMPDIR}/list"
-  # The entries around it must survive its whitespace trimming.
-  grep -Fxq 'Library/LaunchAgents/homebrew.mxcl.herdr-mx.plist' "${BATS_TEST_TMPDIR}/list" || return 2
-  grep -Fxq '.cursor/mcp.json' "${BATS_TEST_TMPDIR}/list"
-}
+  files=(
+    mcp.json
+    commands/ado_create_tasks_from_plan.md
+    rules/prompt-improve.mdc
+    skills-cursor/create-rule/SKILL.md
+    skills-cursor/create-skill/SKILL.md
+    skills-cursor/create-subagent/SKILL.md
+    skills-cursor/migrate-to-skills/SKILL.md
+    skills-cursor/update-cursor-settings/SKILL.md
+  )
+  for file in "${files[@]}"; do
+    mkdir -p "$(dirname "${fake_home}/.cursor/${file}")"
+    printf 'old\n' >"${fake_home}/.cursor/${file}"
+  done
+  printf 'mine\n' >"${fake_home}/.cursor/rules/mine.mdc"
 
-@test "GIVEN the Cursor config a work machine rendered EXPECT it removed" {
-  cat >"${FAKE_HOME}/.cursor/mcp.json" <<'JSON'
-{
-  "mcpServers": {
-    "azure-devops": { "command": "node", "args": ["index.js", "mindbody"] },
-    "github": { "headers": { "Authorization": "Bearer ghp_mock" } },
-    "launchdarkly": { "command": "node", "args": ["start", "--api-key", "ld_mock"] }
-  }
-}
-JSON
-  removes_cursor_config
-}
+  HOME="${fake_home}" chezmoi apply --force --no-tty --config "${BATS_TEST_TMPDIR}/chezmoi.toml" \
+    --persistent-state "${BATS_TEST_TMPDIR}/state.boltdb" --source "${source}" --destination "${fake_home}"
 
-@test "GIVEN the empty Cursor config a personal machine rendered EXPECT it removed" {
-  printf '{\n  "mcpServers": {}\n}\n' >"${FAKE_HOME}/.cursor/mcp.json"
-  removes_cursor_config
-}
-
-@test "GIVEN a Cursor config from elsewhere, or none EXPECT nothing removed" {
-  printf '{"mcpServers": {"mine": {"command": "mine"}}}\n' >"${FAKE_HOME}/.cursor/mcp.json"
-  run removes_cursor_config
-  [[ "${status}" -eq 1 ]] || false
-  printf 'not json' >"${FAKE_HOME}/.cursor/mcp.json"
-  run removes_cursor_config
-  [[ "${status}" -eq 1 ]] || false
-  rm "${FAKE_HOME}/.cursor/mcp.json"
-  run removes_cursor_config
-  [[ "${status}" -eq 1 ]]
+  for file in "${files[@]}"; do
+    [[ ! -e "${fake_home}/.cursor/${file}" ]] || return 1
+  done
+  [[ "$(cat "${fake_home}/.cursor/rules/mine.mdc")" == mine ]]
 }
