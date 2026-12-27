@@ -1,0 +1,36 @@
+{{- /* Bash that sets `token` to a work MCP token from the login Keychain, for the
+  ~/bin/work-* wrappers. It asks `check_url` whether the token still works, and
+  stops with what to do if it's missing or rejected.
+  includeTemplate "mcp_keychain_token.sh.tmpl" (dict "data" . "name" "github" "check_url" "https://..." "scheme" "Bearer ") */ -}}
+{{- $spec := index .data.mcp.keychain_tokens .name -}}
+{{- $reference := includeTemplate "onepassword_reference.tmpl" (dict "data" .data "item" $spec.item "field" $spec.field) -}}
+# Nothing here may depend on the folder the server is started from.
+cd /
+
+# The token never goes on a command line, which any process can list: printf is
+# a bash builtin, and it writes to a pipe.
+service={{ $spec.service | squote }}
+item={{ printf "1Password item %q (%s)" $spec.item $reference | squote }}
+
+fail() {
+  echo "${0##*/}: $1" >&2
+  exit 1
+}
+
+rc=0
+token="$(/usr/bin/security find-generic-password -a chezmoi -s "${service}" -w 2>/dev/null)" || rc=$?
+if [[ ${rc} -eq 44 || (${rc} -eq 0 && -z ${token}) ]]; then
+  fail "the login Keychain has no ${service} token. Run 'chezmoi apply', which copies it from ${item}."
+elif [[ ${rc} -ne 0 ]]; then
+  fail "can't read the ${service} token from the login Keychain (security exited ${rc}). Unlock the Keychain, then run 'chezmoi apply' if that isn't enough. The token comes from ${item}."
+elif [[ ! ${token} =~ ^[A-Za-z0-9._-]+$ ]]; then
+  fail "the ${service} entry in the login Keychain isn't a token. Fix ${item}, then run 'chezmoi apply'."
+fi
+
+# Only a 401 stops the server: offline or during an outage, let it report that.
+http_status="$(printf 'Authorization: %s%s\n' {{ .scheme | squote }} "${token}" |
+  /usr/bin/curl -q --silent --max-time 5 --proto '=https' --output /dev/null \
+    --write-out '%{http_code}' --header @- {{ .check_url | squote }})" || true
+if [[ ${http_status} == 401 ]]; then
+  fail "the ${service} token was rejected, so it has expired or been revoked. Update ${item}, then run 'chezmoi apply'."
+fi

@@ -6,6 +6,13 @@ case "$*" in
   signin*)
     printf '%s\n' 'mock-session'
     ;;
+  # op read, with the values "item get" returns below.
+  *"read "*/ffpafb4xoc64jwnrtqgktcjiyq)
+    printf '%s' 'ghp_mock'
+    ;;
+  *"read "*"/launchdarkly reader token")
+    printf '%s' 'ld_mock'
+    ;;
   *"item get"*)
     cat <<'JSON'
 {

@@ -37,7 +37,7 @@ auto_mode_allow = [
 [command_settings]
 statusLine = "bash ~/.config/claude/statusline.sh"
 
-# MCP servers per profile, for Claude and Cursor. Each must match in full, so a
+# MCP servers per profile. Each must match in full, so a
 # changed URL, command or argument needs a review too.
 [mcp.personal.github]
 type = "http"
@@ -47,7 +47,7 @@ headersHelper = "~/bin/gh-agent-mcp-headers"
 [mcp.work.github]
 type = "http"
 url = "https://api.githubcopilot.com/mcp/"
-headers = { Authorization = "Bearer <1password: github mcp pat>" }
+headersHelper = "~/bin/work-github-mcp-headers"
 
 [mcp.work.notion]
 type = "http"
@@ -63,15 +63,7 @@ args = [
 
 [mcp.work.launchdarkly]
 type = "stdio"
-command = "<mise>/installs/node/24/bin/node"
-args = [
-  "<mise>/installs/npm-launchdarkly-mcp-server/0.7.2/node_modules/@launchdarkly/mcp-server/bin/mcp-server.js",
-  "start",
-  "--scope",
-  "read",
-  "--api-key",
-  "<1password: launchdarkly reader token>",
-]
+command = "~/bin/work-launchdarkly-mcp"
 env = {}
 
 # The nono profile's credential routes: which token goes to which host. Each must
@@ -139,38 +131,20 @@ worktrunk = { source = "github", repo = "max-sixty/worktrunk" }
 # and checks it.
 [sources]
 files = [
-  # The shared servers, and the check and installer for the pinned ones. None of
-  # them writes an app's config.
+  # The servers, the check and installer for the pinned ones, and the wrapper
+  # that starts LaunchDarkly. None of them writes an app's config.
   "home/.chezmoidata/mcp.toml",
   "home/.chezmoiscripts/macOS/run_onchange_before_install-pinned-mcp-servers.sh.tmpl",
   "home/.chezmoitemplates/mcp_missing_files.tmpl",
-  "home/dot_cursor/private_mcp.json.tmpl",
+  "home/bin/executable_work-launchdarkly-mcp.tmpl",
   "home/private_dot_config/claude/modify_private_dot_claude.json.tmpl",
 ]
 
-# Rules main breaks today, each with its issue. "violation" is the message the
-# rule prints, without the profile. Remove an entry when its issue is fixed:
-# one that no longer applies fails the test.
-[[known_exceptions]]
-rule = "literal-tokens"
-profiles = ["work"]
-violation = "claude.json: token at mcpServers.github.headers.Authorization"
-issue = "https://github.com/drod3763/dotfiles/issues/181"
-
-[[known_exceptions]]
-rule = "literal-tokens"
-profiles = ["work"]
-violation = "claude.json: token at mcpServers.launchdarkly.args.5"
-issue = "https://github.com/drod3763/dotfiles/issues/181"
-
-[[known_exceptions]]
-rule = "literal-tokens"
-profiles = ["work"]
-violation = "cursor-mcp.json: token at mcpServers.github.headers.Authorization"
-issue = "https://github.com/drod3763/dotfiles/issues/181"
-
-[[known_exceptions]]
-rule = "literal-tokens"
-profiles = ["work"]
-violation = "cursor-mcp.json: token at mcpServers.launchdarkly.args.5"
-issue = "https://github.com/drod3763/dotfiles/issues/181"
+# Rules main breaks today, each with its issue, e.g.
+#   [[known_exceptions]]
+#   rule = "literal-tokens"
+#   profiles = ["work"]
+#   violation = "claude.json: token at mcpServers.example.headers.Authorization"
+#   issue = "https://github.com/drod3763/dotfiles/issues/<number>"
+# "violation" is the message the rule prints, without the profile. Remove an
+# entry when its issue is fixed: one that no longer applies fails the test.

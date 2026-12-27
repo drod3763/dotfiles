@@ -1,4 +1,4 @@
-# Shared MCP servers for Claude Code and Cursor.
+# MCP servers for Claude Code.
 #
 # Stdio servers run outside the agent sandbox with your credentials, so they're
 # pinned here and started by absolute path. Never start one through bunx, npx or
@@ -20,6 +20,20 @@
 # need no change here.
 node_major = "24"
 
+# Tokens that work Macs keep in the login Keychain, so no config holds them.
+# run_onchange_after_96b_store-mcp-tokens.sh.tmpl copies each one there from
+# 1Password, and the ~/bin/work-* wrappers read it when a server starts. `item`
+# and `field` are keys in onepassword.toml.
+[mcp.keychain_tokens.github]
+service = "dotfiles-mcp-github"
+item = "github"
+field = "github_mcp_pat"
+
+[mcp.keychain_tokens.launchdarkly]
+service = "dotfiles-mcp-launchdarkly"
+item = "work_domain"
+field = "launchdarkly_reader_token_label"
+
 [mcp.shared.servers.notion]
 type = "http"
 url = "https://mcp.notion.com/mcp"
@@ -39,7 +53,8 @@ entry = "dist/index.js"
 
 [mcp.shared.servers.launchdarkly]
 type = "stdio"
-args = ["start", "--scope", "read", "--api-key"]
+# ~/bin/work-launchdarkly-mcp adds the API key inside the Node process.
+args = ["start", "--scope", "read"]
 env = {}
 
 [mcp.shared.servers.launchdarkly.npm]

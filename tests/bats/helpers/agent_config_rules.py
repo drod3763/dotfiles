@@ -1,11 +1,11 @@
 """Checks rendered agent config against the security rules.
 
-Usage: agent_config_rules.py <rule> <rendered-dir> <home> <repo-root>
+Usage: agent_config_rules.py <rule> <rendered-dir> <home> <repo-root> [allow-list]
 
 <rendered-dir> holds a personal/ and a work/ folder, as agent_config_rules.bats
 renders them, and <home> is the home directory they were rendered for. Prints
 one line per violation and exits 1 if there are any. What's allowed comes from
-tests/bats/home/agent_config_allowlist.toml.
+tests/bats/home/agent_config_allowlist.toml, unless a test passes its own.
 """
 
 import json
@@ -21,7 +21,8 @@ RULE, RENDERED, HOME, REPO = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(s
 PROFILES = ("personal", "work")
 # As mise_data_dir.tmpl sets it.
 MISE_DATA = "Library/Application Support/mise" if sys.platform == "darwin" else ".local/share/mise"
-ALLOWED = tomllib.loads((REPO / "tests/bats/home/agent_config_allowlist.toml").read_text())
+ALLOW_LIST = Path(sys.argv[5]) if len(sys.argv) > 5 else REPO / "tests/bats/home/agent_config_allowlist.toml"
+ALLOWED = tomllib.loads(ALLOW_LIST.read_text())
 SANDBOX_DATA = tomllib.loads((REPO / "home/.chezmoidata/agent_sandbox.toml").read_text())["agent_sandbox"]
 
 TOKEN = re.compile(
@@ -177,18 +178,17 @@ def mcp_servers(profile):
         yield "settings.json: enableAllProjectMcpServers approves any server a repo's .mcp.json defines"
     allowed = ALLOWED["mcp"][profile]
     seen = set()
-    for name in ("claude.json", "cursor-mcp.json"):
-        for server, config in load(profile, name)["mcpServers"].items():
-            seen.add(server)
-            if server not in allowed:
-                yield f"{name}: MCP server {server!r} isn't on the allow list"
-            elif tidy(config) != allowed[server]:
-                yield f"{name}: MCP server {server!r} differs from its allow list entry"
-            # Checked apart from the allow list, so an entry can't approve it.
-            if "url" in config and not config["url"].startswith("https://"):
-                yield f"{name}: MCP server {server!r} has a URL that isn't https"
-            if any(re.search(r"\b(?:http|ws)://", str(a), re.I) for a in config.get("args", [])):
-                yield f"{name}: MCP server {server!r} passes an unencrypted URL to its command"
+    for server, config in load(profile, "claude.json")["mcpServers"].items():
+        seen.add(server)
+        if server not in allowed:
+            yield f"claude.json: MCP server {server!r} isn't on the allow list"
+        elif tidy(config) != allowed[server]:
+            yield f"claude.json: MCP server {server!r} differs from its allow list entry"
+        # Checked apart from the allow list, so an entry can't approve it.
+        if "url" in config and not config["url"].startswith("https://"):
+            yield f"claude.json: MCP server {server!r} has a URL that isn't https"
+        if any(re.search(r"\b(?:http|ws)://", str(a), re.I) for a in config.get("args", [])):
+            yield f"claude.json: MCP server {server!r} passes an unencrypted URL to its command"
     yield from (f"allow list entry for MCP server {s!r} is unused" for s in allowed if s not in seen)
 
 
@@ -310,7 +310,7 @@ if RULE not in PER_PROFILE and RULE not in OVERALL:
 
 violations = [f"{p}: {v}" for p in PROFILES if RULE in PER_PROFILE for v in PER_PROFILE[RULE](p)]
 violations += OVERALL[RULE]() if RULE in OVERALL else []
-for exception in ALLOWED["known_exceptions"]:
+for exception in ALLOWED.get("known_exceptions", []):
     if exception["rule"] != RULE:
         continue
     for p in exception["profiles"]:

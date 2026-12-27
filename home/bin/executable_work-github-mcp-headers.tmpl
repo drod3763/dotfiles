@@ -1,0 +1,9 @@
+{{- if eq (includeTemplate "github_mcp_auth.tmpl" .) "keychain" -}}
+#!/bin/bash
+# Claude Code's headersHelper for the GitHub MCP server on work Macs. Prints the
+# Authorization header for the MCP PAT, read from the login Keychain.
+set -euo pipefail
+
+{{ includeTemplate "mcp_keychain_token.sh.tmpl" (dict "data" . "name" "github" "check_url" "https://api.github.com/rate_limit" "scheme" "Bearer ") }}
+printf '{"Authorization":"Bearer %s"}\n' "${token}"
+{{ end -}}
