@@ -21,7 +21,7 @@
 node_major = "24"
 
 # Tokens that work Macs keep in the login Keychain, so no config holds them.
-# run_onchange_after_96b_store-mcp-tokens.sh.tmpl copies each one there from
+# run_onchange_before_store-mcp-tokens.sh.tmpl copies each one there from
 # 1Password, and the ~/bin/work-* wrappers read it when a server starts. `item`
 # and `field` are keys in onepassword.toml.
 [mcp.keychain_tokens.github]

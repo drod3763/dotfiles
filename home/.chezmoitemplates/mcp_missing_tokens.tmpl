@@ -1,0 +1,13 @@
+{{- /* The mcp.keychain_tokens this work Mac's Keychain has no entry for, as
+  JSON. It looks up each entry's attributes, not the token. Empty on any other
+  machine, which has none. */
+-}}
+{{- $missing := list -}}
+{{- if and (not .personal) (eq .chezmoi.os "darwin") -}}
+  {{- range $name, $spec := .mcp.keychain_tokens -}}
+    {{- if output "/bin/sh" "-c" "/usr/bin/security find-generic-password -a chezmoi -s \"$1\" >/dev/null 2>&1 || echo missing" "sh" $spec.service | trim -}}
+      {{- $missing = append $missing $name -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $missing | toJson -}}

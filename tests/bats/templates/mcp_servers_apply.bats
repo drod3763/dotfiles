@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
 # Runs the real `chezmoi apply` from a small copy of the source into a scratch
-# home, with a fake mise. A targeted apply skips scripts, so it must not point
+# home, with a fake mise and a Keychain made of files. A targeted apply skips scripts, so it must not point
 # Claude at servers that aren't installed.
 
 bats_require_minimum_version 1.5.0
@@ -10,6 +10,7 @@ load "${BATS_TEST_DIRNAME}/../helpers/chezmoi"
 load "${BATS_TEST_DIRNAME}/../helpers/mcp_pins"
 
 SCRIPT=.chezmoiscripts/macOS/run_onchange_before_install-pinned-mcp-servers.sh.tmpl
+STORE=.chezmoiscripts/macOS/run_onchange_before_store-mcp-tokens.sh.tmpl
 CLAUDE=private_dot_config/claude/modify_private_dot_claude.json.tmpl
 
 setup() {
@@ -19,12 +20,37 @@ setup() {
     "${FAKE_HOME}/.local/state/chezmoi-private"
   cp -R "${REPO_ROOT}/home/.chezmoidata" "${REPO_ROOT}/home/.chezmoitemplates" "${SOURCE}/"
   cp "${REPO_ROOT}/home/${SCRIPT}" "${SOURCE}/${SCRIPT}"
+  cp "${REPO_ROOT}/home/${STORE}" "${SOURCE}/${STORE}"
+  mkdir "${SOURCE}/bin"
+  cp "${REPO_ROOT}/home/bin/"executable_work-* "${SOURCE}/bin/"
+  fake_keychain_setup
   cp "${REPO_ROOT}/home/${CLAUDE}" "${SOURCE}/${CLAUDE}"
 
   render "${CLAUDE}" false >/dev/null # writes chezmoi.toml
   fake_mise_setup
 
   CLAUDE_CONFIG="${FAKE_HOME}/.config/claude/.claude.json"
+}
+
+# Points every template in the source at a stand-in for /usr/bin/security.
+fake_keychain_setup() {
+  export KEYCHAIN="${BATS_TEST_TMPDIR}/keychain"
+  mkdir "${KEYCHAIN}"
+  cat >"${BATS_TEST_TMPDIR}/security" <<'SH'
+#!/bin/bash
+if [[ $1 == -i ]]; then
+  read -r line
+  [[ ${line} =~ -s\ ([a-z-]+)\ -w\ \"(.*)\"$ ]] || exit 2
+  printf '%s\n' "${BASH_REMATCH[2]}" >"${KEYCHAIN}/${BASH_REMATCH[1]}"
+else
+  cat "${KEYCHAIN}/$5" 2>/dev/null || exit 44
+fi
+SH
+  chmod +x "${BATS_TEST_TMPDIR}/security"
+  grep -rl /usr/bin/security "${SOURCE}" | while IFS= read -r file; do
+    sed -i.bak "s|/usr/bin/security|${BATS_TEST_TMPDIR}/security|g" "${file}"
+    rm "${file}.bak"
+  done
 }
 
 apply() {
@@ -61,6 +87,24 @@ apply() {
   rm "${CLAUDE_CONFIG}"
   apply "${CLAUDE_CONFIG}"
   [[ -f "${CLAUDE_CONFIG}" ]] || false
+}
+
+# As when a work Mac that already runs the pinned servers gets this config.
+@test "GIVEN servers installed but no tokens stored EXPECT a targeted apply to stop and keep the working config" {
+  apply
+  rm "${KEYCHAIN}"/* "${FAKE_HOME}/bin/"work-*
+  printf '{"old":true}\n' >"${CLAUDE_CONFIG}"
+  run apply "${CLAUDE_CONFIG}"
+  echo "${output}"
+  [[ "${status}" -ne 0 ]] || false
+  [[ "${output}" == *"no github MCP token yet"*"full \`chezmoi apply\`"* ]] || false
+  [[ "$(cat "${CLAUDE_CONFIG}")" == '{"old":true}' ]] || false
+
+  apply
+  for wrapper in work-github-mcp-headers work-launchdarkly-mcp; do
+    [[ -x "${FAKE_HOME}/bin/${wrapper}" ]] || false
+  done
+  jq -e '.mcpServers.github.headersHelper' "${CLAUDE_CONFIG}"
 }
 
 @test "GIVEN installed files that went missing EXPECT the next full apply to reinstall them" {

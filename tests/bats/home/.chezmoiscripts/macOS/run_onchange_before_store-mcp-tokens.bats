@@ -5,7 +5,7 @@ bats_require_minimum_version 1.5.0
 load "${BATS_TEST_DIRNAME}/../../../helpers/chezmoi"
 load "${BATS_TEST_DIRNAME}/../../../helpers/mcp_pins"
 
-TEMPLATE=.chezmoiscripts/macOS/run_onchange_after_96b_store-mcp-tokens.sh.tmpl
+TEMPLATE=.chezmoiscripts/macOS/run_onchange_before_store-mcp-tokens.sh.tmpl
 
 setup() {
   mcp_pins_setup
@@ -39,6 +39,7 @@ render_store() {
   local source="${BATS_TEST_TMPDIR}/source"
   mkdir -p "${source}"
   cp -R "${REPO_ROOT}/home/.chezmoidata" "${REPO_ROOT}/home/.chezmoitemplates" "${source}/"
+  sed -i.bak "s|/usr/bin/security|${SECURITY}|g" "${source}/.chezmoitemplates/mcp_missing_tokens.tmpl"
   sed "s|/usr/bin/security|${SECURITY}|g" "${REPO_ROOT}/home/${TEMPLATE}" >"${source}/store.tmpl"
   printf '[onepassword]\nmode = "account"\n[data]\npersonal = %s\n' "${1}" >"${BATS_TEST_TMPDIR}/chezmoi.toml"
   HOME="${FAKE_HOME}" chezmoi_execute_template --config "${BATS_TEST_TMPDIR}/chezmoi.toml" \

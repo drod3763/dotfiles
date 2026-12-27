@@ -1,16 +1,17 @@
 {{- if and (not .personal) (eq .chezmoi.os "darwin") -}}
 #!/bin/bash
 # Copies the work MCP tokens from 1Password to the login Keychain, where the
-# ~/bin/work-* wrappers read them without a prompt.
+# ~/bin/work-* wrappers read them without a prompt. Runs before files are
+# written: Claude's config isn't, until the tokens its servers need are there.
 # The tokens are fetched at run time and never rendered: chezmoi diff prints
 # rendered scripts. Only their hashes appear here, so a rotated token reruns
 # this, and so does an entry that's gone from the Keychain.
+{{- $missing := includeTemplate "mcp_missing_tokens.tmpl" . | mustFromJson }}
 {{- range $name, $spec := .mcp.keychain_tokens }}
 {{- $reference := includeTemplate "onepassword_reference.tmpl" (dict "data" $ "item" $spec.item "field" $spec.field) }}
 # {{ $name }} sha256: {{ onepasswordRead $reference | sha256sum }}
-{{- /* Reads the entry's attributes, not the token. The time makes the content
-  new on every apply until the entry is back. */ -}}
-{{- if ne (output "/bin/sh" "-c" "/usr/bin/security find-generic-password -a chezmoi -s \"$1\" >/dev/null 2>&1 || echo missing" "sh" $spec.service | trim) "" }}
+{{- /* The time makes the content new on every apply until the entry is back. */ -}}
+{{- if has $name $missing }}
 # {{ $name }} missing at {{ now | date "2006-01-02T15:04:05.000000000Z07:00" }}
 {{- end }}
 {{- end }}

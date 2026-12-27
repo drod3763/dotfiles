@@ -53,7 +53,7 @@ TOML
   if [[ ${personal} == false ]]; then
     render bin/executable_work-github-mcp-headers.tmpl >"${out}/work-github-mcp-headers"
     render bin/executable_work-launchdarkly-mcp.tmpl >"${out}/work-launchdarkly-mcp"
-    render .chezmoiscripts/macOS/run_onchange_after_96b_store-mcp-tokens.sh.tmpl >"${out}/store-mcp-tokens"
+    render .chezmoiscripts/macOS/run_onchange_before_store-mcp-tokens.sh.tmpl >"${out}/store-mcp-tokens"
   fi
   # Work machines get neither the nono profile nor its gh config.
   if [[ ${personal} == true ]]; then
