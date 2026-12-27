@@ -3,7 +3,7 @@
 load "${BATS_TEST_DIRNAME}/../helpers/chezmoi"
 
 # Security rules for the agent config this repo renders: Claude's settings and
-# MCP servers, Cursor's MCP servers, the plugin manifest and the nono profile.
+# MCP servers, the plugin manifest and the nono profile.
 # helpers/agent_config_rules.py holds the rules and agent_config_allowlist.toml
 # what they allow. nono/claude_agent_profile.bats covers what the nono profile
 # opens, secret paths included. This repo renders no Codex config yet, and the
@@ -47,10 +47,14 @@ TOML
   run_modify_script "${scripts}/settings" >"${out}/settings.json"
   render private_dot_config/claude/modify_private_dot_claude.json.tmpl >"${scripts}/claude"
   run_modify_script "${scripts}/claude" >"${out}/claude.json"
-  render dot_cursor/private_mcp.json.tmpl >"${out}/cursor-mcp.json"
   render private_dot_config/claude/plugins/modify_installed_plugins.json >"${out}/installed_plugins.json"
   render bin/executable_claude-session-guard.tmpl >"${out}/claude-session-guard"
   cp "${REPO_ROOT}/home/bin/executable_gh-agent-mcp-headers" "${out}/gh-agent-mcp-headers"
+  if [[ ${personal} == false ]]; then
+    render bin/executable_work-github-mcp-headers.tmpl >"${out}/work-github-mcp-headers"
+    render bin/executable_work-launchdarkly-mcp.tmpl >"${out}/work-launchdarkly-mcp"
+    render .chezmoiscripts/macOS/run_onchange_before_store-mcp-tokens.sh.tmpl >"${out}/store-mcp-tokens"
+  fi
   # Work machines get neither the nono profile nor its gh config.
   if [[ ${personal} == true ]]; then
     render private_dot_config/nono/profiles/claude-agent.json.tmpl >"${out}/nono.json"
@@ -73,7 +77,7 @@ setup() {
 }
 
 check() {
-  run python3 -I "${CHEZMOI_HELPERS_DIR}/agent_config_rules.py" "${1}" "${RENDERED}" "${RENDER_HOME}" "${REPO_ROOT}"
+  run python3 -I "${CHEZMOI_HELPERS_DIR}/agent_config_rules.py" "${1}" "${RENDERED}" "${RENDER_HOME}" "${REPO_ROOT}" ${ALLOW_LIST:+"${ALLOW_LIST}"}
 }
 
 expect_clean() {
@@ -168,16 +172,16 @@ expect_caught() {
 
 @test "GIVEN a new or changed MCP server EXPECT the MCP rule catches it" {
   expect_caught mcp-servers personal/claude.json '.mcpServers.new = {type: "http", url: "https://example.com/mcp"}' "'new' isn't on the allow list"
-  expect_caught mcp-servers personal/cursor-mcp.json '.mcpServers.notion = {type: "http", url: "https://mcp.notion.com/mcp"}' "'notion' isn't on the allow list"
+  expect_caught mcp-servers personal/claude.json '.mcpServers.notion = {type: "http", url: "https://mcp.notion.com/mcp"}' "'notion' isn't on the allow list"
   expect_caught mcp-servers work/claude.json '.mcpServers["azure-devops"].args[1] = "other"' "'azure-devops' differs"
   expect_caught mcp-servers work/claude.json '.mcpServers["azure-devops"].args[0] |= sub("/[0-9.]+/"; "/0.0.1/")' "'azure-devops' differs"
-  expect_caught mcp-servers work/cursor-mcp.json '.mcpServers.launchdarkly.command = "bunx"' "'launchdarkly' differs"
+  expect_caught mcp-servers work/claude.json '.mcpServers.launchdarkly.command = "bunx"' "'launchdarkly' differs"
   expect_caught mcp-servers personal/claude.json 'del(.mcpServers.github)' "'github' is unused"
 }
 
 @test "GIVEN a token sent to another MCP server EXPECT the MCP rule catches it" {
-  expect_caught mcp-servers work/claude.json '.mcpServers.launchdarkly.args[-1] = "ghp_mock"' "'launchdarkly' differs"
-  expect_caught mcp-servers work/cursor-mcp.json '.mcpServers.github.headers.Authorization = "Bearer ld_mock"' "'github' differs"
+  expect_caught mcp-servers work/claude.json '.mcpServers.launchdarkly.args = ["ghp_mock"]' "'launchdarkly' differs"
+  expect_caught mcp-servers work/claude.json '.mcpServers.github.headers.Authorization = "Bearer ld_mock"' "'github' differs"
 }
 
 @test "GIVEN an MCP URL without https EXPECT the MCP rule catches it" {
@@ -194,7 +198,20 @@ expect_caught() {
 }
 
 @test "GIVEN a known exception that is fixed EXPECT its rule asks to remove it" {
-  expect_caught literal-tokens work/claude.json 'del(.mcpServers.github)' "known exception no longer applies"
+  # Its own allow list, so this doesn't need a rule that's really broken.
+  ALLOW_LIST="${BATS_TEST_TMPDIR}/allowlist.toml"
+  cp "${REPO_ROOT}/tests/bats/home/agent_config_allowlist.toml" "${ALLOW_LIST}"
+  cat >>"${ALLOW_LIST}" <<'TOML'
+[[known_exceptions]]
+rule = "literal-tokens"
+profiles = ["work"]
+violation = "claude.json: token at mcpServers.github.headers.Authorization"
+issue = "https://github.com/drod3763/dotfiles/issues/181"
+TOML
+  jq '.mcpServers.github.headers.Authorization = "Bearer ghp_mock"' \
+    "${BATS_FILE_TMPDIR}/rendered/work/claude.json" >"${RENDERED}/work/claude.json"
+  expect_clean literal-tokens
+  expect_caught literal-tokens work/claude.json 'del(.mcpServers.github.headers)' "known exception no longer applies"
 }
 
 @test "GIVEN the rendered agent config EXPECT only allowed marketplaces and pinned plugins" {

@@ -75,11 +75,6 @@ excludes = [
   # Third-party extensions, each signed by its _Signature.plist. Reformatting a
   # file could invalidate the signature. No test covers them.
   "home/private_Library/private_Application Support/PopClip/Extensions/**",
-  # Cursor's own skills. They nest escaped code fences, which prettier reads as
-  # prose, so it strips the indentation from the code examples. No test covers
-  # them.
-  "home/dot_cursor/skills-cursor/create-rule/SKILL.md",
-  "home/dot_cursor/skills-cursor/create-skill/SKILL.md",
 ]
 includes = ["*.json", "*.jsonc", "*.md", "*.mdc", "*.yaml", "*.yml"]
 options = ["node_modules/prettier/bin/prettier.cjs", "--write"]
@@ -117,8 +112,6 @@ excludes = [
   # line of its own, and the template then no longer parses.
   # Covered by tests/bats/home/bin/claude_session_guard.bats.
   "home/.chezmoitemplates/agent_source_dir.tmpl",
-  # Covered by tests/bats/home/dot_cursor/private_mcp_json.bats.
-  "home/dot_cursor/private_mcp.json.tmpl",
 
   # prettier changes what these render.
   # Covered by tests/bats/home/private_dot_config/claude/modify_settings.bats.
@@ -135,6 +128,9 @@ excludes = [
   "home/private_dot_config/aws/modify_private_credentials.tmpl",
   # Covered by tests/bats/home/bin/claude_session_guard.bats.
   "home/bin/executable_claude-session-guard.tmpl",
+  # Covered by tests/bats/home/bin/work_mcp_wrappers.bats.
+  "home/bin/executable_work-github-mcp-headers.tmpl",
+  "home/bin/executable_work-launchdarkly-mcp.tmpl",
   # Only rendered, by the whole-tree apply in tests/bats/home/bin/chezmoi_agent.bats.
   # No test checks their content.
   "home/.chezmoitemplates/bindkeys.tmpl",

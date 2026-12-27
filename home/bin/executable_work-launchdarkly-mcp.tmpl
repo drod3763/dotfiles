@@ -1,0 +1,22 @@
+{{- if and (not .personal) (eq .chezmoi.os "darwin") -}}
+{{- $server := get (includeTemplate "mcp_servers.tmpl" . | mustFromJson) "launchdarkly" -}}
+#!/bin/bash
+# Starts the pinned LaunchDarkly MCP server on work Macs with the reader token
+# from the login Keychain.
+set -euo pipefail
+
+{{ includeTemplate "mcp_keychain_token.sh.tmpl" (dict "data" . "name" "launchdarkly" "check_url" "https://app.launchdarkly.com/api/v2/caller-identity" "scheme" "") }}
+# The server takes its key only as an argument. So Node reads the key from a
+# pipe and adds it to its own process.argv, which the process list doesn't show.
+# shellcheck disable=SC2016 # JavaScript, not shell.
+start='
+import { closeSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const key = readFileSync(3, "utf8");
+closeSync(3);
+process.argv.push("--api-key", key);
+await import(pathToFileURL(process.argv[1]).href);
+'
+exec {{ $server.command | squote }} --input-type=module --eval "${start}" -- \
+  {{ range $i, $arg := $server.args }}{{ if $i }} {{ end }}{{ $arg | squote }}{{ end }} 3< <(printf '%s' "${token}")
+{{ end -}}

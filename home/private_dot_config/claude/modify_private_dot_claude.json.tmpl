@@ -19,15 +19,14 @@ fi
 
 {{- includeTemplate "mcp_require_installed.tmpl" . -}}
 {{- $servers := includeTemplate "mcp_servers.tmpl" . | mustFromJson -}}
-{{- $workDomainItem := .onepassword.items.work_domain -}}
+{{- /* Tokens are read when a server starts, so none is ever rendered here. */ -}}
+{{- $bin := joinPath .chezmoi.homeDir "bin" -}}
 {{- $github := merge (dict) (get $servers "github") -}}
 {{- $githubAuth := includeTemplate "github_mcp_auth.tmpl" . -}}
 {{- if eq $githubAuth "agent" -}}
-{{- /* The token is read at connect time, so it's never rendered here. */ -}}
-{{-   $_ := set $github "headersHelper" (joinPath .chezmoi.homeDir "bin/gh-agent-mcp-headers") -}}
-{{- else if eq $githubAuth "pat" -}}
-{{-   $githubItem := .onepassword.items.github -}}
-{{-   $_ := set $github "headers" (dict "Authorization" (printf "Bearer %s" (includeTemplate "onepassword_field.tmpl" (dict "item" $githubItem.item "vault" $githubItem.vault "field_id" $githubItem.fields.github_mcp_pat)))) -}}
+{{-   $_ := set $github "headersHelper" (joinPath $bin "gh-agent-mcp-headers") -}}
+{{- else if eq $githubAuth "keychain" -}}
+{{-   $_ := set $github "headersHelper" (joinPath $bin "work-github-mcp-headers") -}}
 {{- end -}}
 {{- if eq $githubAuth "none" -}}
 {{-   $servers = omit $servers "github" -}}
@@ -35,10 +34,9 @@ fi
 {{-   $_ := set $servers "github" $github -}}
 {{- end -}}
 {{- if hasKey $servers "launchdarkly" -}}
-{{- $launchdarkly := merge (dict) (get $servers "launchdarkly") -}}
-{{- $ldArgs := concat ((get $launchdarkly "args") | default (list)) (list (includeTemplate "onepassword_field_label.tmpl" (dict "item" $workDomainItem.item "vault" $workDomainItem.vault "label" $workDomainItem.fields.launchdarkly_reader_token_label))) -}}
-{{- $_ := set $launchdarkly "args" $ldArgs -}}
-{{- $_ := set $servers "launchdarkly" $launchdarkly -}}
+{{-   $launchdarkly := omit (get $servers "launchdarkly") "args" -}}
+{{-   $_ := set $launchdarkly "command" (joinPath $bin "work-launchdarkly-mcp") -}}
+{{-   $_ := set $servers "launchdarkly" $launchdarkly -}}
 {{- end }}
 mcp_servers_json=$(cat <<'JSON'
 {{ $servers | toPrettyJson }}

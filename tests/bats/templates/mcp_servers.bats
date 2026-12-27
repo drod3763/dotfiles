@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
-# The stdio MCP servers run outside the agent sandbox, so both configs must
-# start the pinned install by absolute path and never go through a package
+# The stdio MCP servers run outside the agent sandbox, so they must start
+# the pinned install by absolute path and never go through a package
 # runner, which would run whatever the working directory supplies.
 
 bats_require_minimum_version 1.5.0
@@ -9,24 +9,20 @@ bats_require_minimum_version 1.5.0
 load "${BATS_TEST_DIRNAME}/../helpers/chezmoi"
 load "${BATS_TEST_DIRNAME}/../helpers/mcp_pins"
 
-CURSOR=dot_cursor/private_mcp.json.tmpl
 CLAUDE=private_dot_config/claude/modify_private_dot_claude.json.tmpl
+LAUNCHDARKLY=bin/executable_work-launchdarkly-mcp.tmpl
 
 setup() {
   mcp_pins_setup
 }
 
-# Prints the mcpServers object each app ends up with.
-servers_of() {
-  if [[ "${1}" == "${CURSOR}" ]]; then
-    render "$@" | jq .mcpServers
-  else
-    render "$@" >"${BATS_TEST_TMPDIR}/modify"
-    printf '{}\n' | HOME="${FAKE_HOME}" bash "${BATS_TEST_TMPDIR}/modify" | jq .mcpServers
-  fi
+# Prints the mcpServers object Claude Code ends up with.
+claude_servers() {
+  render "${CLAUDE}" "$@" >"${BATS_TEST_TMPDIR}/modify"
+  printf '{}\n' | HOME="${FAKE_HOME}" bash "${BATS_TEST_TMPDIR}/modify" | jq .mcpServers
 }
 
-@test "GIVEN a work machine EXPECT both apps start each pinned server by absolute path" {
+@test "GIVEN a work machine EXPECT each pinned server started by absolute path with its own arguments" {
   # What the pins should turn into, worked out here without the template.
   expected="$(mcp_pins | jq -S --arg installs "$(mise_data_dir)/installs" '
     .node_major as $node | .servers | map_values({
@@ -34,43 +30,28 @@ servers_of() {
       args: (["\($installs)/npm-\(.package | ltrimstr("@") | gsub("/"; "-"))/\(.version)/node_modules/\(.package)/\(.entry)"] + .args)
     })')"
   [[ "$(jq length <<<"${expected}")" -eq 2 ]] || false
+  jq -e '."azure-devops".args[1:] == ["mindbody"] and .launchdarkly.args[1:] == ["start", "--scope", "read"]' <<<"${expected}"
 
-  for app in "${CURSOR}" "${CLAUDE}"; do
-    # LaunchDarkly's API key is added last, from 1Password; the pins don't hold it.
-    actual="$(servers_of "${app}" false | jq -S '
-      with_entries(select(.value.type == "stdio") | .value |= {command, args})
-      | .launchdarkly.args |= .[:-1]')"
-    [[ "${actual}" == "${expected}" ]] || {
-      printf 'expected: %s\nactual: %s\n' "${expected}" "${actual}"
-      return 1
-    }
-  done
+  claude_servers false >"${BATS_TEST_TMPDIR}/servers.json"
+  jq -e --argjson want "${expected}" '."azure-devops" | {command, args} == $want."azure-devops"' "${BATS_TEST_TMPDIR}/servers.json"
+
+  # LaunchDarkly starts through its wrapper, which holds the same command.
+  render "${LAUNCHDARKLY}" false >"${BATS_TEST_TMPDIR}/wrapper"
+  grep -Fq -- "exec '$(jq -r .launchdarkly.command <<<"${expected}")' " "${BATS_TEST_TMPDIR}/wrapper"
+  grep -Fq -- "$(jq -r '.launchdarkly.args | map("\u0027\(.)\u0027") | join(" ")' <<<"${expected}") 3< <(" "${BATS_TEST_TMPDIR}/wrapper"
 }
 
-@test "GIVEN a work machine EXPECT the servers keep their own arguments" {
-  for app in "${CURSOR}" "${CLAUDE}"; do
-    servers_of "${app}" false >"${BATS_TEST_TMPDIR}/servers.json"
-    jq -e '."azure-devops".args[1:] == ["mindbody"]' "${BATS_TEST_TMPDIR}/servers.json"
-    jq -e '.launchdarkly | .args[1:-1] == ["start", "--scope", "read", "--api-key"] and .env == {}' \
+@test "GIVEN any machine EXPECT no package runner and no leftover pin in the config" {
+  for personal in true false; do
+    claude_servers "${personal}" >"${BATS_TEST_TMPDIR}/servers.json"
+    run ! grep -E 'bunx|npx|dlx|aubx' "${BATS_TEST_TMPDIR}/servers.json"
+    jq -e 'all(.[]; has("npm") | not) and all(.[] | select(.type == "stdio"); .command | startswith("/"))' \
       "${BATS_TEST_TMPDIR}/servers.json"
   done
 }
 
-@test "GIVEN any machine EXPECT no package runner and no leftover pin in the configs" {
-  for app in "${CURSOR}" "${CLAUDE}"; do
-    for personal in true false; do
-      servers_of "${app}" "${personal}" >"${BATS_TEST_TMPDIR}/servers.json"
-      run ! grep -E 'bunx|npx|dlx|aubx' "${BATS_TEST_TMPDIR}/servers.json"
-      jq -e 'all(.[]; has("npm") | not) and all(.[] | select(.type == "stdio"); .command | startswith("/"))' \
-        "${BATS_TEST_TMPDIR}/servers.json"
-    done
-  done
-}
-
 @test "GIVEN a personal machine EXPECT no stdio servers" {
-  for app in "${CURSOR}" "${CLAUDE}"; do
-    servers_of "${app}" true | jq -e 'all(.[]; .type != "stdio")'
-  done
+  claude_servers true | jq -e 'all(.[]; .type != "stdio")'
 }
 
 @test "GIVEN a server that isn't pinned EXPECT the render to fail" {
@@ -84,7 +65,7 @@ servers_of() {
     '{"mcp":{"node_major":"lts"}}'
   )
   for override in "${bad[@]}"; do
-    run --separate-stderr render "${CURSOR}" false "${override}"
+    run --separate-stderr render "${CLAUDE}" false "${override}"
     echo "${override}: ${stderr}"
     [[ "${status}" -ne 0 ]] || false
     [[ "${stderr}" == *mcp.toml:* ]] || false

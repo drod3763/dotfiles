@@ -18,8 +18,8 @@ setup() {
 }
 
 # The GitHub MCP auth depends on the profile: personal Macs in account mode read
-# the agent PAT at connect time (the fake op returns it as sk-mock, which must
-# never be rendered), others send the MCP PAT (ghp_mock). These tests run in
+# the agent PAT at connect time, and work Macs the MCP PAT. The fake op returns
+# sk-mock, ghp_mock and ld_mock for the tokens, which must never be rendered. These tests run in
 # account mode, as on a personal Mac.
 render_script() {
   local override_file="${TEST_TMPDIR}/override.json"
@@ -54,7 +54,7 @@ JSON
   [[ "${status}" -eq 0 ]]
   run jq -e '.mcpServers.old == null' "${output_file}"
   [[ "${status}" -eq 0 ]]
-  run jq -e '.mcpServers.github.headers.Authorization == "Bearer ghp_mock"' "${output_file}"
+  run jq -e --arg helper "${HOME}/bin/work-github-mcp-headers" '.mcpServers.github.headersHelper == $helper' "${output_file}"
   [[ "${status}" -eq 0 ]]
 }
 
@@ -64,8 +64,21 @@ JSON
   run env HOME="${TEST_TMPDIR}" bash -c 'printf "%s\n" "not-json" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
 
   [[ "${status}" -eq 0 ]]
-  run jq -e '.mcpServers.github.headers.Authorization == "Bearer ghp_mock"' "${output_file}"
+  run jq -e --arg helper "${HOME}/bin/work-github-mcp-headers" '.mcpServers.github.headersHelper == $helper' "${output_file}"
   [[ "${status}" -eq 0 ]]
+}
+
+@test "GIVEN a work Mac EXPECT wrappers instead of rendered tokens" {
+  output_file="${TEST_TMPDIR}/output.json"
+  run env HOME="${TEST_TMPDIR}" bash -c 'printf "{}\n" | "${0}" >"${1}"' "${RENDERED_SCRIPT}" "${output_file}"
+  [[ "${status}" -eq 0 ]] || false
+
+  run jq -e --arg bin "${HOME}/bin" '.mcpServers
+    | (.github | .headersHelper == "\($bin)/work-github-mcp-headers" and (has("headers") | not))
+    and .launchdarkly == {type: "stdio", command: "\($bin)/work-launchdarkly-mcp", env: {}}' "${output_file}"
+  [[ "${status}" -eq 0 ]] || false
+  run grep -cE 'ghp_mock|ld_mock|sk-mock' "${RENDERED_SCRIPT}"
+  [[ "${output}" == 0 ]]
 }
 
 @test "GIVEN a personal Mac EXPECT the GitHub MCP server reads the agent PAT at connect time" {

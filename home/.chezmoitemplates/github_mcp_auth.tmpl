@@ -3,13 +3,14 @@
   and git do in an agent shell:
   agent  personal Mac in 1Password account mode: the agent PAT, read at
   connect time from ~/.config/gh-agent/token.
-  none   any other personal machine, such as a Mac still bootstrapping with a
-  service account: no GitHub server, since the agent PAT isn't there.
-  pat    work machines: the dedicated MCP PAT. */
+  keychain  work Mac: the dedicated MCP PAT, read at connect time from the login
+  Keychain.
+  none   any other machine, such as a personal Mac still bootstrapping with a
+  service account: no GitHub server, since neither token is there. */
 -}}
-{{- if not .personal -}}
-  pat
-{{- else if and (eq .chezmoi.os "darwin") (eq .chezmoi.config.onepassword.mode "account") -}}
+{{- if and (not .personal) (eq .chezmoi.os "darwin") -}}
+  keychain
+{{- else if and .personal (eq .chezmoi.os "darwin") (eq .chezmoi.config.onepassword.mode "account") -}}
   agent
 {{- else -}}
   none
