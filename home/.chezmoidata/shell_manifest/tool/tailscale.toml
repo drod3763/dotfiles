@@ -12,7 +12,7 @@ brew_cask_name = "tailscale-app"
 # install-system-daemon's points at /usr/local/bin/tailscaled, a formula symlink on Intel Homebrew.
 [package_catalog.packages."tailscale-legacy-sh-brew"]
 os = "mac"
-type = "common"
+type = "personal"
 target_class = "all"
 brew_formula_name = "tailscale"
 when_stat = "/Library/LaunchDaemons/sh.brew.tailscale.plist"
