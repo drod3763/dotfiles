@@ -52,7 +52,10 @@ def main():
         ours.sendall(os.environ["RAW"].encode())
     else:
         ours.sendall(b"%d\n" % len(fields) + b"".join(b"%d\n%s" % (len(f), f) for f in fields))
-    ours.shutdown(socket.SHUT_WR)
+    try:
+        ours.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass  # The launcher has already replied and hung up. The reply is still there.
     reply = b""
     while chunk := ours.recv(65536):
         reply += chunk
