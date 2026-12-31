@@ -152,6 +152,8 @@ expect_caught() {
   expect_caught sandbox personal/settings.json 'del(.sandbox.enabled)' "sandbox.enabled"
   expect_caught sandbox personal/settings.json '.sandbox.excludedCommands += ["git *"]' "excludedCommands: 'git *'"
   expect_caught sandbox personal/settings.json '.sandbox.filesystem.allowWrite += ["~/bin"]' "allowWrite: '~/bin'"
+  expect_caught sandbox personal/settings.json '.sandbox.filesystem.allowWrite += ["~/Projects"]' "allowWrite: '~/Projects'"
+  expect_caught sandbox personal/settings.json '.permissions.additionalDirectories += [$home + "/Projects"]' "additionalDirectories:"
   expect_caught sandbox personal/settings.json '.sandbox.filesystem.denyRead = ["~/other"]' "denyRead: '~/other'"
   expect_caught sandbox personal/settings.json '.sandbox.filesystem.denyWrite |= map(select(endswith("hooks") | not))' "denyWrite:"
   expect_caught sandbox personal/settings.json '.permissions.defaultMode = "bypassPermissions"' "bypassPermissions"

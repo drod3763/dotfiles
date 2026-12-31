@@ -69,7 +69,7 @@ def compare(label, got, want):
 
 
 def expected_allow_write():
-    paths = [f"~/{d}" for d in SANDBOX_DATA["work_dirs"]] + ALLOWED["sandbox"]["extra_allow_write"]
+    paths = [f"~/{d}" for d in SANDBOX_DATA["write_dirs"]] + ALLOWED["sandbox"]["extra_allow_write"]
     if sys.platform == "darwin":
         temp = subprocess.run(
             ["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], check=True, capture_output=True, text=True
@@ -120,6 +120,8 @@ def hook_problem(command, writable):
 def hooks(profile):
     settings = load(profile, "settings.json")
     writable = settings["sandbox"]["filesystem"]["allowWrite"] + expected_allow_write()
+    # A session writes the project it starts in, whichever that is.
+    writable += [f"~/{d}" for d in SANDBOX_DATA["work_dirs"]]
     for event, groups in settings.get("hooks", {}).items():
         for group in groups:
             for hook in group["hooks"]:
@@ -161,6 +163,9 @@ def sandbox(profile):
                 yield f"sandbox.filesystem.denyWrite: {path!r} is missing"
 
     permissions = settings.get("permissions", {})
+    # Sandboxed commands can write these as well.
+    yield from compare("permissions.additionalDirectories", permissions.get("additionalDirectories"),
+                       [f"{HOME}/{d}" for d in SANDBOX_DATA["write_dirs"]])
     if permissions.get("defaultMode") == "bypassPermissions":
         yield "permissions.defaultMode is bypassPermissions"
     lists = {

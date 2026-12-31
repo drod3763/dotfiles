@@ -16,7 +16,7 @@ excluded_commands = [
   # The Codex review runner, from the installed plugin.
   "node ~/.config/claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/review.mjs run *",
 ]
-# Writable paths on top of agent_sandbox.work_dirs.
+# Writable paths on top of agent_sandbox.write_dirs.
 extra_allow_write = ["~/.config/chezmoi/chezmoi-agent.toml"]
 # The same on macOS only. "<darwin-user-temp-dir>" is the user's temp folder,
 # from getconf DARWIN_USER_TEMP_DIR.

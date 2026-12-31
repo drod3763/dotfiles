@@ -223,7 +223,9 @@ write_moshi_live() {
     # The write block would remove EnterWorktree; the session guard limits
     # file-tool writes instead.
     and (.permissions | has("blockWritesOutsideWorkingDirectories") | not)
-    and .permissions.additionalDirectories == [$home + "/Projects"]
+    and .permissions.additionalDirectories == [$home + "/Projects/.agent-clones"]
+    and (.sandbox.filesystem.allowRead | index("~/Projects") != null)
+    and (.sandbox.filesystem.allowWrite | index("~/Projects") == null)
     and (.sandbox.filesystem.allowRead | index($source) != null)
     and (.sandbox.filesystem.allowWrite | index($source) == null)
     and (.sandbox.filesystem.allowRead | index("~/.zshenv") != null)

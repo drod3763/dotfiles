@@ -6,6 +6,13 @@
 # Where agents work: readable everywhere, writable where each tool allows.
 work_dirs = ["Projects"]
 
+# What Claude Code outside nono may write besides the folder it starts in.
+# Working on another branch takes a clone, which is a start folder of its own,
+# so a session doesn't need the rest of work_dirs. An orchestrator that isn't in
+# nono yet still sets up its workers' clones here. Drop it once they all run
+# through agent-launch, where stek makes the clones.
+write_dirs = ["Projects/.agent-clones"]
+
 # Read-only paths agent shells and toolchains need. The templates add the live
 # chezmoi source (chezmoi's working tree, wherever its config puts it) too:
 # real chezmoi runs its hooks outside any sandbox, so agents only read it and

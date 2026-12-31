@@ -47,9 +47,9 @@ render_settings() {
   [[ ${output} == *"/.config/claude/statusline.sh" ]]
 }
 
-@test "GIVEN both settings EXPECT they differ only in the sandbox block, the hooks and the status line" {
+@test "GIVEN both settings EXPECT they differ only in the sandbox block, the extra folders, the hooks and the status line" {
   run --separate-stderr jq -n --slurpfile a "${TMP}/agent.json" --slurpfile u "${TMP}/user.json" '
-    def strip: del(.sandbox, .statusLine, .hooks.PostToolUse, .hooks.PreToolUse);
+    def strip: del(.sandbox, .permissions.additionalDirectories, .statusLine, .hooks.PostToolUse, .hooks.PreToolUse);
     ($a[0] | strip) == ($u[0] | strip)'
   [ "${output}" = true ]
 }
