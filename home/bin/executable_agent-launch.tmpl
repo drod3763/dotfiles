@@ -29,6 +29,7 @@ AGENT_DRY_RUN=1 prints nono's overlay profile and command, and starts nothing.
 AGENT_PROBE=<script> runs that script in Claude's place (scripts/agent_probe.sh).
 """
 
+import contextlib
 import fcntl
 import getpass
 import hashlib
@@ -146,6 +147,28 @@ def replace_file(folder, name, data):
         file.write(data)
 
 
+def key(root):
+    """A checkout's name in the state folder."""
+    return re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(root)) + "-" + hashlib.sha256(root.encode()).hexdigest()[:16]
+
+
+@contextlib.contextmanager
+def setup_lock(main):
+    """Held from before stek makes a clone of `main` until its mise configs
+    have been compared, because stek lists the clone as ready in between.
+    Every worker of that repository takes it once before it starts."""
+    folder = state_dir("locks")
+    try:
+        fd = os.open(f"setup-{key(main)}", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+    finally:
+        os.close(folder)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 # --- stek ---
 
 
@@ -188,16 +211,17 @@ def check_identity(entry):
 
 
 class Session:
-    def __init__(self, role, root, workers=True, prompt=None, token=""):
+    def __init__(self, role, root, main=None, workers=True, prompt=None, token=""):
         # The paths go into Seatbelt rules, and nono expands variables in a
         # profile, so such characters are refused rather than escaped.
         if re.search(r'["\\$*\x00-\x1f\x7f]', root):
             raise Refused(f"the path {root!r} has a character in it that the launcher doesn't support.")
         self.role, self.root, self.workers, self.prompt, self.token = role, root, workers, prompt, token
+        self.main = main or root
         self.id = secrets.token_hex(4)
         self.name = f"agent-{role}-{self.id}"
         self.run_dir = f"{STATE}/run/{self.id}"
-        self.key = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(root)) + "-" + hashlib.sha256(root.encode()).hexdigest()[:16]
+        self.key = key(root)
         self.checkout_dir = f"{STATE}/checkouts/{self.key}"
         self.remove = threading.Event()
         self.locks = []
@@ -304,6 +328,9 @@ class Session:
                 raise Refused("another session is cleaning up. Try again.")
         finally:
             os.close(locks)
+        if self.role == WORKER:
+            with setup_lock(self.main):
+                pass
         os.close(state_dir("run", self.id, "tmp"))
         checkout = state_dir("checkouts", self.key)
         try:
@@ -414,16 +441,18 @@ class Session:
         )
 
     def new_clone(self, branch):
-        done = stek(self.root, "switch", "-c", "--no-cd", "--json", "--", branch)
-        if done.returncode:
-            return done.returncode, b"", done.stderr
-        path = json.loads(done.stdout)["path"]
-        # No session can write the clone yet, so what's compared with the main
-        # checkout here is also what gets trusted.
-        trusted = subprocess.run(
-            [MISE_TRUST, "--clone", self.root, path], cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=120
-        )
-        return 0, path.encode() + b"\n", done.stderr + trusted.stderr
+        with setup_lock(self.root):
+            done = stek(self.root, "switch", "-c", "--no-cd", "--json", "--", branch)
+            if done.returncode:
+                return done.returncode, b"", done.stderr
+            clone, notes = json.loads(done.stdout), done.stderr
+            if clone.get("created") is True:
+                # No session can write the clone before the lock is free, so
+                # what's compared with the main checkout is what gets trusted.
+                notes += subprocess.run(
+                    [MISE_TRUST, "--clone", self.root, clone["path"]], cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=120
+                ).stderr
+        return 0, clone["path"].encode() + b"\n", notes
 
     def start_worker(self, branch, prompt):
         clones = [c for c in stek_clones(self.root) if c["branch"] == branch and c["main"] == self.root]
@@ -539,7 +568,7 @@ def run_worker():
     """`agent-launch --worker`, which start_worker runs with its order on stdin."""
     order = json.load(sys.stdin)
     root = order["clone"]["path"]
-    with Session(WORKER, root, token=order["token"]) as session:
+    with Session(WORKER, root, main=order["clone"]["main"], token=order["token"]) as session:
         # Nobody may be there to approve a plan, which the managed settings
         # start with. Auto mode still checks each call, inside nono.
         command = session.command(["--permission-mode", "auto", "--", order["prompt"]], detached=True)
@@ -592,7 +621,7 @@ def locate():
     for clone in clones:
         if under(cwd, resolve(clone["path"])):
             check_identity(clone)
-            return WORKER, clone["path"]
+            return WORKER, clone["path"], clone["main"]
     root = cwd
     while not os.path.isdir(f"{root}/.git"):
         root = os.path.dirname(root)
@@ -600,7 +629,7 @@ def locate():
             raise Refused(f"{cwd} isn't in a main checkout.")
     if any(clone["main"] != root for clone in clones):
         raise Refused(f"{root} isn't the main checkout that stek knows, {clones[0]['main']}.")
-    return ORCHESTRATOR, root
+    return ORCHESTRATOR, root, root
 
 
 def approved():
@@ -641,7 +670,7 @@ def ask(question):
 
 
 def start(args):
-    role, root = locate()
+    role, root, main = locate()
     if os.environ.get("AGENT_DRY_RUN"):
         session = Session(role, root)
         print(json.dumps(session.overlay(), indent=2))
@@ -653,7 +682,7 @@ def start(args):
     if sys.stdin.isatty() and not os.environ.get("OP_SERVICE_ACCOUNT_TOKEN"):
         # Kept in memory and nono's environment only.
         token = getpass.getpass("1Password service account token (Enter to use the 1Password app): ")
-    with Session(role, root, workers=workers, token=token) as session:
+    with Session(role, root, main=main, workers=workers, token=token) as session:
         child = subprocess.Popen(session.command(args), cwd="/", env=session.environment())
         # Ctrl-C is for Claude. A handler, unlike SIG_IGN, isn't inherited.
         signal.signal(signal.SIGINT, lambda *_: None)

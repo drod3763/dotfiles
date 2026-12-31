@@ -62,7 +62,7 @@ if [[ -e ${FAKE}/stek-fails ]]; then
 fi
 case "$1" in
 list) if [[ ${2:-} == --json ]]; then cat "${FAKE}/clones.json"; else echo "the list"; fi ;;
-switch) printf '{"branch":"%s","path":"%s","main":"%s","device":1,"inode":2,"created":true}\n' "$6" "${FAKE}/home/Projects/.clones/app.clones/new.clone" "$(pwd -P)" ;;
+switch) printf '{"branch":"%s","path":"%s","main":"%s","device":1,"inode":2,"created":%s}\n' "$6" "${FAKE}/home/Projects/.clones/app.clones/new.clone" "$(pwd -P)" "${CREATED:-true}" ;;
 *) echo "done $1" ;;
 esac
 STEK
@@ -84,6 +84,7 @@ NONO
   cat >"${FAKE_HOME}/bin/mise-trust-checkouts" <<'MISE'
 #!/bin/bash
 printf 'mise-trust %s %s\n' "$(pwd -P)" "$(IFS='|'; echo "$*")" >>"${FAKE}/calls.log"
+[[ ! -e ${FAKE}/slow-trust ]] || { sleep 3; echo "mise-trust done" >>"${FAKE}/calls.log"; }
 MISE
   chmod +x "${FAKE}/bin/"* "${FAKE_HOME}/bin/mise-trust-checkouts"
   : >"${FAKE}/calls.log"
@@ -343,6 +344,29 @@ ARGS
   [ "$(calls mise-trust)" = "mise-trust / --clone|${APP}|${FAKE_HOME}/Projects/.clones/app.clones/new.clone" ]
   run request orchestrator "${APP}" "${APP}" stek list
   [ "$(calls mise-trust | wc -l)" -eq 1 ]
+}
+
+@test "GIVEN a clone that stek didn't just make EXPECT nothing in it is trusted" {
+  CREATED=false run request orchestrator "${APP}" "${APP}" stek switch -c new
+  [ "${status}" -eq 0 ]
+  [ -z "$(calls mise-trust)" ]
+}
+
+# stek lists a new clone as ready before its configs have been compared.
+@test "GIVEN a clone still being trusted EXPECT a worker waits, from another launcher too" {
+  : >"${FAKE}/slow-trust"
+  request orchestrator "${APP}" "${APP}" stek switch -c new >/dev/null &
+  local setup=$! i
+  for ((i = 0; i < 200; i++)); do
+    [[ -z $(calls mise-trust) ]] || break
+    sleep 0.05
+  done
+  run request orchestrator "${APP}" "${APP}" agent-worker feat "do it"
+  wait "${setup}"
+  cat "${FAKE}/calls.log"
+  [ "${status}" -eq 0 ]
+  run grep -E '^(mise-trust done|nono / run)' "${FAKE}/calls.log"
+  [[ ${lines[0]} == "mise-trust done" && ${lines[1]} == "nono / run"* ]] || false
 }
 
 @test "GIVEN a stek that fails EXPECT its status and message reach the agent" {
