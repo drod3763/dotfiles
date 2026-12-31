@@ -19,8 +19,10 @@
   "permissions": {
     "defaultMode": "plan",
     "blockReadsOutsideWorkingDirectories": true,
+{{- /* Claude Code lets sandboxed commands write these folders too, not just
+      read them, so outside nono the list can't be wider than allowWrite. */}}
     "additionalDirectories": [
-{{- range $i, $dir := .agent_sandbox.work_dirs }}
+{{- range $i, $dir := ternary .agent_sandbox.work_dirs .agent_sandbox.write_dirs $agent }}
       {{- if $i }},{{ end }}
       {{ joinPath $.chezmoi.homeDir $dir | toJson }}
 {{- end }}
@@ -108,8 +110,10 @@
 {{- end }}
       ],
       "allowWrite": [
-        "~/.config/chezmoi/chezmoi-agent.toml",
-        "~/Projects"
+        "~/.config/chezmoi/chezmoi-agent.toml"
+{{- range .agent_sandbox.write_dirs }},
+        {{ printf "~/%s" . | toJson }}
+{{- end }}
 {{- if eq .chezmoi.os "darwin" }},
         "~/Library/Caches/treefmt",
         {{ output "getconf" "DARWIN_USER_TEMP_DIR" | trim | toJson }}

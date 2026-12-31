@@ -5,8 +5,9 @@
   per-project tables) is kept.
 
   Every repo's worktrees go under ~/Projects, including repos that live
-  elsewhere (like this chezmoi source), so the Claude Code Bash sandbox can
-  write to them (allowWrite covers ~/Projects).
+  elsewhere (like this chezmoi source), where the session guard lets
+  Claude run. Its Bash sandbox writes only the folder a session starts in, so
+  create a worktree yourself and start Claude in it.
 
   For this dotfiles repo only, a pre-start hook copies node_modules from the
   main checkout into each new worktree with `wt step copy-ignored`, so
