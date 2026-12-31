@@ -303,10 +303,9 @@ class Session:
         env = dict(os.environ)
         # macOS shells export it empty, which nono takes for a folder.
         env.pop("XDG_RUNTIME_DIR", None)
-        # A relative entry would find programs in the clone. The chezmoi shim
-        # goes first, as ~/.zshenv puts it.
+        # The chezmoi shim goes first, as ~/.zshenv puts it.
         shims = f"{HOME}/.local/shims"
-        entries = [p for p in env.get("PATH", "").split(":") if p.startswith("/") and p != shims]
+        entries = [p for p in env["PATH"].split(":") if p != shims]
         env["PATH"] = ":".join([shims, *entries])
         if self.token:
             env["OP_SERVICE_ACCOUNT_TOKEN"] = self.token
@@ -755,6 +754,10 @@ def start(args):
 
 
 def main(args):
+    # Everything started from here runs outside the sandbox, and finds git, mise
+    # and more by name. A folder that agents can write mustn't be in the way.
+    entries = [p for p in os.environ.get("PATH", "").split(":") if p.startswith("/")]
+    os.environ["PATH"] = ":".join(p for p in entries if not (in_work_dirs(resolve(p)) or under(resolve(p), STATE)))
     if args == ["--worker"]:
         return run_worker()
     if args[:1] == ["claude"]:

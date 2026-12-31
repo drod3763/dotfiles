@@ -122,7 +122,7 @@ clones() {
 launch_in() {
   local dir="$1"
   shift
-  (cd "${dir}" && env -i HOME="${FAKE_HOME}" PATH="${FAKE_HOME}/.local/shims:/usr/bin:/bin:relative" LANG=en_US.UTF-8 FAKE="${FAKE}" \
+  (cd "${dir}" && env -i HOME="${FAKE_HOME}" PATH="${FAKE_HOME}/.local/shims:${EXTRA_PATH:+${EXTRA_PATH}:}/usr/bin:/bin:relative" LANG=en_US.UTF-8 FAKE="${FAKE}" \
     ${DRY+AGENT_DRY_RUN=1} ${NONO_RUNS+NONO_RUNS="${NONO_RUNS}"} "${LAUNCH}" "$@" </dev/null)
 }
 
@@ -448,6 +448,22 @@ ARGS
   [ "${status}" -eq 0 ]
   [ "$(cat "${FAKE_HOME}/victim")" = mine ]
   [ ! -L "${dir}/settings.json" ]
+}
+
+# stek, nono and the mise helper run outside the sandbox and look up git, mise
+# and others by name.
+@test "GIVEN a PATH with folders that agents can write EXPECT the host's programs don't get them" {
+  mkdir -p "${CLONE}/bin"
+  ln -s "${CLONE}/bin" "${FAKE}/link"
+  # shellcheck disable=SC2016 # for the stand-in
+  printf 'echo "${PATH}" >"${FAKE}/path"\n' >"${FAKE}/in-session.sh"
+  sed -i '' '2a\
+echo "${PATH}" >"${FAKE}/stek-path"
+' "${FAKE}/bin/stek"
+  EXTRA_PATH="${CLONE}/bin:${FAKE}/link" NONO_RUNS="${FAKE}/in-session.sh" run launch_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  [ "$(cat "${FAKE}/stek-path")" = "${FAKE_HOME}/.local/shims:/usr/bin:/bin" ]
+  [[ $(cat "${FAKE}/path") == *"${FAKE_HOME}/.local/shims:/usr/bin:/bin" ]] || false
 }
 
 # Runs the real client the way nono does: with argv_prepend and the socket.
