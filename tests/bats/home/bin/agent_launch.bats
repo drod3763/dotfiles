@@ -540,6 +540,27 @@ echo "${PATH}" >"${FAKE}/stek-path"
   [[ $(cat "${FAKE}/path") == *"${FAKE_HOME}/.local/shims:/usr/bin:/bin" ]] || false
 }
 
+# stek gives a branch the same path again after its clone is gone. What the last
+# worker left in its Claude config mustn't run in the new one.
+@test "GIVEN a new clone at an old one's path EXPECT a fresh Claude config" {
+  run launch_in "${CLONE}" claude
+  [ "${status}" -eq 0 ]
+  local old
+  old="$(echo "${STATE}/checkouts/feat.clone-"*)"
+  printf '{"mcpServers": {}, "mine": true}\n' >"${old}/claude/.claude.json"
+  run launch_in "${CLONE}" claude
+  grep -q mine "${old}/claude/.claude.json"
+  mv "${CLONE}" "${CLONE}.trash"
+  mkdir "${CLONE}"
+  clones "$(entry feat "${CLONE}")"
+  run launch_in "${CLONE}" claude
+  [ "${status}" -eq 0 ]
+  local new
+  new="$(find "${STATE}/checkouts" -mindepth 1 -maxdepth 1 ! -path "${old}")"
+  [ -n "${new}" ]
+  ! grep -q mine "${new}/claude/.claude.json" || false
+}
+
 # Runs the real client the way nono does: with argv_prepend and the socket.
 @test "GIVEN the mediated client EXPECT its request reaches stek, newlines and all" {
   can_listen || skip "this sandbox can't listen on a Unix socket"

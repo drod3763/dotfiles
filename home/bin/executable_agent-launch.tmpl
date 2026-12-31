@@ -222,7 +222,13 @@ class Session:
         self.name = f"agent-{role}-{self.id}"
         self.run_dir = f"{STATE}/run/{self.id}"
         self.key = key(root)
-        self.checkout_dir = f"{STATE}/checkouts/{self.key}"
+        # stek's own numbers for a clone, not another look at the path.
+        info = None if clone else os.stat(root)
+        self.identity = (clone["device"], clone["inode"]) if clone else (info.st_dev, info.st_ino)
+        # A new clone at an old one's path isn't the same checkout. The device
+        # stays out of it, because its number can change with a restart.
+        self.state_key = f"{self.key}-{self.identity[1]}"
+        self.checkout_dir = f"{STATE}/checkouts/{self.state_key}"
         self.remove = threading.Event()
         self.locks = []
 
@@ -287,8 +293,6 @@ class Session:
         }
 
     def command(self, args, detached=False):
-        # stek's own numbers for a clone, not another look at the path.
-        found = (self.clone["device"], self.clone["inode"]) if self.clone else (os.stat(self.root).st_dev, os.stat(self.root).st_ino)
         # nono is the sandbox, and macOS sandboxes don't nest.
         agent = ["claude", "--settings", '{"sandbox":{"enabled":false}}']
         if os.environ.get("AGENT_PROBE") and not detached:
@@ -298,7 +302,7 @@ class Session:
             "--name", self.name, "--workdir", self.root,
             "--trust-proxy-ca", "--proxy-ca-validity", str(CA_VALIDITY_DAYS),
             *(["--detached"] if detached else []),
-            "--", SESSION_ENV, self.root, "%d:%d" % found, *agent, *args,
+            "--", SESSION_ENV, self.root, "%d:%d" % self.identity, *agent, *args,
         ]  # fmt: skip
 
     def environment(self):
@@ -341,7 +345,7 @@ class Session:
             with setup_lock(self.clone["main"]):
                 pass
         os.close(state_dir("run", self.id, "tmp"))
-        checkout = state_dir("checkouts", self.key)
+        checkout = state_dir("checkouts", self.state_key)
         try:
             self.seed(checkout)
         finally:
