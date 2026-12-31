@@ -1,7 +1,6 @@
 # `agent claude [args...]` starts Claude inside a nono sandbox, in a repository
 # that you added to stek (Agent Force Field phase 2). ~/bin/agent-launch does
-# the work and says what a session may do. `agent-undo` puts back what the last
-# session changed, after showing it to you.
+# the work and says what a session may do.
 
 [shell_manifest.entries.agent-launch]
 priority = 240
@@ -17,10 +16,6 @@ when_tool = "nono"
 [shell_manifest.entries.agent-launch.aliases.agent]
 kind = "literal"
 value = "~/bin/agent-launch"
-
-[shell_manifest.entries.agent-launch.aliases.agent-undo]
-kind = "literal"
-value = "~/bin/agent-launch undo"
 
 # `claude` means the sandboxed one only once stek is there, because sessions
 # need its clones. Interactive shells only: zsh doesn't expand aliases in

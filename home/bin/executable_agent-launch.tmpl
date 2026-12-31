@@ -2,7 +2,6 @@
 """Starts Claude inside nono, and does the few things its session may ask of the host.
 
   agent-launch claude [args...]   start a session in the current folder
-  agent-launch undo               put back what the last session changed
 
 (`agent` is a shell alias for this, see shell_manifest/tool/agent-launch.toml.)
 
@@ -296,7 +295,6 @@ class Session:
             program(NONO, "nono"), "run", "-p", f"{self.run_dir}/overlay.json",
             "--name", self.name, "--workdir", self.root,
             "--trust-proxy-ca", "--proxy-ca-validity", str(CA_VALIDITY_DAYS),
-            "--rollback", "--no-rollback-prompt", "--audit-integrity",
             *(["--detached"] if detached else []),
             "--", SESSION_ENV, self.root, f"{found.st_dev}:{found.st_ino}", *agent, *args,
         ]  # fmt: skip
@@ -756,40 +754,12 @@ def start(args):
     return status if status >= 0 else 128 - status
 
 
-def undo():
-    nono = program(NONO, "nono")
-    listed = subprocess.run([nono, "rollback", "list", "--json"], cwd="/", stdin=subprocess.DEVNULL, capture_output=True)
-    sessions = json.loads(listed.stdout or b"[]") if listed.returncode == 0 else []
-    sessions = [s for s in sessions if SESSION_ENV in s["command"]]
-    if not sessions:
-        raise Refused("nono has no recovery point of an agent session.")
-    last = max(sessions, key=lambda s: s["started"])
-    if last["is_alive"]:
-        raise Refused("the last agent session still runs. End it first.")
-    # Without --snapshot, nono goes to the session's end instead of its start.
-    restore = [nono, "rollback", "restore", last["session_id"], "--snapshot", "0"]
-    preview = subprocess.run([*restore, "--dry-run"], cwd="/", stdin=subprocess.DEVNULL)
-    if preview.returncode:
-        return preview.returncode
-    print(
-        "\nagent: this puts every file above back to how it was when the session started. Files listed as deleted are gone\n"
-        "for good. That includes files that git ignores, such as a copied .env, even if they're older than the session,\n"
-        "because nono doesn't save those. It doesn't change .git, so commits stay.",
-        file=sys.stderr,
-    )
-    if ask("Type yes to go ahead: ") != "yes":
-        return 1
-    return subprocess.run(restore, cwd="/", stdin=subprocess.DEVNULL).returncode
-
-
 def main(args):
     if args == ["--worker"]:
         return run_worker()
-    if args == ["undo"]:
-        return undo()
     if args[:1] == ["claude"]:
         return start(args[1:])
-    print("usage: agent claude [args...]\n       agent undo", file=sys.stderr)
+    print("usage: agent claude [args...]", file=sys.stderr)
     return 2
 
 

@@ -94,7 +94,6 @@ ps)
   kill -0 "$(jq '.[0].supervisor_pid' "${FAKE}/ps.json")" 2>/dev/null || status=exited
   jq --arg status "${status}" '.[0].status = $status' "${FAKE}/ps.json"
   ;;
-rollback) [[ $2 != list ]] || cat "${FAKE}/rollbacks.json" ;;
 esac
 NONO
   cat >"${FAKE_HOME}/bin/mise-trust-checkouts" <<'MISE'
@@ -196,9 +195,8 @@ calls() {
   [ "${status}" -eq 0 ]
 }
 
-@test "GIVEN any session EXPECT a recovery point and a record of changed files" {
+@test "GIVEN any session EXPECT the CA flags, and the session env first" {
   dry_run "${CLONE}" claude
-  [[ ${COMMAND} == *" --rollback --no-rollback-prompt --audit-integrity "* ]] || false
   [[ ${COMMAND} == *"--trust-proxy-ca --proxy-ca-validity 90"* ]] || false
   [[ ${COMMAND} == *"${FAKE_HOME}/bin/agent-session-env ${CLONE} "*':'*' claude --settings '* ]] || false
 }
@@ -520,33 +518,6 @@ SESSION
   run launch_in "${CLONE}" claude
   [ "${status}" -eq 1 ]
   [[ $(calls nono) != *"run|"* ]] || false
-}
-
-rollbacks() {
-  jq -n --arg env "${FAKE_HOME}/bin/agent-session-env" --argjson alive "$1" '[
-    {session_id: "other", started: "2026-12-30T09:00:00Z", command: ["make"], is_alive: false},
-    {session_id: "old", started: "2026-12-30T07:00:00Z", command: [$env, "/x"], is_alive: false},
-    {session_id: "last", started: "2026-12-30T08:00:00Z", command: [$env, "/x"], is_alive: $alive}]' >"${FAKE}/rollbacks.json"
-}
-
-# nono's restore goes to the final snapshot unless told otherwise, and deletes
-# files git ignores, which it never saved.
-@test "GIVEN agent-launch undo EXPECT a preview of the last agent session's start, and no change without a yes" {
-  rollbacks false
-  run launch_in "${APP}" undo
-  [ "${status}" -eq 1 ]
-  [[ ${output} == *"git ignores"* ]] || false
-  [ "$(calls nono | tail -1)" = "nono / rollback|restore|last|--snapshot|0|--dry-run" ]
-  run bash -c "cd '${APP}' && printf 'yes\n' | env -i HOME='${FAKE_HOME}' PATH=/usr/bin:/bin FAKE='${FAKE}' '${LAUNCH}' undo"
-  [ "${status}" -eq 0 ]
-  [ "$(calls nono | tail -1)" = "nono / rollback|restore|last|--snapshot|0" ]
-}
-
-@test "GIVEN the last agent session still running EXPECT undo refuses" {
-  rollbacks true
-  run launch_in "${APP}" undo
-  [ "${status}" -eq 1 ]
-  [[ $(calls nono) != *restore* ]] || false
 }
 
 @test "GIVEN nono EXPECT it accepts the overlay" {

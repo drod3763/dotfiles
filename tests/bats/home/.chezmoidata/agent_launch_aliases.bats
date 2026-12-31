@@ -26,11 +26,11 @@ aliases() {
   grep agent-launch "${TMP}/aliases" || true
 }
 
-@test "GIVEN nono and stek on a personal Mac EXPECT agent, agent-undo and claude" {
+@test "GIVEN nono and stek on a personal Mac EXPECT agent and claude" {
   [[ "$(uname -s)" == Darwin ]] || skip "macOS only"
   run aliases true nono stek
   [ "${status}" -eq 0 ]
-  [ "${#lines[@]}" -eq 3 ]
+  [ "${#lines[@]}" -eq 2 ]
   [[ ${output} == *"alias claude='~/bin/agent-launch claude'"* ]] || false
 }
 
@@ -38,7 +38,7 @@ aliases() {
 @test "GIVEN no stek EXPECT claude stays the real program" {
   [[ "$(uname -s)" == Darwin ]] || skip "macOS only"
   run aliases true nono
-  [ "${#lines[@]}" -eq 2 ]
+  [ "${#lines[@]}" -eq 1 ]
   [[ ${output} != *"alias claude="* ]] || false
 }
 
