@@ -1,0 +1,39 @@
+# `agent claude [args...]` starts Claude inside a nono sandbox, in a repository
+# that you added to stek (Agent Force Field phase 2). ~/bin/agent-launch does
+# the work and says what a session may do. `agent-undo` puts back what the last
+# session changed, after showing it to you.
+
+[shell_manifest.entries.agent-launch]
+priority = 240
+
+# chezmoi renders the claude-agent profile only on personal Macs in 1Password
+# account mode (nono_agent_enabled.tmpl). On work Macs none of this exists.
+[shell_manifest.entries.agent-launch.rules]
+when_os = ["darwin"]
+when_personal = "true"
+when_shell = ["zsh"]
+when_tool = "nono"
+
+[shell_manifest.entries.agent-launch.aliases.agent]
+kind = "literal"
+value = "~/bin/agent-launch"
+
+[shell_manifest.entries.agent-launch.aliases.agent-undo]
+kind = "literal"
+value = "~/bin/agent-launch undo"
+
+# `claude` means the sandboxed one only once stek is there, because sessions
+# need its clones. Interactive shells only: zsh doesn't expand aliases in
+# scripts, and `command claude` always reaches the real program.
+[shell_manifest.entries.agent-launch-claude]
+priority = 241
+
+[shell_manifest.entries.agent-launch-claude.rules]
+when_os = ["darwin"]
+when_personal = "true"
+when_shell = ["zsh"]
+when_tools_all = ["nono", "stek"]
+
+[shell_manifest.entries.agent-launch-claude.aliases.claude]
+kind = "literal"
+value = "~/bin/agent-launch claude"

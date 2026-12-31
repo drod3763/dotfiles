@@ -1,0 +1,45 @@
+#!/bin/zsh -f
+# What `stek` and `agent-worker` are inside an agent's nono session. nono starts
+# it in their place, in a sandbox of its own, with the command's name first
+# (argv_prepend) and a socket that only it may use. It sends its folder, the
+# name and the arguments to agent-launch outside the sandbox, which decides,
+# and prints the answer.
+#
+# It's zsh because nono's command sandbox has few programs, and zsh can open a
+# Unix socket by itself.
+emulate -R zsh
+# Lengths are in bytes.
+setopt no_multibyte
+zmodload zsh/net/socket zsh/system || exit 1
+
+if [[ -z ${AGENT_LAUNCH_SOCKET:-} ]] || ! zsocket "${AGENT_LAUNCH_SOCKET}" 2>/dev/null; then
+  print -ru2 -- "${1:-agent-request}: works only in a session that \`agent claude\` started, while it runs."
+  exit 1
+fi
+integer fd=REPLY
+local field reply chunk
+
+{
+  print -r -- $(($# + 1))
+  for field in "$(pwd -P)" "$@"; do
+    print -rn -- "${#field}"$'\n'"${field}"
+  done
+} >&${fd}
+
+while sysread -i ${fd} chunk; do
+  reply+="${chunk}"
+done
+
+# <status>\n<length of stdout>\n<stdout><stderr>
+integer code=1 size=0
+if [[ ${reply} != <->$'\n'<->$'\n'* ]]; then
+  print -ru2 -- "$1: agent-launch didn't answer."
+  exit 1
+fi
+code=${reply%%$'\n'*}
+reply="${reply#*$'\n'}"
+size=${reply%%$'\n'*}
+reply="${reply#*$'\n'}"
+print -rn -- "${reply[1,size]}"
+print -rnu2 -- "${reply[size + 1,-1]}"
+exit ${code}
