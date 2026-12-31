@@ -319,7 +319,6 @@ class Session:
     def __enter__(self):
         for name in ("run", "checkouts", "locks"):
             os.close(state_dir(name))
-        sweep()
         locks = state_dir("locks")
         try:
             if self.role == WORKER and not self.lock(locks, self.key):
@@ -328,6 +327,17 @@ class Session:
                 raise Refused("another session is cleaning up. Try again.")
         finally:
             os.close(locks)
+        try:
+            live = [r for r in agent_sessions() if r["status"] != "exited"]
+        except Refused:
+            if self.role == WORKER:
+                raise
+        else:
+            sweep([r["name"] for r in live])
+            # Its lock went away with its launcher.
+            for record in live:
+                if self.role == WORKER and record["command"][1:2] == [self.root]:
+                    raise Refused(f"a session whose launcher is gone still runs in {self.root}. End it with `nono stop {record['session_id']}`.")
         if self.role == WORKER:
             with setup_lock(self.main):
                 pass
@@ -482,6 +492,41 @@ class Session:
         self.remove.set()
         return 0, b"The clone goes to stek's trash as soon as this session has ended.\n", b""
 
+    def wait(self, grace, report):
+        """Returns once nono's record says that the session has ended, because
+        its folders and lock are free from then on. Without a record it waits
+        `grace` seconds for one. Calls `report` once with the running session's
+        record, or with None if nono can't be asked."""
+        record, since = None, time.monotonic()
+        while True:
+            try:
+                records = [r for r in agent_sessions() if r["name"] == self.name]
+            except Refused:
+                if report and time.monotonic() - since > 30:
+                    report(None)
+                    report = None
+            else:
+                record = records[0] if records else None
+                if record is None and time.monotonic() - since >= grace:
+                    return
+                if record and record["status"] == "exited":
+                    return
+                if record and report:
+                    report(record)
+                    report = None
+            # Asks nono again when the process is gone, and now and then in
+            # case another one has its number.
+            again = time.monotonic() + (60 if record else 1)
+            while time.monotonic() < again:
+                if self.remove.wait(1):
+                    # Leaves the agent's call time to print the reply.
+                    time.sleep(2)
+                    if record:
+                        subprocess.run([program(NONO, "nono"), "stop", record["session_id"]], cwd="/", stdin=subprocess.DEVNULL, capture_output=True)
+                    break
+                if record and not is_alive(record["supervisor_pid"]):
+                    break
+
     def after_exit(self):
         """stek refuses to remove a clone that a program runs in, and a
         worker's own Claude does. So the removal comes after it."""
@@ -529,10 +574,13 @@ def log(text):
         os.close(folder)
 
 
-def sweep():
-    """Deletes the folders of sessions whose launcher was killed."""
+def sweep(live):
+    """Deletes the folders of sessions whose launcher was killed, unless the
+    session itself (its nono name is in `live`) still runs."""
     for name in os.listdir(f"{STATE}/run"):
         lock = f"{STATE}/locks/run-{name}"
+        if any(n.endswith(f"-{name}") for n in live):
+            continue
         try:
             fd = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
         except FileNotFoundError:
@@ -547,11 +595,18 @@ def sweep():
             os.close(fd)
 
 
-def running(name):
-    """nono's record of a running session."""
-    done = subprocess.run([program(NONO, "nono"), "ps", "--json"], cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-    records = json.loads(done.stdout or b"[]") if done.returncode == 0 else []
-    return next((r for r in records if r.get("name") == name), None)
+def agent_sessions():
+    """nono's records of agent sessions. It keeps those that ended, so a session
+    without a record isn't known to have ended."""
+    try:
+        done = subprocess.run(
+            [program(NONO, "nono"), "ps", "--all", "--json"], cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=60
+        )
+        if done.returncode == 0:
+            return [r for r in json.loads(done.stdout) if r["command"][:1] == [SESSION_ENV]]
+    except (subprocess.TimeoutExpired, ValueError):
+        pass
+    raise Refused("nono can't say which sessions run. See `nono ps`.")
 
 
 def is_alive(pid):
@@ -574,27 +629,30 @@ def run_worker():
         command = session.command(["--permission-mode", "auto", "--", order["prompt"]], detached=True)
         # The last look before nono opens the path. agent-session-env looks again inside.
         check_identity(order["clone"])
-        done = subprocess.run(
-            command, cwd="/", env=session.environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300
-        )
-        record = running(session.name) if done.returncode == 0 else None
-        if not record:
-            raise Refused(done.stdout.decode(errors="replace").strip() or "nono's session ended right away.")
         try:
-            print(f"started\nA worker runs in {root}. The user can watch it with: nono attach {record['session_id']}", flush=True)
-        except OSError:
-            pass  # The orchestrator is gone. Its worker still needs this program.
-        # Tells start_worker that this is all.
-        null = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(null, 1)
-        os.dup2(null, 2)
-        while is_alive(record["supervisor_pid"]):
-            if session.remove.wait(1):
-                # Leaves the agent's call time to print the reply.
-                time.sleep(2)
-                subprocess.run([command[0], "stop", record["session_id"]], cwd="/", stdin=subprocess.DEVNULL, capture_output=True)
-                while is_alive(record["supervisor_pid"]):
-                    time.sleep(0.5)
+            done = subprocess.run(
+                command, cwd="/", env=session.environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300
+            )
+            failed, text = done.returncode != 0, done.stdout.decode(errors="replace").strip()
+        except subprocess.TimeoutExpired:
+            failed, text = False, "nono took more than 5 minutes."
+        reported = []
+
+        def report(record):
+            watch = f"nono attach {record['session_id']}" if record else f"nono attach {session.name}"
+            reported.append(record)
+            try:
+                print(f"started\nA worker runs in {root}. The user can watch it with: {watch}", flush=True)
+            except OSError:
+                pass  # The orchestrator is gone. Its worker still needs this program.
+            # Tells start_worker that this is all.
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, 1)
+            os.dup2(null, 2)
+
+        session.wait(0 if failed else 30, report)
+        if not reported:
+            raise Refused(text or "nono's session ended right away.")
     session.after_exit()
 
 
@@ -690,6 +748,10 @@ def start(args):
         for number in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(number, lambda *_: child.terminate())
         status = child.wait()
+        # Ctrl-C ends this program from here on.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        # `nono detach` ends nono's command, but not the session.
+        session.wait(0, lambda _: print("agent: the session still runs in the background. Keep this open until it ends.", file=sys.stderr))
     session.after_exit()
     return status if status >= 0 else 128 - status
 
@@ -737,3 +799,5 @@ if __name__ == "__main__":
     except Refused as refused:
         print(f"agent: {refused}", file=sys.stderr)
         sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)

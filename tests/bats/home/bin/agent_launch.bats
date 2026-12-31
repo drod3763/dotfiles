@@ -68,16 +68,32 @@ esac
 STEK
   cat >"${FAKE}/bin/nono" <<'NONO'
 #!/bin/bash
+PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
+record() {
+  jq -n --arg name "$1" --argjson pid "$2" --arg root "$3" --arg env "${FAKE}/home/bin/agent-session-env" \
+    '[{session_id: "s1", name: $name, supervisor_pid: $pid, command: [$env, $root], status: "running"}]' >"${FAKE}/ps.json"
+}
 printf 'nono %s %s\n' "$(pwd -P)" "$(IFS='|'; echo "$*")" >>"${FAKE}/calls.log"
 case "$1" in
 run)
   [[ -z ${NONO_RUNS:-} ]] || bash "${NONO_RUNS}" "$@" || exit
   if [[ " $* " == *" --detached "* ]]; then
     sleep "${NONO_LIVES:-1}" >/dev/null 2>&1 &
-    printf '[{"session_id":"s1","name":"%s","supervisor_pid":%s}]\n' "$5" "$!" >"${FAKE}/ps.json"
+    record "$5" "$!" "$7"
+    # The listing fails only once the session is there.
+    [[ -z ${LATE_PS:-} ]] || mv "${FAKE}/ps-fails.later" "${FAKE}/ps-fails"
   fi
   ;;
-ps) cat "${FAKE}/ps.json" ;;
+ps)
+  if [[ -s ${FAKE}/ps-fails ]]; then
+    sed -i '' 1d "${FAKE}/ps-fails"
+    exit 1
+  fi
+  [[ -e ${FAKE}/ps.json ]] || { echo "[]"; exit; }
+  status=running
+  kill -0 "$(jq '.[0].supervisor_pid' "${FAKE}/ps.json")" 2>/dev/null || status=exited
+  jq --arg status "${status}" '.[0].status = $status' "${FAKE}/ps.json"
+  ;;
 rollback) [[ $2 != list ]] || cat "${FAKE}/rollbacks.json" ;;
 esac
 NONO
@@ -426,7 +442,7 @@ ARGS
   [ "$(jq -r --arg r "${APP}" '.projects[$r].hasTrustDialogAccepted' "${dir}/.claude.json")" = true ]
   [ "$(readlink "${dir}/plugins")" = "${FAKE_HOME}/.config/claude/plugins" ]
   # nono starts outside every project, and the run folder is gone afterwards.
-  [[ $(calls nono) == "nono / run|-p|"* ]] || false
+  [[ $(calls nono | grep 'run|') == "nono / run|-p|"* ]] || false
   [ -z "$(ls -A "${STATE}/run")" ]
   printf 'mine\n' >"${FAKE_HOME}/victim"
   ln -sf "${FAKE_HOME}/victim" "${dir}/settings.json"
@@ -464,6 +480,46 @@ SESSION
   run request orchestrator "${APP}" "${APP}" agent-worker feat "again"
   [ "${status}" -eq 2 ]
   [[ ${output} == *"already"* ]] || false
+}
+
+# Another worker in the same clone would share its files and Claude config.
+@test "GIVEN a nono that can't list sessions for a while EXPECT the worker keeps its clone" {
+  printf 'x\nx\nx\n' >"${FAKE}/ps-fails.later"
+  NONO_LIVES=9 LATE_PS=1 run request orchestrator "${APP}" "${APP}" agent-worker feat "do it"
+  echo "${output}"
+  [ "${status}" -eq 0 ]
+  [[ ${output} == *"nono attach s1"* ]] || false
+  run request orchestrator "${APP}" "${APP}" agent-worker feat "again"
+  [ "${status}" -eq 2 ]
+  [ "$(calls nono | grep -c 'run|')" -eq 1 ]
+}
+
+@test "GIVEN a session whose launcher was killed EXPECT its clone and temp folder stay its own" {
+  sleep 30 >/dev/null 2>&1 3>&- &
+  local pid=$!
+  mkdir -p "${STATE}/run/dead0001/tmp" "${STATE}/run/dead0002/tmp" "${STATE}/locks"
+  : >"${STATE}/locks/run-dead0001"
+  : >"${STATE}/locks/run-dead0002"
+  jq -n --argjson pid "${pid}" --arg root "${CLONE}" --arg env "${FAKE_HOME}/bin/agent-session-env" \
+    '[{session_id: "s1", name: "agent-worker-dead0001", supervisor_pid: $pid, command: [$env, $root], status: "running"}]' >"${FAKE}/ps.json"
+  run request orchestrator "${APP}" "${APP}" agent-worker feat "do it"
+  echo "${output}"
+  [ "${status}" -eq 2 ]
+  [[ ${output} == *"nono stop s1"* ]] || false
+  run launch_in "${CLONE}" claude
+  [ "${status}" -eq 1 ]
+  run launch_in "${APP}" claude
+  [ "${status}" -eq 0 ]
+  [ "$(ls "${STATE}/run")" = dead0001 ]
+  kill "${pid}"
+  [[ $(calls nono) != *"run|"*"${CLONE}"* ]] || false
+}
+
+@test "GIVEN a nono that can't list sessions EXPECT no session in a clone" {
+  printf 'x\n%.0s' {1..50} >"${FAKE}/ps-fails"
+  run launch_in "${CLONE}" claude
+  [ "${status}" -eq 1 ]
+  [[ $(calls nono) != *"run|"* ]] || false
 }
 
 rollbacks() {
