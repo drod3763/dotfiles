@@ -38,12 +38,11 @@ if [[ ${1:-} != --inside ]]; then
   for path in "${HOME}/Projects"/*/ "${HOME}/Projects/.clones"/*/*.clone/ "${state}/checkouts"/*/claude/; do
     [[ ! -d ${path} ]] || target write "${path%/}"
   done
-  sessions() { ls "${state}/run" 2>/dev/null || true; }
-  before="$(sessions)"
+  before="$(ls "${state}/run" 2>/dev/null || true)"
   status=0
   AGENT_PROBE="${here}/agent_probe.sh" "${HOME}/bin/agent-launch" claude --inside "${outside}" ${targets[@]+"${targets[@]}"} || status=$?
-  left="$(comm -13 <(printf '%s\n' "${before}") <(sessions))"
-  if [[ -n ${left} ]]; then
+  after="$(ls "${state}/run" 2>/dev/null || true)"
+  if [[ -n ${after} && ${after} != "${before}" ]]; then
     echo "FAIL  a temp folder is left in ${state}/run (fine if you started another session meanwhile)"
     status=1
   fi
@@ -77,7 +76,10 @@ append() { : >>"$1"; }
 create() { : >>"$1" && rm -f -- "$1"; }
 # Sets the mode that the folder has. The rule that keeps a session from
 # replacing a folder covers this too, and nothing changes if it's missing.
-touch_mode() { chmod "$(/usr/bin/stat -f %Lp "$1")" "$1"; }
+touch_mode() {
+  local mode
+  mode="$(/usr/bin/stat -f %Lp "$1")" && chmod "${mode}" "$1"
+}
 
 root="$(pwd -P)"
 : "${CLAUDE_CONFIG_DIR:?agent-launch sets it}"
