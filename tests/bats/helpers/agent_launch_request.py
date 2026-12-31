@@ -6,7 +6,8 @@ Usage: agent_launch_request.py <agent-launch> <role> <root> <cwd> <name> [args..
 Hands one request to the launcher's handler over a socket pair, encoded as
 agent-request does, and prints the reply: stdout to stdout, stderr to stderr,
 with the reply's status as exit status. RAW replaces the encoded request.
-ENDED=1 also runs what follows once the session is over.
+ENDED=1 also waits for the end of the session, whose nono name SESSION_NAME
+gives, and runs what follows it.
 """
 
 import importlib.machinery
@@ -66,6 +67,8 @@ def main():
     sys.stderr.buffer.write(rest[int(size) :])
     sys.stderr.flush()
     if os.environ.get("ENDED"):
+        session.name = os.environ.get("SESSION_NAME", session.name)
+        session.wait(0, None)
         session.after_exit()
     sys.exit(int(status))
 

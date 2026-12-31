@@ -18,6 +18,7 @@ setup() {
   : >"${SHOW_FILE}"
   cat >"${TEST_DIR}/bin/mise" <<'FAKE_MISE'
 #!/bin/bash
+printf 'mise %s %s\n' "${PWD}" "$*" >>"${TRUST_LOG%/*}/calls.log"
 if [[ $1 == trust && $2 == --show ]]; then
   for f in "$4"/mise.toml "$4"/package.json; do
     [[ -f ${f} ]] && ! grep -qF "${f} " "${SHOW_FILE}" && printf '%s -\n' "${f}"
@@ -238,14 +239,20 @@ hook_input() {
   git clone -q "${MAIN}" "${clone}"
   trust_in_main mise.toml package.json
   printf '{"changed": 1}\n' >"${clone}/package.json"
-  # git would fail on this config, and mise on this file.
-  printf 'broken\n' >"${clone}/.git/config"
+  # shellcheck disable=SC2016 # for the stand-in
+  printf '#!/bin/bash\nprintf "git %%s %%s\\n" "${PWD}" "$*" >>"${TRUST_LOG%%/*}/calls.log"\n' >"${TEST_DIR}/bin/git"
+  chmod +x "${TEST_DIR}/bin/git"
 
   run bash "${SCRIPT}" --clone "${MAIN}" "${clone}"
 
   [[ "${status}" -eq 0 && -z "${output}" ]]
   run cat "${TRUST_LOG}"
   [[ "${output}" == "${clone}/mise.toml" ]]
+  # Only the trust itself names the clone.
+  run grep -F "${clone}" "${TEST_DIR}/calls.log"
+  [[ "${#lines[@]}" -eq 1 && "${output}" == *" trust ${clone}/mise.toml" ]]
+  run grep '^git' "${TEST_DIR}/calls.log"
+  [[ -z "${output}" ]]
 }
 
 @test "GIVEN main's config isn't trusted EXPECT the clone's isn't either" {

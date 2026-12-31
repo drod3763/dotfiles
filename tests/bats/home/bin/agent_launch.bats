@@ -84,7 +84,9 @@ run)
     [[ -z ${LATE_PS:-} ]] || mv "${FAKE}/ps-fails.later" "${FAKE}/ps-fails"
   fi
   ;;
+stop) kill "$(jq '.[0].supervisor_pid' "${FAKE}/ps.json")" ;;
 ps)
+  [[ ! -e ${FAKE}/on-ps.sh ]] || bash "${FAKE}/on-ps.sh"
   if [[ -s ${FAKE}/ps-fails ]]; then
     sed -i '' 1d "${FAKE}/ps-fails"
     exit 1
@@ -407,20 +409,84 @@ ARGS
   [ -z "$(calls nono)" ]
 }
 
+# nono opens the clone by its path a moment after the launcher looked at it.
+@test "GIVEN a clone replaced while its session starts EXPECT nono doesn't start" {
+  # shellcheck disable=SC2016 # for the stand-in
+  printf 'c="%s"; [[ -e ${c}.old ]] || { mv "${c}" "${c}.old"; mkdir "${c}"; }\n' "${CLONE}" >"${FAKE}/on-ps.sh"
+  run request orchestrator "${APP}" "${APP}" agent-worker feat "do it"
+  [ "${status}" -eq 2 ]
+  [[ ${output} == *"isn't the clone that stek made"* ]] || false
+  rm -r "${CLONE}"
+  mv "${CLONE}.old" "${CLONE}"
+  run launch_in "${CLONE}" claude
+  [ "${status}" -eq 1 ]
+  [[ ${output} == *"isn't the clone that stek made"* ]] || false
+  [[ $(calls nono) != *"run|"* ]] || false
+}
+
+# Answers the launcher's question about workers with $1, as if on a terminal,
+# and prints whether it asked and what it decided.
+approve() {
+  FAKE="${FAKE}" /usr/bin/python3 -I -c 'import io, os, sys
+sys.path.insert(0, sys.argv[1])
+import agent_launch_request
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+launcher = agent_launch_request.load(sys.argv[2])
+sys.stdin, sys.stderr = Terminal(sys.argv[3] + "\n"), Terminal()
+decided = launcher.approved()
+print("asked" if "[y/N]" in sys.stderr.getvalue() else "not asked", decided)' \
+    "${CHEZMOI_HELPERS_DIR}" "$([[ -e ${LAUNCH}.real ]] && echo "${LAUNCH}.real" || echo "${LAUNCH}")" "$1"
+}
+
+@test "GIVEN the question about workers EXPECT one yes counts until a program behind it changes" {
+  local file
+  [ "$(approve n)" = "asked False" ]
+  [ "$(approve "")" = "asked False" ]
+  [ "$(approve y)" = "asked True" ]
+  [ "$(approve n)" = "not asked True" ]
+  for file in bin/agent-launch bin/agent-request bin/agent-session-env bin/mise-trust-checkouts .config/nono/profiles/claude-agent.json; do
+    echo "${file}"
+    printf '\n' >>"${FAKE_HOME}/${file}"
+    [ "$(approve n)" = "asked False" ]
+    [ "$(approve y)" = "asked True" ]
+  done
+}
+
+@test "GIVEN a start without a terminal EXPECT workers only if they were approved before" {
+  # shellcheck disable=SC2016 # for the stand-in
+  printf 'jq -c ".command_policies.commands | keys" "$3" >"${FAKE}/commands"\n' >"${FAKE}/in-session.sh"
+  NONO_RUNS="${FAKE}/in-session.sh" run launch_in "${APP}" claude
+  [ "$(cat "${FAKE}/commands")" = '["stek"]' ]
+  approve y
+  NONO_RUNS="${FAKE}/in-session.sh" run launch_in "${APP}" claude
+  [ "$(cat "${FAKE}/commands")" = '["agent-worker","stek"]' ]
+}
+
 @test "GIVEN no approval for workers EXPECT neither the command nor the request" {
   WORKERS=0 run request orchestrator "${APP}" "${APP}" agent-worker feat "do it"
   [ "${status}" -eq 2 ]
   [ -z "$(calls nono)" ]
 }
 
-# The worker's own Claude runs in the clone, and stek refuses to remove a clone
-# that a program runs in, so the removal waits for the session to end.
+# The worker's own Claude runs in the clone, so the removal waits for its end.
 @test "GIVEN stek remove in a worker EXPECT the clone is removed once the session is over" {
   ENDED='' run request worker "${CLONE}" "${CLONE}" stek remove
   [ "${status}" -eq 0 ]
   [[ $(calls stek) != *"|remove"* && $(calls stek) != *" remove" ]] || false
   ENDED=1 run request worker "${CLONE}" "${CLONE}" stek remove
   [[ $(calls stek) == *"stek ${CLONE} remove" ]] || false
+}
+
+@test "GIVEN stek remove in a detached worker EXPECT nono ends its session first" {
+  sleep 30 >/dev/null 2>&1 3>&- &
+  jq -n --argjson pid "$!" --arg env "${FAKE_HOME}/bin/agent-session-env" \
+    '[{session_id: "s1", name: "agent-worker-x", supervisor_pid: $pid, command: [$env], status: "running"}]' >"${FAKE}/ps.json"
+  SESSION_NAME=agent-worker-x ENDED=1 run request worker "${CLONE}" "${CLONE}" stek remove
+  [ "${status}" -eq 0 ]
+  run grep -E ' (stop\||remove$)' "${FAKE}/calls.log"
+  [[ ${#lines[@]} -eq 2 && ${lines[0]} == "nono / stop|s1" && ${lines[1]} == "stek ${CLONE} remove" ]] || false
 }
 
 @test "GIVEN stek remove with uncommitted changes EXPECT a refusal, and the clone stays" {

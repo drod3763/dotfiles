@@ -210,13 +210,14 @@ def check_identity(entry):
 
 
 class Session:
-    def __init__(self, role, root, main=None, workers=True, prompt=None, token=""):
+    def __init__(self, role, root, clone=None, workers=True, prompt=None, token=""):
         # The paths go into Seatbelt rules, and nono expands variables in a
         # profile, so such characters are refused rather than escaped.
         if re.search(r'["\\$*\x00-\x1f\x7f]', root):
             raise Refused(f"the path {root!r} has a character in it that the launcher doesn't support.")
         self.role, self.root, self.workers, self.prompt, self.token = role, root, workers, prompt, token
-        self.main = main or root
+        # stek's entry for a worker's clone.
+        self.clone = clone
         self.id = secrets.token_hex(4)
         self.name = f"agent-{role}-{self.id}"
         self.run_dir = f"{STATE}/run/{self.id}"
@@ -286,7 +287,8 @@ class Session:
         }
 
     def command(self, args, detached=False):
-        found = os.stat(self.root)
+        # stek's own numbers for a clone, not another look at the path.
+        found = (self.clone["device"], self.clone["inode"]) if self.clone else (os.stat(self.root).st_dev, os.stat(self.root).st_ino)
         # nono is the sandbox, and macOS sandboxes don't nest.
         agent = ["claude", "--settings", '{"sandbox":{"enabled":false}}']
         if os.environ.get("AGENT_PROBE") and not detached:
@@ -296,7 +298,7 @@ class Session:
             "--name", self.name, "--workdir", self.root,
             "--trust-proxy-ca", "--proxy-ca-validity", str(CA_VALIDITY_DAYS),
             *(["--detached"] if detached else []),
-            "--", SESSION_ENV, self.root, f"{found.st_dev}:{found.st_ino}", *agent, *args,
+            "--", SESSION_ENV, self.root, "%d:%d" % found, *agent, *args,
         ]  # fmt: skip
 
     def environment(self):
@@ -336,7 +338,7 @@ class Session:
                 if self.role == WORKER and record["command"][1:2] == [self.root]:
                     raise Refused(f"a session whose launcher is gone still runs in {self.root}. End it with `nono stop {record['session_id']}`.")
         if self.role == WORKER:
-            with setup_lock(self.main):
+            with setup_lock(self.clone["main"]):
                 pass
         os.close(state_dir("run", self.id, "tmp"))
         checkout = state_dir("checkouts", self.key)
@@ -349,6 +351,10 @@ class Session:
             replace_file(folder, "overlay.json", json.dumps(self.overlay(), indent=2).encode())
         finally:
             os.close(folder)
+        # The last look before nono opens the path. agent-session-env looks
+        # again inside.
+        if self.clone:
+            check_identity(self.clone)
         self.listen()
         return self
 
@@ -525,8 +531,7 @@ class Session:
                     break
 
     def after_exit(self):
-        """stek refuses to remove a clone that a program runs in, and a
-        worker's own Claude does. So the removal comes after it."""
+        """The clone goes only when its own Claude no longer runs in it."""
         if not self.remove.is_set():
             return
         done = stek(self.root, "remove")
@@ -620,12 +625,10 @@ def run_worker():
     """`agent-launch --worker`, which start_worker runs with its order on stdin."""
     order = json.load(sys.stdin)
     root = order["clone"]["path"]
-    with Session(WORKER, root, main=order["clone"]["main"], token=order["token"]) as session:
+    with Session(WORKER, root, clone=order["clone"], token=order["token"]) as session:
         # Nobody may be there to approve a plan, which the managed settings
         # start with. Auto mode still checks each call, inside nono.
         command = session.command(["--permission-mode", "auto", "--", order["prompt"]], detached=True)
-        # The last look before nono opens the path. agent-session-env looks again inside.
-        check_identity(order["clone"])
         try:
             done = subprocess.run(
                 command, cwd="/", env=session.environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300
@@ -650,7 +653,8 @@ def run_worker():
         session.wait(0 if failed else 30, report)
         if not reported:
             raise Refused(text or "nono's session ended right away.")
-    session.after_exit()
+        # Still holding the clone's lock.
+        session.after_exit()
 
 
 # --- What you run ---
@@ -676,7 +680,7 @@ def locate():
     for clone in clones:
         if under(cwd, resolve(clone["path"])):
             check_identity(clone)
-            return WORKER, clone["path"], clone["main"]
+            return WORKER, clone["path"], clone
     root = cwd
     while not os.path.isdir(f"{root}/.git"):
         root = os.path.dirname(root)
@@ -684,7 +688,7 @@ def locate():
             raise Refused(f"{cwd} isn't in a main checkout.")
     if any(clone["main"] != root for clone in clones):
         raise Refused(f"{root} isn't the main checkout that stek knows, {clones[0]['main']}.")
-    return ORCHESTRATOR, root, root
+    return ORCHESTRATOR, root, None
 
 
 def approved():
@@ -725,9 +729,9 @@ def ask(question):
 
 
 def start(args):
-    role, root, main = locate()
+    role, root, clone = locate()
     if os.environ.get("AGENT_DRY_RUN"):
-        session = Session(role, root)
+        session = Session(role, root, clone)
         print(json.dumps(session.overlay(), indent=2))
         print("# command")
         print(shlex.join(session.command(args)))
@@ -737,7 +741,7 @@ def start(args):
     if sys.stdin.isatty() and not os.environ.get("OP_SERVICE_ACCOUNT_TOKEN"):
         # Kept in memory and nono's environment only.
         token = getpass.getpass("1Password service account token (Enter to use the 1Password app): ")
-    with Session(role, root, main=main, workers=workers, token=token) as session:
+    with Session(role, root, clone=clone, workers=workers, token=token) as session:
         child = subprocess.Popen(session.command(args), cwd="/", env=session.environment())
         # Ctrl-C is for Claude. A handler, unlike SIG_IGN, isn't inherited.
         signal.signal(signal.SIGINT, lambda *_: None)
@@ -749,7 +753,7 @@ def start(args):
         signal.signal(signal.SIGINT, signal.default_int_handler)
         # `nono detach` ends nono's command, but not the session.
         session.wait(0, lambda _: print("agent: the session still runs in the background. Keep this open until it ends.", file=sys.stderr))
-    session.after_exit()
+        session.after_exit()
     return status if status >= 0 else 128 - status
 
 
