@@ -1,0 +1,4 @@
+{{- /* Claude's settings for sessions inside nono. agent-launch copies them into
+  each session's own config folder. Same merge as ~/.config/claude/settings.json,
+  with the agent variant of the managed settings. */ -}}
+{{ includeTemplate "claude_settings_modify.sh.tmpl" (merge (dict "claude_agent" true) .) -}}

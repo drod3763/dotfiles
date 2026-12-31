@@ -1,0 +1,785 @@
+#!/usr/bin/python3 -I
+"""Starts Claude inside nono, and does the few things its session may ask of the host.
+
+  agent-launch claude [args...]   start a session in the current folder
+
+(`agent` is a shell alias for this, see shell_manifest/tool/agent-launch.toml.)
+
+Every branch an agent works on is a full clone that stek made. What a session
+may write follows from the folder it starts in:
+
+- In a main checkout that you added with `stek init` it's an orchestrator. It
+  can't write any project, the main checkout included: stek runs hooks and git
+  config from there on the host. It may run `stek switch -c <branch>`,
+  `stek list`, `stek clean --merged` and `agent-worker <branch> <prompt>`.
+- In a clone it's a worker. It writes that clone and may run `stek remove`.
+
+Those commands don't run in the session. nono starts agent-request in their
+place, which passes the arguments to this program over a socket that only it
+gets. This program runs outside the sandbox for as long as the session does,
+and it's what decides: it accepts the exact calls above, in the session's own
+folder, and nothing else the agent sends is used.
+
+A session's Claude config is kept per checkout, so no session can leave a hook
+or an MCP server for one that may write another folder. Its temp folder is its
+own and is deleted afterwards.
+
+AGENT_DRY_RUN=1 prints nono's overlay profile and command, and starts nothing.
+AGENT_PROBE=<script> runs that script in Claude's place (scripts/agent_probe.sh).
+"""
+
+import contextlib
+import fcntl
+import getpass
+import hashlib
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+# Fixed when chezmoi renders this, like the session guard: an environment that
+# changes $HOME mustn't move what's protected.
+HOME = {{ .chezmoi.homeDir | toJson }}
+SOURCE = {{ includeTemplate "agent_source_dir.tmpl" . | toJson }}
+WORK_DIRS = {{ .agent_sandbox.work_dirs | toJson }}
+STEK = {{ .agent_sandbox.stek | toJson }}
+NONO = {{ .agent_sandbox.nono.bin | toJson }}
+CA_VALIDITY_DAYS = {{ int .agent_sandbox.nono.proxy_ca_validity_days }}
+
+SELF = f"{HOME}/bin/agent-launch"
+CLIENT = f"{HOME}/bin/agent-request"
+SESSION_ENV = f"{HOME}/bin/agent-session-env"
+MISE_TRUST = f"{HOME}/bin/mise-trust-checkouts"
+PROFILE = f"{HOME}/.config/nono/profiles/claude-agent.json"
+SEED = f"{HOME}/.config/agent-sandbox/claude"
+STATE_PARTS = (".local", "state", "agent-launch")
+STATE = os.path.join(HOME, *STATE_PARTS)
+
+ORCHESTRATOR, WORKER = "orchestrator", "worker"
+MAX_FIELD = 128 * 1024
+STEK_SECONDS = 900
+
+
+class Refused(Exception):
+    """Something isn't as it must be. The message says what to do."""
+
+
+# --- Paths ---
+
+
+def resolve(path):
+    path = os.path.realpath(path)
+    # macOS also reaches ~ through the Data volume, which realpath keeps.
+    if sys.platform == "darwin" and path.startswith("/System/Volumes/Data/"):
+        path = path[len("/System/Volumes/Data"):]
+    return path
+
+
+def under(path, root):
+    # macOS volumes ignore case by default.
+    if sys.platform == "darwin":
+        path, root = path.casefold(), root.casefold()
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def in_work_dirs(path):
+    return any(under(path, os.path.join(HOME, d)) and not under(os.path.join(HOME, d), path) for d in WORK_DIRS)
+
+
+def program(candidates, name):
+    """The first installed candidate, resolved. It runs outside the sandbox, so
+    it mustn't be a file that agents can write."""
+    for candidate in candidates:
+        path = os.path.join(HOME, candidate[2:]) if candidate.startswith("~/") else candidate
+        if not os.path.exists(path):
+            continue
+        real = resolve(path)
+        info = os.stat(real)
+        if not stat.S_ISREG(info.st_mode) or not os.access(real, os.X_OK):
+            raise Refused(f"{path} isn't a program.")
+        if in_work_dirs(real) or under(real, STATE) or info.st_mode & stat.S_IWOTH or info.st_uid not in (0, os.getuid()):
+            raise Refused(f"{path} leads to {real}, which agents can write. {name} runs outside the sandbox, so install it somewhere else.")
+        return real
+    raise Refused(f"{name} isn't installed (looked for {', '.join(candidates)}).")
+
+
+def open_dir(parent, name, create=True):
+    """Opens a folder in the open folder `parent`, never through a link."""
+    if create:
+        try:
+            os.mkdir(name, 0o700, dir_fd=parent)
+        except FileExistsError:
+            pass
+    try:
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError as error:
+        raise Refused(f"{name} in the launcher's state folder {STATE} isn't a real folder: {error.strerror}.")
+
+
+def state_dir(*parts):
+    """Opens a folder under STATE, creating what's missing."""
+    fd = os.open(HOME, os.O_RDONLY | os.O_DIRECTORY)
+    for part in (*STATE_PARTS, *parts):
+        fd, parent = open_dir(fd, part), fd
+        os.close(parent)
+    return fd
+
+
+def replace_file(folder, name, data):
+    """Writes a new file in an open folder. A file or link that was there goes
+    away, so nothing is ever written through a link an agent left."""
+    try:
+        os.unlink(name, dir_fd=folder)
+    except FileNotFoundError:
+        pass
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+    with os.fdopen(fd, "wb") as file:
+        file.write(data)
+
+
+def key(root):
+    """A checkout's name in the state folder."""
+    return re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(root)) + "-" + hashlib.sha256(root.encode()).hexdigest()[:16]
+
+
+@contextlib.contextmanager
+def setup_lock(main):
+    """Held from before stek makes a clone of `main` until its mise configs
+    have been compared, because stek lists the clone as ready in between.
+    Every worker of that repository takes it once before it starts."""
+    folder = state_dir("locks")
+    try:
+        fd = os.open(f"setup-{key(main)}", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+    finally:
+        os.close(folder)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+# --- stek ---
+
+
+def stek(folder, *args):
+    try:
+        return subprocess.run(
+            [program(STEK, "stek"), *args], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=STEK_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        raise Refused(f"stek {args[0]} took more than {STEK_SECONDS // 60} minutes.")
+
+
+def stek_clones(folder):
+    done = stek(folder, "list", "--json")
+    if done.returncode:
+        raise Refused(done.stderr.decode(errors="replace").strip() or "stek list failed.")
+    return json.loads(done.stdout)
+
+
+def check_identity(entry):
+    """Compares the folder at the clone's path with the one stek checked."""
+    path, wanted = entry["path"], (entry.get("device"), entry.get("inode"))
+    if entry.get("state") == "setting-up" or entry.get("error"):
+        raise Refused(f"the clone {path} isn't usable: {entry.get('error') or 'stek is still setting it up'}.")
+    if any(type(number) is not int for number in wanted):
+        raise Refused(f"stek couldn't confirm which folder {path} is. Look at `stek list`.")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        raise Refused(f"can't open the clone {path}: {error.strerror}.")
+    try:
+        found = os.fstat(fd)
+    finally:
+        os.close(fd)
+    if (found.st_dev, found.st_ino) != wanted:
+        raise Refused(f"the folder at {path} isn't the clone that stek made.")
+
+
+# --- Sessions ---
+
+
+class Session:
+    def __init__(self, role, root, clone=None, workers=True, prompt=None, token=""):
+        # The paths go into Seatbelt rules, and nono expands variables in a
+        # profile, so such characters are refused rather than escaped.
+        if re.search(r'["\\$*\x00-\x1f\x7f]', root):
+            raise Refused(f"the path {root!r} has a character in it that the launcher doesn't support.")
+        self.role, self.root, self.workers, self.prompt, self.token = role, root, workers, prompt, token
+        # stek's entry for a worker's clone.
+        self.clone = clone
+        self.id = secrets.token_hex(4)
+        self.name = f"agent-{role}-{self.id}"
+        self.run_dir = f"{STATE}/run/{self.id}"
+        self.key = key(root)
+        # stek's own numbers for a clone, not another look at the path.
+        info = None if clone else os.stat(root)
+        self.identity = (clone["device"], clone["inode"]) if clone else (info.st_dev, info.st_ino)
+        # A new clone at an old one's path isn't the same checkout. The device
+        # stays out of it, because its number can change with a restart.
+        self.state_key = f"{self.key}-{self.identity[1]}"
+        self.checkout_dir = f"{STATE}/checkouts/{self.state_key}"
+        self.remove = threading.Event()
+        self.locks = []
+
+    # What nono gets.
+
+    def overlay(self):
+        writable = ([self.root] if self.role == WORKER else []) + [self.checkout_dir, f"{self.run_dir}/tmp"]
+        names = ["stek"] + (["agent-worker"] if self.role == ORCHESTRATOR and self.workers else [])
+        git_config = [
+            ("credential.helper", ""),
+            ("credential.https://github.com.helper", ""),
+            ("credential.https://gist.github.com.helper", ""),
+            ("http.https://github.com/.extraHeader", ""),
+        ]
+        variables = {
+            "CLAUDE_CONFIG_DIR": f"{self.checkout_dir}/claude",
+            "TMPDIR": f"{self.run_dir}/tmp",
+            "CLAUDE_CODE_TMPDIR": f"{self.run_dir}/tmp",
+            # What ~/.zshenv, which nono hides, gives agent shells outside nono:
+            # git that never asks you or uses your keys and credential helpers.
+            # agent-session-env adds the route to GitHub.
+            "GIT_ASKPASS": "/usr/bin/false",
+            "SSH_ASKPASS": "/usr/bin/false",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_SSH_COMMAND": "ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o IdentitiesOnly=yes -o BatchMode=yes",
+            "NPM_CONFIG_USERCONFIG": f"{HOME}/.config/npm/agent.npmrc",
+            "GIT_CONFIG_COUNT": str(len(git_config)),
+        }
+        for index, (key, value) in enumerate(git_config):
+            variables[f"GIT_CONFIG_KEY_{index}"] = key
+            variables[f"GIT_CONFIG_VALUE_{index}"] = value
+        return {
+            "extends": "claude-agent",
+            "meta": {"name": "claude-agent-session", "description": "One agent session. Written by agent-launch."},
+            "filesystem": {"allow": writable},
+            # The folders' contents stay writable. Only the folders themselves
+            # can't be renamed, removed or replaced by a link, which the next
+            # session's grant would follow.
+            "unsafe_macos_seatbelt_rules": [f'(deny file-write* (literal "{path}"))' for path in writable],
+            "environment": {"set_vars": variables},
+            "command_policies": {
+                "credentials": {
+                    "agent-launch": {
+                        "type": "local-socket",
+                        "path": f"{self.run_dir}/s",
+                        "mode": "connect",
+                        "env_var": "AGENT_LAUNCH_SOCKET",
+                    }
+                },
+                "commands": {
+                    name: {
+                        "executable": CLIENT,
+                        "sandbox": {
+                            "argv_prepend": [name],
+                            "use_credentials": ["agent-launch"],
+                            "environment": {"allow_vars": []},
+                        },
+                    }
+                    for name in names
+                },
+            },
+        }
+
+    def command(self, args, detached=False):
+        # nono is the sandbox, and macOS sandboxes don't nest.
+        agent = ["claude", "--settings", '{"sandbox":{"enabled":false}}']
+        if os.environ.get("AGENT_PROBE") and not detached:
+            agent = ["/bin/bash", os.environ["AGENT_PROBE"]]
+        return [
+            program(NONO, "nono"), "run", "-p", f"{self.run_dir}/overlay.json",
+            "--name", self.name, "--workdir", self.root,
+            "--trust-proxy-ca", "--proxy-ca-validity", str(CA_VALIDITY_DAYS),
+            *(["--detached"] if detached else []),
+            "--", SESSION_ENV, self.root, "%d:%d" % self.identity, *agent, *args,
+        ]  # fmt: skip
+
+    def environment(self):
+        env = dict(os.environ)
+        # macOS shells export it empty, which nono takes for a folder.
+        env.pop("XDG_RUNTIME_DIR", None)
+        # The chezmoi shim goes first, as ~/.zshenv puts it.
+        shims = f"{HOME}/.local/shims"
+        entries = [p for p in env["PATH"].split(":") if p != shims]
+        env["PATH"] = ":".join([shims, *entries])
+        if self.token:
+            env["OP_SERVICE_ACCOUNT_TOKEN"] = self.token
+        return env
+
+    # Its folders, which exist only for a real start.
+
+    def __enter__(self):
+        for name in ("run", "checkouts", "locks"):
+            os.close(state_dir(name))
+        locks = state_dir("locks")
+        try:
+            if self.role == WORKER and not self.lock(locks, self.key):
+                raise Refused(f"a session already runs in {self.root}. `nono ps` lists it.")
+            if not self.lock(locks, f"run-{self.id}"):
+                raise Refused("another session is cleaning up. Try again.")
+        finally:
+            os.close(locks)
+        try:
+            live = [r for r in agent_sessions() if r["status"] != "exited"]
+        except Refused:
+            if self.role == WORKER:
+                raise
+        else:
+            sweep([r["name"] for r in live])
+            # Its lock went away with its launcher.
+            for record in live:
+                if self.role == WORKER and record["command"][1:2] == [self.root]:
+                    raise Refused(f"a session whose launcher is gone still runs in {self.root}. End it with `nono stop {record['session_id']}`.")
+        if self.role == WORKER:
+            with setup_lock(self.clone["main"]):
+                pass
+        os.close(state_dir("run", self.id, "tmp"))
+        checkout = state_dir("checkouts", self.state_key)
+        try:
+            self.seed(checkout)
+        finally:
+            os.close(checkout)
+        folder = state_dir("run", self.id)
+        try:
+            replace_file(folder, "overlay.json", json.dumps(self.overlay(), indent=2).encode())
+        finally:
+            os.close(folder)
+        # The last look before nono opens the path. agent-session-env looks
+        # again inside.
+        if self.clone:
+            check_identity(self.clone)
+        self.listen()
+        return self
+
+    def __exit__(self, *_):
+        self.server.close()
+        shutil.rmtree(self.run_dir, ignore_errors=True)
+        for lock in self.locks:
+            os.close(lock)
+        try:
+            os.unlink(f"{STATE}/locks/run-{self.id}")
+        except FileNotFoundError:
+            pass
+
+    def lock(self, folder, name):
+        fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return False
+        self.locks.append(fd)
+        return True
+
+    def seed(self, checkout):
+        """The managed settings, fresh for each session, and answers to the
+        questions Claude asks on a first start, which nobody may be there for."""
+        folder = open_dir(checkout, "claude")
+        try:
+            with open(f"{SEED}/settings.json", "rb") as settings:
+                replace_file(folder, "settings.json", settings.read())
+            try:
+                os.unlink("plugins", dir_fd=folder)
+            except FileNotFoundError:
+                pass
+            os.symlink(f"{HOME}/.config/claude/plugins", "plugins", dir_fd=folder)
+            try:
+                os.stat(".claude.json", dir_fd=folder, follow_symlinks=False)
+            except FileNotFoundError:
+                answers = {"hasCompletedOnboarding": True, "projects": {self.root: {"hasTrustDialogAccepted": True}}}
+                replace_file(folder, ".claude.json", json.dumps(answers).encode())
+        except OSError as error:
+            raise Refused(f"can't set up {self.checkout_dir}/claude: {error.strerror}. Look at what's there, or delete it.")
+        finally:
+            os.close(folder)
+
+    # Requests.
+
+    def listen(self):
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(f"{self.run_dir}/s")
+        self.server.listen(16)
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            try:
+                connection, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(connection,)).start()
+
+    def handle(self, connection):
+        with connection:
+            connection.settimeout(30)
+            try:
+                cwd, name, *args = read_request(connection)
+                status, out, err = self.answer(cwd, name, args)
+            except Refused as refusal:
+                status, out, err = 2, b"", f"agent-launch: {refusal}\n".encode()
+            except Exception as error:  # The session goes on, and the agent gets no details.
+                log(f"{self.root}: a request failed: {error!r}")
+                status, out, err = 1, b"", b"agent-launch: the request failed on the host.\n"
+            try:
+                connection.sendall(b"%d\n%d\n" % (status, len(out)) + out + err)
+            except OSError:
+                pass
+
+    def answer(self, cwd, name, args):
+        # The call always runs in the session's own folder. The agent's folder
+        # only shows whether that's the one it means.
+        if not cwd.startswith("/") or not under(resolve(cwd), self.root):
+            raise Refused(f"run this in {self.root}.")
+        if self.role == WORKER:
+            if (name, args) == ("stek", ["remove"]):
+                return self.request_removal()
+            raise Refused("a worker can only run `stek remove`, without options.")
+        if name == "stek" and args in (["list"], ["clean", "--merged"]):
+            done = stek(self.root, *args)
+            return done.returncode, done.stdout, done.stderr
+        if name == "stek" and len(args) == 3 and args[:2] == ["switch", "-c"]:
+            return self.new_clone(args[2])
+        if name == "agent-worker" and self.workers and len(args) == 2:
+            return self.start_worker(*args)
+        raise Refused(
+            "only these work here: `stek switch -c <branch>`, `stek list`, `stek clean --merged`"
+            + (" and `agent-worker <branch> <prompt>`." if self.workers else ".")
+        )
+
+    def new_clone(self, branch):
+        with setup_lock(self.root):
+            done = stek(self.root, "switch", "-c", "--no-cd", "--json", "--", branch)
+            if done.returncode:
+                return done.returncode, b"", done.stderr
+            clone, notes = json.loads(done.stdout), done.stderr
+            if clone.get("created") is True:
+                # No session can write the clone before the lock is free, so
+                # what's compared with the main checkout is what gets trusted.
+                notes += subprocess.run(
+                    [MISE_TRUST, "--clone", self.root, clone["path"]], cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=120
+                ).stderr
+        return 0, clone["path"].encode() + b"\n", notes
+
+    def start_worker(self, branch, prompt):
+        clones = [c for c in stek_clones(self.root) if c["branch"] == branch and c["main"] == self.root]
+        if len(clones) != 1:
+            raise Refused(f"there's no clone for {branch!r}. Make one with `stek switch -c`.")
+        if clones[0]["state"] != "ready":
+            raise Refused(f"the clone for {branch!r} isn't ready: {clones[0]['state']}.")
+        check_identity(clones[0])
+        order = json.dumps({"clone": clones[0], "prompt": prompt, "token": self.token}).encode()
+        # A program of its own, because a worker outlives its orchestrator.
+        worker = subprocess.Popen(
+            [SELF, "--worker"], cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True, stderr=subprocess.STDOUT
+        )
+        threading.Thread(target=worker.wait, daemon=True).start()
+        worker.stdin.write(order)
+        worker.stdin.close()
+        # Ends when the worker runs or has failed, see run_worker.
+        first, _, rest = worker.stdout.read().partition(b"\n")
+        if first != b"started":
+            raise Refused(f"the worker didn't start: {(first + rest).decode(errors='replace').strip()}")
+        return 0, rest, b""
+
+    def request_removal(self):
+        clone = next((c for c in stek_clones(self.root) if c["path"] == self.root), None)
+        if clone is None or clone.get("dirty") is not False:
+            raise Refused("the clone has uncommitted changes, or stek can't tell. Commit and push them, or discard them, first.")
+        self.remove.set()
+        return 0, b"The clone goes to stek's trash as soon as this session has ended.\n", b""
+
+    def wait(self, report, grace=3):
+        """Returns once nono's record says that the session has ended, because
+        its folders and lock are free from then on. A record that goes missing
+        doesn't say that, unless its process is gone too. If there never is one,
+        it gives up after a few seconds. Calls `report` once with the running session's
+        record, or with None if nono can't be asked."""
+        record, since = None, time.monotonic()
+        while True:
+            try:
+                records = [r for r in agent_sessions() if r["name"] == self.name]
+            except Refused:
+                if report and time.monotonic() - since > 30:
+                    report(None)
+                    report = None
+            else:
+                if records and records[0]["status"] == "exited":
+                    return
+                if not records and (not is_alive(record["supervisor_pid"]) if record else time.monotonic() - since >= grace):
+                    return
+                record = records[0] if records else record
+                if record and report:
+                    report(record)
+                    report = None
+            # Asks nono again when the process is gone, and now and then in
+            # case another one has its number.
+            again = time.monotonic() + (60 if record else 1)
+            while time.monotonic() < again:
+                if self.remove.wait(1):
+                    # Leaves the agent's call time to print the reply.
+                    time.sleep(2)
+                    if record:
+                        subprocess.run([program(NONO, "nono"), "stop", record["session_id"]], cwd="/", stdin=subprocess.DEVNULL, capture_output=True)
+                    break
+                if record and not is_alive(record["supervisor_pid"]):
+                    break
+
+    def after_exit(self):
+        """The clone goes only when its own Claude no longer runs in it."""
+        if not self.remove.is_set():
+            return
+        done = stek(self.root, "remove")
+        text = done.stderr.decode(errors="replace").strip()
+        log(f"{self.root}: {text}")
+        print(text, file=sys.stderr)
+
+
+def read_request(connection):
+    """The agent's folder, the command name and its arguments: a count, then
+    each one after its length in bytes. See agent-request."""
+    stream = connection.makefile("rb")
+
+    def number(limit):
+        line = stream.readline(12)
+        if not re.fullmatch(rb"[0-9]{1,10}\n", line) or int(line) > limit:
+            raise Refused("the request isn't valid.")
+        return int(line)
+
+    try:
+        fields = []
+        for _ in range(number(8)):
+            size = number(MAX_FIELD)
+            data = stream.read(size)
+            if len(data) != size or b"\0" in data:
+                raise Refused("the request isn't valid.")
+            fields.append(data.decode())
+    except (OSError, UnicodeDecodeError):
+        raise Refused("the request isn't valid.")
+    if len(fields) < 2:
+        raise Refused("the request isn't valid.")
+    return fields
+
+
+def log(text):
+    folder = state_dir()
+    try:
+        fd = os.open("log", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        with os.fdopen(fd, "w") as file:
+            file.write(time.strftime("%Y-%m-%d %H:%M:%S ") + re.sub(r"[\x00-\x1f\x7f]+", " ", text) + "\n")
+    finally:
+        os.close(folder)
+
+
+def sweep(live):
+    """Deletes the folders of sessions whose launcher was killed, unless the
+    session itself (its nono name is in `live`) still runs."""
+    for name in os.listdir(f"{STATE}/run"):
+        lock = f"{STATE}/locks/run-{name}"
+        if any(n.endswith(f"-{name}") for n in live):
+            continue
+        try:
+            fd = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.rmtree(f"{STATE}/run/{name}", ignore_errors=True)
+            os.unlink(lock)
+        except (BlockingIOError, FileNotFoundError):
+            pass
+        finally:
+            os.close(fd)
+
+
+def agent_sessions():
+    """nono's records of agent sessions. It keeps those that ended, so a session
+    without a record isn't known to have ended."""
+    try:
+        done = subprocess.run(
+            [program(NONO, "nono"), "ps", "--all", "--json"], cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=60
+        )
+        if done.returncode == 0:
+            return [r for r in json.loads(done.stdout) if r["command"][:1] == [SESSION_ENV]]
+    except (subprocess.TimeoutExpired, ValueError):
+        pass
+    raise Refused("nono can't say which sessions run. See `nono ps`.")
+
+
+def is_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def run_worker():
+    """`agent-launch --worker`, which start_worker runs with its order on stdin."""
+    order = json.load(sys.stdin)
+    root = order["clone"]["path"]
+    with Session(WORKER, root, clone=order["clone"], token=order["token"]) as session:
+        # Nobody may be there to approve a plan, which the managed settings
+        # start with. Auto mode still checks each call, inside nono.
+        command = session.command(["--permission-mode", "auto", "--", order["prompt"]], detached=True)
+        try:
+            done = subprocess.run(
+                command, cwd="/", env=session.environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300
+            )
+            failed, text = done.returncode != 0, done.stdout.decode(errors="replace").strip()
+        except subprocess.TimeoutExpired:
+            failed, text = False, "nono took more than 5 minutes."
+        reported = []
+
+        def report(record):
+            watch = f"nono attach {record['session_id']}" if record else f"nono attach {session.name}"
+            reported.append(record)
+            try:
+                print(f"started\nA worker runs in {root}. The user can watch it with: {watch}", flush=True)
+            except OSError:
+                pass  # The orchestrator is gone. Its worker still needs this program.
+            # Tells start_worker that this is all.
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, 1)
+            os.dup2(null, 2)
+
+        session.wait(report, 3 if failed else 30)
+        if not reported:
+            raise Refused(text or "nono's session ended right away.")
+        # Still holding the clone's lock.
+        session.after_exit()
+
+
+# --- What you run ---
+
+
+def locate():
+    """The role and root for the current folder, from stek's own records."""
+    cwd = resolve(os.getcwd())
+    if not in_work_dirs(cwd) or under(cwd, resolve(SOURCE)):
+        raise Refused(f"won't start in {cwd}. Start it in a repository under ~/{WORK_DIRS[0]}, but not in the live chezmoi source.")
+    if not os.path.isfile(PROFILE):
+        raise Refused(
+            f"{PROFILE} isn't installed. chezmoi renders it on personal Macs in 1Password account mode. `command claude` runs Claude without nono."
+        )
+    stek_path = program(STEK, "stek")
+    try:
+        clones = stek_clones(cwd)
+    except Refused as refusal:
+        raise Refused(
+            f"{refusal}\nSessions run in repositories that you have added to stek. Read the repository's .git/config and .config/stek.toml, "
+            f"then run `{stek_path} init` in its main checkout. `command claude` runs Claude without nono."
+        )
+    for clone in clones:
+        if under(cwd, resolve(clone["path"])):
+            check_identity(clone)
+            return WORKER, clone["path"], clone
+    root = cwd
+    while not os.path.isdir(f"{root}/.git"):
+        root = os.path.dirname(root)
+        if not in_work_dirs(root):
+            raise Refused(f"{cwd} isn't in a main checkout.")
+    if any(clone["main"] != root for clone in clones):
+        raise Refused(f"{root} isn't the main checkout that stek knows, {clones[0]['main']}.")
+    return ORCHESTRATOR, root, None
+
+
+def approved():
+    """Asks once whether orchestrators may start workers. The answer counts for
+    these programs as they are now, so a changed one asks again."""
+    digest = hashlib.sha256()
+    for path in (SELF, CLIENT, SESSION_ENV, MISE_TRUST, PROFILE):
+        with open(path, "rb") as file:
+            digest.update(hashlib.sha256(file.read()).digest())
+    wanted = digest.hexdigest().encode()
+    folder = state_dir()
+    try:
+        try:
+            with os.fdopen(os.open("workers-approved", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder), "rb") as file:
+                if file.read() == wanted:
+                    return True
+        except FileNotFoundError:
+            pass
+        if not (sys.stdin.isatty() and sys.stderr.isatty()):
+            print("agent: you haven't approved workers yet, so this session can't start any.", file=sys.stderr)
+            return False
+        print(
+            "agent: an orchestrator can start workers with `agent-worker <branch> <prompt>`. Each is a new Claude session in\n"
+            "nono that writes only its own stek clone and works without asking you, on your Claude account.",
+            file=sys.stderr,
+        )
+        if ask("Allow that from now on? [y/N] ") not in ("y", "yes"):
+            return False
+        replace_file(folder, "workers-approved", wanted)
+        return True
+    finally:
+        os.close(folder)
+
+
+def ask(question):
+    print(question, end="", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip().lower()
+
+
+def start(args):
+    role, root, clone = locate()
+    if os.environ.get("AGENT_DRY_RUN"):
+        session = Session(role, root, clone)
+        print(json.dumps(session.overlay(), indent=2))
+        print("# command")
+        print(shlex.join(session.command(args)))
+        return 0
+    workers = role == ORCHESTRATOR and approved()
+    token = ""
+    if sys.stdin.isatty() and not os.environ.get("OP_SERVICE_ACCOUNT_TOKEN"):
+        # Kept in memory and nono's environment only.
+        token = getpass.getpass("1Password service account token (Enter to use the 1Password app): ")
+    with Session(role, root, clone=clone, workers=workers, token=token) as session:
+        child = subprocess.Popen(session.command(args), cwd="/", env=session.environment())
+        # Ctrl-C is for Claude. A handler, unlike SIG_IGN, isn't inherited.
+        signal.signal(signal.SIGINT, lambda *_: None)
+        signal.signal(signal.SIGQUIT, lambda *_: None)
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, lambda *_: child.terminate())
+        status = child.wait()
+        # Ctrl-C ends this program from here on.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        # `nono detach` ends nono's command, but not the session.
+        session.wait(lambda _: print("agent: the session still runs in the background. Keep this open until it ends.", file=sys.stderr))
+        session.after_exit()
+    return status if status >= 0 else 128 - status
+
+
+def main(args):
+    # Everything started from here runs outside the sandbox, and finds git, mise
+    # and more by name. A folder that agents can write mustn't be in the way.
+    entries = [p for p in os.environ.get("PATH", "").split(":") if p.startswith("/")]
+    os.environ["PATH"] = ":".join(p for p in entries if not (in_work_dirs(resolve(p)) or under(resolve(p), STATE)))
+    if args == ["--worker"]:
+        return run_worker()
+    if args[:1] == ["claude"]:
+        return start(args[1:])
+    print("usage: agent claude [args...]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Refused as refused:
+        print(f"agent: {refused}", file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)

@@ -68,6 +68,11 @@ read = [
   "Library/Caches/zizmor",
 ]
 
+# Where stek is installed: the first one that exists is used. It makes one git
+# clone per branch and runs outside the sandbox, so agents mustn't be able to
+# write it.
+stek = ["/opt/homebrew/bin/stek", "~/.cargo/bin/stek"]
+
 # Secrets inside the read paths above, which stay hidden. Keep this empty
 # where possible: open narrower paths instead, so no secret sits under one.
 deny = []
@@ -92,6 +97,8 @@ allowed_domains = [
 # of the lists above. nono wraps the whole Claude process, not only its shell
 # commands, so Claude itself needs a few more paths. Paths are relative to ~.
 [agent_sandbox.nono]
+# Where nono is installed: the first one that exists is used.
+bin = ["/opt/homebrew/bin/nono", "/usr/local/bin/nono"]
 # Folders Claude's zsh shells and mise read. Not the whole ~/.config/zsh: it
 # holds the shell history (.zsh_history).
 read = [".config/zsh/sections", ".local/share/mise"]

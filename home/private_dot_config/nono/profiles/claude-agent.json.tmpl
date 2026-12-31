@@ -5,8 +5,8 @@
 
   What Claude can read is the same allow list as Claude's own sandbox
   (agent_sandbox.toml), plus the extras under agent_sandbox.nono. No folder is
-  writable here except Claude's config dir and caches: the launcher grants the
-  session's repo itself, so one session never writes another repo.
+  writable here except Claude's log cache: agent-launch grants each session its
+  own clone, Claude config and temp folder, so none can write another's.
 
   .chezmoiignore skips this file where nono_agent_enabled.tmpl is empty: only
   personal Macs in 1Password account mode can read the agent tokens. */
@@ -88,24 +88,24 @@
   {{- $deny = append $deny (printf "$HOME/%s" .) -}}
 {{- end -}}
 
-{{- /* Claude writes sessions, history and memory to its config dir, and takes
-  a lock next to it (CLAUDE_CONFIG_DIR plus .lock). nono skips a folder grant
-  whose path doesn't exist yet, so chezmoi creates both folders (their .keep
-  files). The lock comes and goes, so it's an exact-path grant, which nono
-  keeps on macOS while the path is missing. */
+{{- /* Where Claude writes the logs of MCP servers. It has no setting for the
+  folder, so sessions share it. nono skips a folder grant whose path doesn't
+  exist yet, so chezmoi creates it (its .keep file). */
 -}}
-{{- $allow := list
-  "$HOME/.config/agent-sandbox/claude"
-  "$HOME/Library/Caches/claude-cli-nodejs"
+{{- $allow := list "$HOME/Library/Caches/claude-cli-nodejs" -}}
+{{- /* What programs open by name. nono's default profile would also open all of
+  /dev, /tmp and /var/folders for writing (system_write_macos, excluded below),
+  where other programs and sessions keep theirs. /dev/fd holds only a process's
+  own open files, and /dev/stdout and /dev/stderr lead there. */
 -}}
-{{- $allowFile := list "$HOME/.config/agent-sandbox/claude.lock" -}}
+{{- $devices := list "/dev/null" "/dev/tty" "/dev/dtracehelper" -}}
 {{- /* nono grants a link's target, so each of these and every folder from ~
   down to it must be real: a link into your own Claude
   config or the chezmoi source would let agents write there. The same goes
   for this profile, which holds the command nono runs outside the sandbox: a
   link into a repo an agent can write would let it swap that command. */
 -}}
-{{- range concat $allow $allowFile (list "$HOME/.config/nono/profiles/claude-agent.json") -}}
+{{- range concat $allow (list "$HOME/.config/nono/profiles/claude-agent.json") -}}
   {{- $path := $home -}}
   {{- range splitList "/" (trimPrefix "$HOME/" .) -}}
     {{- $path = printf "%s/%s" $path . -}}
@@ -127,18 +127,20 @@
 
 {{- /* The folder nono starts in gets no access of its own. It may be ~, and
   even read access there would open secrets the allow list leaves out. The read
-  list covers ~/Projects, and the launcher grants the session's own repo with
-  --allow. A child's "none" inherits the base value, and default sets none. */
+  list covers ~/Projects, and agent-launch grants a worker its own clone. A child's "none" inherits the base value, and default sets none. */
 -}}
 {{- $profile := dict
   "extends" "default"
+  "groups" (dict "exclude" (list "system_write_macos"))
   "meta" (dict
   "name" "claude-agent"
   "description" "Claude Code agents: an allow list of home paths, phantom tokens, filtered network. Managed by chezmoi.")
   "workdir" (dict "access" "none")
+  "unsafe_macos_seatbelt_rules" (list (printf "(deny file-write* (literal %q))" (joinPath $home "Library/Caches/claude-cli-nodejs")))
   "filesystem" (dict
   "allow" $allow
-  "allow_file" $allowFile
+  "allow_file" $devices
+  "write" (list "/dev/fd")
   "read" $read
   "read_file" $readFile
   "deny" $deny

@@ -41,6 +41,9 @@ non_bash_shell = [".bashrc", ".bash_profile"]
 # The Claude agent nono profile and the agent-sandbox gh config, on machines
 # where agents don't run inside nono (see nono_agent_enabled.tmpl).
 not_nono_agent = [
+  "bin/agent-launch",
+  "bin/agent-request",
+  "bin/agent-session-env",
   ".config/nono/profiles/claude-agent.json",
   ".config/agent-sandbox/gh",
   ".config/agent-sandbox/gh/**",

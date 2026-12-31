@@ -9,6 +9,7 @@
 .config/zsh/.zshenv
 .config/claude/hooks/herdr-agent-state.sh
 .config/herdr
+bin/mise-trust-worktrees
 .local/bin/herdr-server-ctl
 Library/LaunchAgents/local.herdr-server.plist
 .config/opencode

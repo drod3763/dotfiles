@@ -1,16 +1,23 @@
 #!/bin/bash
-# Trusts a git worktree's mise configs when they match ones you already trust.
+# Trusts the mise configs of a new worktree or clone when they match ones you
+# already trust.
 #
 # mise's paranoid mode ties trust to a file's contents and doesn't share it
-# between a repo's checkouts, so every new worktree asked for `mise trust` even
+# between a repo's checkouts, so every new one asked for `mise trust` even
 # when its mise.toml was byte-identical to the main checkout's. For each config
 # that `mise trust --show` lists as trusted in the main checkout, this trusts the
 # same path in every linked worktree, but only if the two files are identical
 # and mise reports the worktree's copy as untrusted (not ignored). A config
 # that differs (edited on the branch, say) still needs your approval.
 #
-#   mise-trust-worktrees [DIR]   the repository containing DIR (default: .)
-#   mise-trust-worktrees --hook  Claude Code PostToolUse hook: reads the hook's
+#   mise-trust-checkouts [DIR]   the repository containing DIR (default: .)
+#   mise-trust-checkouts --clone MAIN CLONE
+#                                one clone that stek just made from MAIN.
+#                                agent-launch runs this before any agent can
+#                                write the clone, so nobody can swap a config
+#                                between the comparison and the trust. Don't
+#                                use it on a clone that an agent has had.
+#   mise-trust-checkouts --hook  Claude Code PostToolUse hook: reads the hook's
 #                                JSON on stdin and acts only after a Bash command
 #                                that can create a worktree (`wt switch`, `git
 #                                worktree add`), in the command's cwd.
@@ -21,7 +28,15 @@
 set -euo pipefail
 
 dir="."
-if [[ ${1:-} == --hook ]]; then
+clone=""
+if [[ ${1:-} == --clone ]]; then
+  [[ $# -eq 3 && -d $2 && -d $3 ]] || {
+    echo "usage: mise-trust-checkouts --clone MAIN CLONE" >&2
+    exit 2
+  }
+  dir="$2"
+  clone="$3"
+elif [[ ${1:-} == --hook ]]; then
   input="$(cat)"
   command -v jq >/dev/null 2>&1 || exit 0
   cmd="$(jq -r '.tool_input.command // empty' <<<"${input}")"
@@ -37,7 +52,12 @@ fi
 
 command -v mise >/dev/null 2>&1 || exit 0
 
-listing="$(git -C "${dir}" worktree list --porcelain 2>/dev/null)" || exit 0
+if [[ -n ${clone} ]]; then
+  # git lists no clones, and has no reason to run in one.
+  listing="worktree ${dir}"$'\n'"worktree ${clone}"
+else
+  listing="$(git -C "${dir}" worktree list --porcelain 2>/dev/null)" || exit 0
+fi
 worktrees=()
 while IFS= read -r line; do
   [[ ${line} == "worktree "* ]] && worktrees+=("${line#worktree }")
@@ -103,7 +123,12 @@ for worktree in "${worktrees[@]:1}"; do
   # Only configs mise calls untrusted: one you ignored with `mise trust
   # --ignore`, or anything mise reports some other way, is left alone.
   # shellcheck disable=SC2310 # a failed mise call means nothing to trust here
-  untrusted="$(configs_in "${worktree}" untrusted)" || continue
+  if [[ -n ${clone} ]]; then
+    # A new clone has no records in mise yet, so mise needn't read it.
+    untrusted="$(printf '%s\n' "${trusted_rels[@]}")"
+  else
+    untrusted="$(configs_in "${worktree}" untrusted)" || continue
+  fi
   for i in "${!trusted_rels[@]}"; do
     grep -qxF -- "${trusted_rels[i]}" <<<"${untrusted}" || continue
     file="${worktree}/${trusted_rels[i]}"
