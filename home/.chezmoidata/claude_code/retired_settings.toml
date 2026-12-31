@@ -11,4 +11,8 @@ keys = [
 ]
 # Hooks with exactly this command are removed from every event; other hooks in the same group stay,
 # and a group is dropped only when nothing is left in it.
-hook_commands = []
+# A leading ~/ stands for your home folder.
+hook_commands = [
+  # Now mise-trust-checkouts, which covers stek's clones too.
+  "~/bin/mise-trust-worktrees --hook",
+]
