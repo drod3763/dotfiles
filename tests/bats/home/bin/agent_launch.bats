@@ -82,6 +82,8 @@ run)
     record "$5" "$!" "$7"
     # The listing fails only once the session is there.
     [[ -z ${LATE_PS:-} ]] || mv "${FAKE}/ps-fails.later" "${FAKE}/ps-fails"
+  elif [[ ! -e ${FAKE}/ps.json ]]; then
+    record "$5" 99999999 "$7"
   fi
   ;;
 stop) kill "$(jq '.[0].supervisor_pid' "${FAKE}/ps.json")" ;;
@@ -90,6 +92,12 @@ ps)
   if [[ -s ${FAKE}/ps-fails ]]; then
     sed -i '' 1d "${FAKE}/ps-fails"
     exit 1
+  fi
+  # The session's record is missing from listings 2 to 40.
+  if [[ -e ${FAKE}/ps-omits ]]; then
+    printf x >>"${FAKE}/ps-omits"
+    n="$(wc -c <"${FAKE}/ps-omits")"
+    ((n < 2 || n > 40)) || { echo "[]"; exit; }
   fi
   [[ -e ${FAKE}/ps.json ]] || { echo "[]"; exit; }
   status=running
@@ -572,6 +580,26 @@ SESSION
   run request orchestrator "${APP}" "${APP}" agent-worker feat "again"
   [ "${status}" -eq 2 ]
   [ "$(calls nono | grep -c 'run|')" -eq 1 ]
+}
+
+@test "GIVEN a listing that leaves out a running session EXPECT the launcher still waits for its end" {
+  sleep 4 >/dev/null 2>&1 3>&- &
+  local pid=$!
+  jq -n --argjson pid "${pid}" --arg env "${FAKE_HOME}/bin/agent-session-env" \
+    '[{session_id: "s1", name: "agent-worker-x", supervisor_pid: $pid, command: [$env], status: "running"}]' >"${FAKE}/ps.json"
+  : >"${FAKE}/ps-omits"
+  FAKE="${FAKE}" /usr/bin/python3 -I -c 'import os, sys
+sys.path.insert(0, sys.argv[1])
+import agent_launch_request
+launcher = agent_launch_request.load(sys.argv[2])
+# The process looks gone for a moment, so the launcher asks nono again.
+real, calls = launcher.is_alive, []
+launcher.is_alive = lambda pid: (calls.append(pid), len(calls) > 1 and real(pid))[1]
+session = launcher.Session("worker", sys.argv[3])
+session.name = "agent-worker-x"
+session.wait(None, 0)
+print("running" if real(int(sys.argv[4])) else "ended")' "${CHEZMOI_HELPERS_DIR}" "$([[ -e ${LAUNCH}.real ]] && echo "${LAUNCH}.real" || echo "${LAUNCH}")" "${CLONE}" "${pid}" >"${FAKE}/end"
+  [ "$(cat "${FAKE}/end")" = ended ]
 }
 
 @test "GIVEN a session whose launcher was killed EXPECT its clone and temp folder stay its own" {

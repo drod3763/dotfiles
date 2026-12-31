@@ -495,10 +495,11 @@ class Session:
         self.remove.set()
         return 0, b"The clone goes to stek's trash as soon as this session has ended.\n", b""
 
-    def wait(self, grace, report):
+    def wait(self, report, grace=3):
         """Returns once nono's record says that the session has ended, because
-        its folders and lock are free from then on. Without a record it waits
-        `grace` seconds for one. Calls `report` once with the running session's
+        its folders and lock are free from then on. A record that goes missing
+        doesn't say that, unless its process is gone too. If there never is one,
+        it gives up after a few seconds. Calls `report` once with the running session's
         record, or with None if nono can't be asked."""
         record, since = None, time.monotonic()
         while True:
@@ -509,11 +510,11 @@ class Session:
                     report(None)
                     report = None
             else:
-                record = records[0] if records else None
-                if record is None and time.monotonic() - since >= grace:
+                if records and records[0]["status"] == "exited":
                     return
-                if record and record["status"] == "exited":
+                if not records and (not is_alive(record["supervisor_pid"]) if record else time.monotonic() - since >= grace):
                     return
+                record = records[0] if records else record
                 if record and report:
                     report(record)
                     report = None
@@ -650,7 +651,7 @@ def run_worker():
             os.dup2(null, 1)
             os.dup2(null, 2)
 
-        session.wait(0 if failed else 30, report)
+        session.wait(report, 3 if failed else 30)
         if not reported:
             raise Refused(text or "nono's session ended right away.")
         # Still holding the clone's lock.
@@ -752,7 +753,7 @@ def start(args):
         # Ctrl-C ends this program from here on.
         signal.signal(signal.SIGINT, signal.default_int_handler)
         # `nono detach` ends nono's command, but not the session.
-        session.wait(0, lambda _: print("agent: the session still runs in the background. Keep this open until it ends.", file=sys.stderr))
+        session.wait(lambda _: print("agent: the session still runs in the background. Keep this open until it ends.", file=sys.stderr))
         session.after_exit()
     return status if status >= 0 else 128 - status
 

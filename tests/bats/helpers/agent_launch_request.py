@@ -68,7 +68,7 @@ def main():
     sys.stderr.flush()
     if os.environ.get("ENDED"):
         session.name = os.environ.get("SESSION_NAME", session.name)
-        session.wait(0, None)
+        session.wait(None, 0)
         session.after_exit()
     sys.exit(int(status))
 
