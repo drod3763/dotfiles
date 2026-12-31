@@ -102,6 +102,8 @@ excludes = [
   "home/private_dot_config/claude/modify_private_dot_claude.json.tmpl",
   # Covered by tests/bats/home/private_dot_config/claude/modify_settings.bats.
   "home/private_dot_config/claude/modify_settings.json.tmpl",
+  # Covered by tests/bats/home/private_dot_config/agent-sandbox/claude/modify_settings.bats.
+  "home/private_dot_config/agent-sandbox/private_claude/modify_settings.json.tmpl",
   # Covered by tests/bats/home/bin/chezmoi_agent.bats.
   "home/private_dot_config/git/config.tmpl",
   # Only rendered, by the whole-tree apply in tests/bats/home/bin/chezmoi_agent.bats.
@@ -128,6 +130,8 @@ excludes = [
   "home/private_dot_config/aws/modify_private_credentials.tmpl",
   # Covered by tests/bats/home/bin/claude_session_guard.bats.
   "home/bin/executable_claude-session-guard.tmpl",
+  # Covered by tests/bats/home/bin/agent_launch.bats.
+  "home/bin/executable_agent-launch.tmpl",
   # Covered by tests/bats/home/bin/work_mcp_wrappers.bats.
   "home/bin/executable_work-github-mcp-headers.tmpl",
   "home/bin/executable_work-launchdarkly-mcp.tmpl",

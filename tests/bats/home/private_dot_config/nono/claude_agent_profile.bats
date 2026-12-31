@@ -132,18 +132,32 @@ PY
   [ -z "${output}" ]
 }
 
-@test "GIVEN the rendered profile EXPECT it writes only Claude's config dir, its lock and its cache" {
+# agent-launch grants each session its own clone, Claude config and temp folder.
+@test "GIVEN the rendered profile EXPECT it writes only Claude's log cache and a few devices" {
   render_profile
-  run jq -c '[.filesystem.allow, .filesystem.allow_file // [], .filesystem.write // []]' "${PROFILE}"
+  run jq -c '.filesystem | [.allow, .allow_file, .write]' "${PROFILE}"
   [ "${status}" -eq 0 ]
-  [ "${output}" = '[["$HOME/.config/agent-sandbox/claude","$HOME/Library/Caches/claude-cli-nodejs"],["$HOME/.config/agent-sandbox/claude.lock"],[]]' ]
+  [ "${output}" = '[["$HOME/Library/Caches/claude-cli-nodejs"],["/dev/null","/dev/tty","/dev/dtracehelper"],["/dev/fd"]]' ]
 }
 
-# nono skips a folder grant whose path doesn't exist yet, so chezmoi creates
-# each one. It keeps a missing exact-file grant on macOS, which is how the lock
-# (created and removed by Claude) stays writable.
-@test "GIVEN the folders the profile lets agents write EXPECT chezmoi creates each one" {
-  [ -f "${REPO_ROOT}/home/private_dot_config/agent-sandbox/private_claude/.keep" ]
+# That group opens all of /tmp, /var/folders and /dev, which every session and
+# host program shares.
+@test "GIVEN the rendered profile EXPECT no write access to the shared temp folders" {
+  render_profile
+  run jq -c '.groups' "${PROFILE}"
+  [ "${output}" = '{"exclude":["system_write_macos"]}' ]
+}
+
+# Sessions share the cache folder. One that replaced it with a link would choose
+# what the next one's grant opens.
+@test "GIVEN the shared cache folder EXPECT no session can replace the folder itself" {
+  render_profile
+  run jq -r '.unsafe_macos_seatbelt_rules[]' "${PROFILE}"
+  [ "${output}" = "(deny file-write* (literal \"${FAKE_HOME}/Library/Caches/claude-cli-nodejs\"))" ]
+}
+
+# nono skips a folder grant whose path doesn't exist yet.
+@test "GIVEN the folder the profile lets agents write EXPECT chezmoi creates it" {
   [ -f "${REPO_ROOT}/home/private_Library/private_Caches/private_claude-cli-nodejs/.keep" ]
 }
 
@@ -296,7 +310,7 @@ PY
 # Claude config (or anything else) would let agents write there.
 @test "GIVEN a writable path or a folder above it is a symlink EXPECT the render fails" {
   local link
-  for link in .config/agent-sandbox/claude .config/agent-sandbox/claude.lock Library/Caches/claude-cli-nodejs .config/agent-sandbox Library/Caches Library .config; do
+  for link in Library/Caches/claude-cli-nodejs Library/Caches Library .config; do
     rm -rf "${FAKE_HOME}/.config" "${FAKE_HOME}/Library" "${BATS_TEST_TMPDIR}/target"
     mkdir -p "${BATS_TEST_TMPDIR}/target" "${FAKE_HOME}/.config/agent-sandbox" "${FAKE_HOME}/Library/Caches"
     rm -rf "${FAKE_HOME:?}/${link}"
