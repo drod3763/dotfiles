@@ -3,7 +3,6 @@ os = "mac"
 type = "common"
 target_class = "all"
 brew_cask_name = "claude-code@latest"
-config_file_locations = [".claude", ".config/claude"]
 
 [shell_manifest.entries.claude-code]
 priority = 235
@@ -48,3 +47,16 @@ value = "${XDG_CONFIG_HOME}/claude"
 [shell_manifest.entries.claude-code.exports.CLAUDE_CODE_NO_FLICKER]
 kind = "literal"
 value = "1"
+
+# Claude's Linux sandbox settings load only from this folder, so export it there
+# even if Claude isn't installed yet when chezmoi renders this. This is for bash,
+# which doesn't get XDG_CONFIG_HOME; ~/.zshenv sets the same folder for every zsh.
+[shell_manifest.entries.claude-code-linux]
+priority = 236
+
+[shell_manifest.entries.claude-code-linux.rules]
+when_os = ["linux"]
+
+[shell_manifest.entries.claude-code-linux.exports.CLAUDE_CONFIG_DIR]
+kind = "literal"
+value = "${HOME}/.config/claude"

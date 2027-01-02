@@ -184,6 +184,7 @@ fi
 - Use appropriate package manager (paru, apt, etc.)
 - Adapt paths and configurations for Linux filesystem hierarchy
 - Consider different desktop environments
+- Claude Code's sandbox needs `bubblewrap` and `socat`. Install them on the machine (Nix or the distro's package manager), not from this repo; without them Claude refuses to start
 
 ### Windows
 
