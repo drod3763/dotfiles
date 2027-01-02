@@ -168,6 +168,9 @@ fi
 - Encrypt secrets with `encrypted_` prefix using age
 - Never commit plaintext secrets
 - Use 1Password integration for credential storage
+- Personal Linux machines run 1Password in service mode: their bootstrap service account (`OP_SERVICE_ACCOUNT_TOKEN`) must be able to read the Agent vault, or `chezmoi apply` can't write the agents' GitHub token (`~/.config/gh-agent/token`)
+- On Linux, give `OP_SERVICE_ACCOUNT_TOKEN` only to the chezmoi command that needs it. Never export it from a shell profile or a session you start agents in: agent shells inherit it and could read everything that account can
+- Agents on Linux aren't sandboxed: this repo installs Claude's settings (sandbox, allowed hosts, hooks) and nono on macOS only. An agent there can read any file you can, the GitHub token included, and send it to any host
 - Hardware key requirements for non-transient machines
 
 ## Platform-Specific Guidelines
