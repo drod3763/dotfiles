@@ -44,9 +44,10 @@ setup() {
 
 # Docker is a work-only package, and its config names the work AWS account's
 # ECR registry. Personal Macs must not get it.
+# render_ignore PERSONAL [OS]
 render_ignore() {
   local override_file="${BATS_TEST_TMPDIR}/override.json"
-  printf '{"personal":%s}\n' "$1" >"${override_file}"
+  printf '{"personal":%s,"chezmoi":{"os":"%s"}}\n' "$1" "${2:-darwin}" >"${override_file}"
   chezmoi_execute_template --source "${REPO_ROOT}/home" --override-data-file "${override_file}" \
     <"${REPO_ROOT}/home/.chezmoiignore" 2>/dev/null
 }
@@ -117,4 +118,24 @@ removes_docker_config() {
   run render_remove true "${ECR_CONFIG}"
   [ "${status}" -eq 0 ]
   ! removes_docker_config
+}
+
+@test "GIVEN Linux EXPECT Claude's settings are managed but not its MCP servers" {
+  local personal
+  for personal in true false; do
+    render_ignore "${personal}" linux >"${BATS_TEST_TMPDIR}/ignore"
+    run grep -xE '\.config/claude(/.*)?' "${BATS_TEST_TMPDIR}/ignore"
+    [ "${output}" = ".config/claude/.claude.json" ]
+  done
+}
+
+@test "GIVEN macOS EXPECT all of Claude's config is managed" {
+  render_ignore true >"${BATS_TEST_TMPDIR}/ignore"
+  run grep -xE '\.config/claude(/.*)?' "${BATS_TEST_TMPDIR}/ignore"
+  [ "${status}" -eq 1 ]
+}
+
+@test "GIVEN Windows EXPECT Claude's config stays ignored" {
+  render_ignore false windows >"${BATS_TEST_TMPDIR}/ignore"
+  grep -qx '.config/claude' "${BATS_TEST_TMPDIR}/ignore"
 }

@@ -26,11 +26,11 @@ run_modify() {
   [[ "${status}" -eq 0 ]]
 }
 
-# Render the script with a retired_settings override, as the repo data would supply it.
-render_with_retired() {
+# Render the script with chezmoi data on top of the repo's and this machine's, as JSON.
+render_with_override() {
   override_file="${TEST_TMPDIR}/override.json"
   printf '%s\n' "${1}" >"${override_file}"
-  RENDERED_SCRIPT="${TEST_TMPDIR}/modify_settings_retired"
+  RENDERED_SCRIPT="${TEST_TMPDIR}/modify_settings_override"
   chezmoi_execute_template --source "${REPO_ROOT}" --override-data-file "${override_file}" \
     <"${TEMPLATE_PATH}" >"${RENDERED_SCRIPT}"
   chmod +x "${RENDERED_SCRIPT}"
@@ -137,7 +137,7 @@ write_moshi_live() {
 }
 
 @test "GIVEN retired keys and hook commands EXPECT them removed and third-party kept" {
-  render_with_retired '{"claude_code": {"retired_settings": {
+  render_with_override '{"claude_code": {"retired_settings": {
     "keys": [["enabledPlugins", "retired@market"], ["env", "RETIRED_VAR"], ["statusLine"]],
     "hook_commands": ["retired-hook"]}}}'
   input_file="${TEST_TMPDIR}/input.json"
@@ -156,7 +156,7 @@ write_moshi_live() {
 }
 
 @test "GIVEN retired command sharing a group with a local hook EXPECT only the retired hook removed" {
-  render_with_retired '{"claude_code": {"retired_settings": {"keys": [], "hook_commands": ["retired-hook"]}}}'
+  render_with_override '{"claude_code": {"retired_settings": {"keys": [], "hook_commands": ["retired-hook"]}}}'
   input_file="${TEST_TMPDIR}/input.json"
   jq '.hooks.Stop = [{"matcher": "x", "hooks": [{"command": "retired-hook", "type": "command"}, {"command": "local-hook", "type": "command"}]},
                      {"hooks": [{"command": "retired-hook", "type": "command"}]}]' "${MANAGED_FILE}" >"${input_file}"
@@ -168,7 +168,7 @@ write_moshi_live() {
 }
 
 @test "GIVEN empty retired list EXPECT local plugins and hooks kept" {
-  render_with_retired '{"claude_code": {"retired_settings": {"keys": [], "hook_commands": []}}}'
+  render_with_override '{"claude_code": {"retired_settings": {"keys": [], "hook_commands": []}}}'
   input_file="${TEST_TMPDIR}/input.json"
   write_moshi_live "${TEST_TMPDIR}/moshi.json"
   jq '.enabledPlugins["local@market"] = true' "${TEST_TMPDIR}/moshi.json" >"${input_file}"
@@ -189,7 +189,7 @@ write_moshi_live() {
 }
 
 @test "GIVEN a user plugin disabled in its manifest but enabled live EXPECT it disabled" {
-  render_with_retired '{"claude_code": {"plugins": {"codex@openai-codex": {"enabled": false}}}}'
+  render_with_override '{"claude_code": {"plugins": {"codex@openai-codex": {"enabled": false}}}}'
   input_file="${TEST_TMPDIR}/input.json"
   jq '.enabledPlugins["codex@openai-codex"] = true | .enabledPlugins["local@market"] = true' "${MANAGED_FILE}" >"${input_file}"
 
@@ -200,7 +200,7 @@ write_moshi_live() {
 }
 
 @test "GIVEN a retired path ending at an array index EXPECT failure without output" {
-  render_with_retired '{"claude_code": {"retired_settings": {"keys": [["hooks", "Stop", 0]], "hook_commands": []}}}'
+  render_with_override '{"claude_code": {"retired_settings": {"keys": [["hooks", "Stop", 0]], "hook_commands": []}}}'
   input_file="${TEST_TMPDIR}/input.json"
   jq '.hooks.Stop = [{"hooks": [{"command": "local-hook", "type": "command"}]}]' "${MANAGED_FILE}" >"${input_file}"
 
@@ -292,4 +292,48 @@ write_moshi_live() {
 @test "GIVEN managed settings EXPECT hooks aren't switched on or off" {
   run jq -e 'has("disableAllHooks") | not' "${MANAGED_FILE}"
   [[ "${status}" -eq 0 ]]
+}
+
+# Renders the script for another machine, e.g. '{"chezmoi": {"os": "linux"}}',
+# and writes what a fresh apply gives it to MANAGED_FILE.
+render_for() {
+  render_with_override "${1}"
+  "${RENDERED_SCRIPT}" </dev/null >"${MANAGED_FILE}"
+}
+
+@test "GIVEN any Linux machine EXPECT the sandbox, and no start without it" {
+  local machine
+  for machine in '"personal": true, "headless": false' '"personal": true, "headless": true' \
+    '"personal": false, "headless": false' '"personal": false, "headless": true, "transient": true'; do
+    render_for "{\"chezmoi\": {\"os\": \"linux\"}, ${machine}}"
+    echo "${machine}"
+    jq -e '
+      .sandbox.enabled == true
+      and .sandbox.failIfUnavailable == true
+      and (.sandbox.network.allowedDomains | length > 0)
+      and .permissions.defaultMode == "plan"
+      and .permissions.blockReadsOutsideWorkingDirectories == true
+      and (.hooks.PreToolUse[0] | .matcher == "*" and (.hooks[0].command | endswith("/bin/claude-session-guard\" || exit 2")))
+    ' "${MANAGED_FILE}"
+  done
+}
+
+@test "GIVEN Linux EXPECT no macOS-only path in the read and write lists" {
+  render_for '{"chezmoi": {"os": "linux"}}'
+  jq -e '.sandbox.filesystem | (.allowRead + .allowWrite) as $paths
+    | ($paths | index("~/Projects")) and ($paths | index("~/.config/gh-agent"))
+      and ($paths | all(contains("/Library/") or startswith("/var/folders") | not))' "${MANAGED_FILE}"
+}
+
+@test "GIVEN Linux settings that let Claude run unsandboxed EXPECT an apply to restore the rule" {
+  render_for '{"chezmoi": {"os": "linux"}}'
+  jq '.sandbox.failIfUnavailable = false | .sandbox.enabled = false' "${MANAGED_FILE}" >"${TEST_TMPDIR}/input.json"
+  run_modify "${TEST_TMPDIR}/input.json"
+  jq -e '.sandbox.failIfUnavailable == true and .sandbox.enabled == true' "${OUTPUT_FILE}"
+}
+
+@test "GIVEN macOS EXPECT the Linux-only setting is absent and ~/Library is readable" {
+  render_for '{"chezmoi": {"os": "darwin"}}'
+  jq -e '(.sandbox | has("failIfUnavailable") | not) and .sandbox.enableWeakerNetworkIsolation == true
+    and (.sandbox.filesystem.allowRead | index("~/Library/Caches/mise"))' "${MANAGED_FILE}"
 }

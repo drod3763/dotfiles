@@ -64,6 +64,12 @@
     "autoAllowBashIfSandboxed": false,
 {{- if eq .chezmoi.os "darwin" }}
     "enableWeakerNetworkIsolation": true,
+{{- else if eq .chezmoi.os "linux" }}
+{{- /* The Linux sandbox needs bubblewrap and socat. This repo doesn't install
+  them: install both on the machine itself, with Nix or the distro's package
+  manager. Without them Claude Code refuses to start instead of running
+  commands outside the sandbox. */}}
+    "failIfUnavailable": true,
 {{- end }}
     "excludedCommands": [
       "node {{ .chezmoi.homeDir }}/.config/claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/review.mjs run *"
@@ -88,7 +94,10 @@
     "filesystem": {
       "allowRead": [
 {{- range concat .agent_sandbox.work_dirs .agent_sandbox.read }}
+{{- /* ~/Library exists only on macOS. */}}
+{{- if or (eq $.chezmoi.os "darwin") (not (hasPrefix "Library/" .)) }}
         {{ printf "~/%s" . | toJson }},
+{{- end }}
 {{- end }}
         {{ includeTemplate "agent_source_dir.tmpl" . | toJson }}
       ],

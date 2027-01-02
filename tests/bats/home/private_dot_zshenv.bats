@@ -212,3 +212,24 @@ agent_zsh() {
   [[ ${output} != *agent_test_token* ]] || false
   [[ ${output} == *gh-agent* ]] || false
 }
+
+# Sources .zshenv as a non-interactive zsh on the given OS would.
+config_dir_on() {
+  local os="$1"
+  shift
+  env -i HOME="${TEST_HOME}" PATH="/usr/bin:/bin" "$@" \
+    zsh -f -c 'OSTYPE=$1; source ~/.zshenv; printf %s "${CLAUDE_CONFIG_DIR:-}"' _ "${os}"
+}
+
+@test "GIVEN a non-interactive shell on Linux EXPECT Claude's sandboxed config folder" {
+  run config_dir_on linux-gnu
+  [ "${output}" = "${TEST_HOME}/.config/claude" ]
+  run config_dir_on linux-gnu CLAUDE_CONFIG_DIR=/elsewhere
+  [ "${output}" = /elsewhere ]
+}
+
+@test "GIVEN macOS EXPECT .zshenv leaves CLAUDE_CONFIG_DIR alone" {
+  run config_dir_on darwin25.0
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}

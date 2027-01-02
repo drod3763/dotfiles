@@ -18,3 +18,13 @@ setup() {
   [[ "${status}" -eq 0 ]]
   [[ "${output}" == *'export AGE_PQC_WARNINGS="SILENCE_I_KNOW_ITS_NOT_SAFE"'* ]]
 }
+
+@test "GIVEN Linux without Claude installed EXPECT a bash shell still gets its config folder" {
+  printf '{"chezmoi":{"os":"linux"}}\n' >"${BATS_TEST_TMPDIR}/linux.json"
+  # A PATH with no claude on it, and bash, which gets no XDG_CONFIG_HOME.
+  PATH="$(dirname "$(command -v chezmoi)"):/usr/bin:/bin" \
+    chezmoi_execute_template --override-data-file "${BATS_TEST_TMPDIR}/linux.json" \
+    <"${REPO_ROOT}/home/.chezmoitemplates/exports.tmpl" >"${BATS_TEST_TMPDIR}/exports.sh"
+  run env -i HOME=/home/me bash -c '. "$1"; printf %s "${CLAUDE_CONFIG_DIR}"' _ "${BATS_TEST_TMPDIR}/exports.sh"
+  [ "${output}" = /home/me/.config/claude ]
+}

@@ -6,6 +6,13 @@ ZDOTDIR=~/.config/zsh
 # Do not create world-writable files by default.
 umask o-w
 
+# On Linux, agents are often started without an interactive shell (`ssh host
+# claude`), which never reads the exports in .zshrc. Without this, Claude would
+# use ~/.claude, which has no sandbox settings.
+if [[ ${OSTYPE} == linux* ]]; then
+  export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-${HOME}/.config/claude}"
+fi
+
 # AI agent shells get their own GitHub token, so they can push branches and
 # open PRs when you're away: SSH would wait for a 1Password approval on this
 # Mac. Markers: Claude Code (AI_AGENT, CLAUDECODE), Codex (CODEX_THREAD_ID),

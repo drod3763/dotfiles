@@ -25,10 +25,14 @@ not_darwin = [
   ".IdentityService",
   ".Trash",
   ".chezmoiscripts/darwin/**",
+  # Claude's MCP servers: only macOS scripts install them and store their tokens.
+  ".config/claude/.claude.json",
 ]
 
 not_linux = [
   ".chezmoiscripts/linux/**",
+  # Claude's default folder. Elsewhere CLAUDE_CONFIG_DIR is enough.
+  ".claude",
   ".config/paru",
   ".config/kitty",
   "1password_settings.json",
@@ -51,6 +55,7 @@ not_nono_agent = [
 not_windows = [".chezmoiscripts/windows/**", "Documents"]
 
 windows = [
+  ".config/claude",
   ".gitignore",
   ".inputrc",
   ".ssh/authorized_keys",
