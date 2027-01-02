@@ -168,6 +168,7 @@ fi
 - Encrypt secrets with `encrypted_` prefix using age
 - Never commit plaintext secrets
 - Use 1Password integration for credential storage
+- Personal Linux machines run 1Password in service mode: their bootstrap service account (`OP_SERVICE_ACCOUNT_TOKEN`) must be able to read the Agent vault, or `chezmoi apply` can't write the agents' GitHub token (`~/.config/gh-agent/token`)
 - Hardware key requirements for non-transient machines
 
 ## Platform-Specific Guidelines

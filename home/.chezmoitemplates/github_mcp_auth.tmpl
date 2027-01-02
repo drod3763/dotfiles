@@ -5,8 +5,9 @@
   connect time from ~/.config/gh-agent/token.
   keychain  work Mac: the dedicated MCP PAT, read at connect time from the login
   Keychain.
-  none   any other machine, such as a personal Mac still bootstrapping with a
-  service account: no GitHub server, since neither token is there. */
+  none   any other machine: no GitHub server. A personal Mac still
+  bootstrapping with a service account has neither token. A personal Linux
+  machine has the agent PAT file, but agents there use only gh and git. */
 -}}
 {{- if and (not .personal) (eq .chezmoi.os "darwin") -}}
   keychain
