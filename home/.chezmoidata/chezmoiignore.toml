@@ -31,6 +31,8 @@ not_darwin = [
 
 not_linux = [
   ".chezmoiscripts/linux/**",
+  # Claude's default folder. Elsewhere CLAUDE_CONFIG_DIR is enough.
+  ".claude",
   ".config/paru",
   ".config/kitty",
   "1password_settings.json",

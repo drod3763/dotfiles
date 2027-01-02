@@ -1,0 +1,7 @@
+{{- /* Linux only (see chezmoiignore.toml). Claude started without
+  CLAUDE_CONFIG_DIR, by systemd, cron or a non-interactive bash, reads
+  ~/.claude, so the sandbox settings go there too, over whatever is in the file.
+  Plugins are pinned only in ~/.config/claude, so none are turned on here. */
+-}}
+{{- $claudeCode := pick .claude_code "retired_settings" -}}
+{{- includeTemplate "private_dot_config/claude/modify_settings.json.tmpl" (set (omit . "claude_code") "claude_code" $claudeCode) -}}

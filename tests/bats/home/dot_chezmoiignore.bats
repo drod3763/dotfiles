@@ -131,7 +131,7 @@ removes_docker_config() {
 
 @test "GIVEN macOS EXPECT all of Claude's config is managed" {
   render_ignore true >"${BATS_TEST_TMPDIR}/ignore"
-  run grep -xE '\.claude|\.config/claude(/.*)?' "${BATS_TEST_TMPDIR}/ignore"
+  run grep -xE '\.config/claude(/.*)?' "${BATS_TEST_TMPDIR}/ignore"
   [ "${status}" -eq 1 ]
 }
 
